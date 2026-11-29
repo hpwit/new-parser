@@ -878,7 +878,7 @@ static int vectorizedLoops(const char *script, bool *assembled)
     for (int i = 0; i < content.size(); i++)
     {
         const char *l = *content.getChildAtPos(i);
-        if (l != NULL && strncmp(l, "call8 @____vec", 14) == 0)
+        if (l != NULL && (strncmp(l, "call8 @____vec", 14) == 0 || strncmp(l, "call8 @____copy", 15) == 0))
             n++;
     }
     Binary bin = createBinary(&footer, &header, &content, false);
@@ -910,15 +910,33 @@ static void runVectorizeTest()
             printf("       game of life: %d loops vectorized (2 expected), assembled %d\n", n, ok);
             fflush(stdout), _exit(1);
         }
+        // taken too: bounds that are variables, a body without braces, a
+        // 16-bit copy
+        static const char *yes[] = {
+            "uint8_t a[64]; void f(int n){ for (int i = 0; i < n; i++) { a[i] = 1; } } void main(){ f(3); }",
+            "uint8_t a[64]; uint8_t b[64]; void f(int x0, int x1){ for (int i = x0 + 1; i < x1 - 1; i++) a[i] = b[i - 1] > 3; } void main(){ f(3, 9); }",
+            "uint8_t a[4, 64]; void f(int y, int n){ for (int i = 0; i < n; i++) a[y, i] = a[y, i] + 1; } void main(){ f(1, 9); }",
+            "uint16_t a[64]; s_int b[64]; void f(int o, int x0, int x1){ for (int x = x0; x < x1; x++) a[o + x] = b[x + 2]; } void main(){ f(1, 2, 9); }"};
+        for (unsigned k = 0; k < sizeof(yes) / sizeof(yes[0]); k++)
+        {
+            int m = vectorizedLoops(yes[k], &ok);
+            if (m != 1 || !ok)
+            {
+                printf("       not vectorized (%d) or not assembled (%d): %s\n", m, ok, yes[k]);
+                fflush(stdout), _exit(1);
+            }
+        }
         // not taken: a multiplication, an int array, two stores, the array
-        // written read elsewhere, i read as a value, a non-constant bound
+        // written read elsewhere, i read as a value, a bound that is not a
+        // variable plus a number, a copy within one array
         static const char *no[] = {
             "uint8_t a[64]; uint8_t b[64]; void main(){ for (int i = 0; i < 60; i++) { a[i] = b[i] * 3; } }",
             "int a[64]; uint8_t b[64]; void main(){ for (int i = 0; i < 60; i++) { a[i] = b[i] + 1; } }",
             "uint8_t a[64]; uint8_t b[64]; void main(){ for (int i = 0; i < 60; i++) { a[i] = 1; b[i] = 2; } }",
             "uint8_t a[64]; void main(){ for (int i = 1; i < 60; i++) { a[i] = a[i - 1] + 1; } }",
             "uint8_t a[64]; void main(){ for (int i = 0; i < 60; i++) { a[i] = i; } }",
-            "uint8_t a[64]; void f(int n){ for (int i = 0; i < n; i++) { a[i] = 1; } } void main(){ f(3); }"};
+            "uint8_t a[64]; void f(int n){ for (int i = 0; i < n * 2; i++) { a[i] = 1; } } void main(){ f(3); }",
+            "uint16_t a[64]; void f(int n){ for (int x = 0; x < n; x++) a[x] = a[x + 1]; } void main(){ f(3); }"};
         for (unsigned k = 0; k < sizeof(no) / sizeof(no[0]); k++)
         {
             int m = vectorizedLoops(no[k], &ok);
@@ -928,7 +946,8 @@ static void runVectorizeTest()
                 fflush(stdout), _exit(1);
             }
         }
-        printf("       2 game of life loops taken, %d other shapes left alone\n", (int)(sizeof(no) / sizeof(no[0])));
+        printf("       2 game of life loops and %d other shapes taken, %d left alone\n", (int)(sizeof(yes) / sizeof(yes[0])),
+               (int)(sizeof(no) / sizeof(no[0])));
         fflush(stdout), _exit(0);
     }
     int status = 0;

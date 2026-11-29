@@ -2,7 +2,9 @@
 //
 // The loops taken are these (anything else compiles as usual):
 //
-//   for (int i = A; i < B; i++)        A, B numbers (B may be 128 - 1)
+//   for (int i = A; i < B; i++)        A, B numbers (B may be 128 - 1), or
+//                                      variables plus or minus a number
+//                                      (passed after the rows); braces or not
 //   {
 //      uint8_t n = <expr>;             byte temporaries, any number
 //      dst[row, i + k] = <expr>;       one store, to a uint8_t array
@@ -22,10 +24,14 @@
 //
 // The loop becomes a call to a generated assembly function, appended with
 // the __ASM__ functions after the optimizer (see appendAsmFunctions()):
-// its arguments are the rows. The function runs the loop one element at a
-// time until the store address is a multiple of 16 (ee.vst.128 needs it),
+// its arguments are the rows, then the bounds that are variables. The
+// function runs the loop one element at a time until the store address is
+// a multiple of 16 (ee.vst.128 needs it),
 // then 16 at a time (loads at any address: ee.ld.128.usar.ip + ee.src.q),
 // then one at a time again for what is left.
+//
+// Two more shapes on 16-bit arrays, with variable bounds: fills
+// (arr[E + x] = C) and copies (dst[E + x] = src[F + x]), further down.
 #include "vectorize.h"
 #include "string_functions.h"
 #include "visitnode.h"
@@ -52,11 +58,13 @@ void setLoopVectorize(bool on)
 }
 
 static int fillCount;
+static int copyCount;
 
 void resetLoopVectorize()
 {
     vecCount = 0;
     fillCount = 0;
+    copyCount = 0;
 }
 
 enum VKind
@@ -104,6 +112,7 @@ struct VPlan
 {
     const char *iName;
     int from, to;
+    NodeToken *fromNode, *toNode; // a variable bound (else NULL: from, to)
     VExpr e[VMAX_EXPR];
     int ne;
     VRef ref[VMAX_REF];
@@ -388,9 +397,12 @@ static int buildExpr(VPlan *p, NodeToken *n)
 }
 
 // for (int i = A; i < B; i++) with A and B numbers: i's name, A, B.
+static NodeToken *fillBodyNode(NodeToken *nd);
+
 static bool loopHeader(VPlan *p, NodeToken *nd)
 {
-    if (nd->children_size() != 4)
+    // the body in braces or not (see fillBodyNode())
+    if (fillBodyNode(nd) == NULL)
         return false;
     // init: a declaration of i, then i = A
     NodeToken *init = nd->getChildPtr(0);
@@ -409,9 +421,18 @@ static bool loopHeader(VPlan *p, NodeToken *nd)
         return false;
     p->iName = def->getText();
     NodeToken *store = assign->getChildPtr(0);
-    long from, to;
-    if (strcmp(store->getText(), p->iName) != 0 || !constantOf(assign->getChildPtr(1), &from))
+    long from = 0, to = 0;
+    if (strcmp(store->getText(), p->iName) != 0)
         return false;
+    // a bound: a number, or a variable (plus or minus a number) the
+    // caller passes
+    p->ntemp = 0;
+    if (!constantOf(assign->getChildPtr(1), &from))
+    {
+        if (!validRow(p, assign->getChildPtr(1), 0))
+            return false;
+        p->fromNode = assign->getChildPtr(1);
+    }
     // condition: i < B
     NodeToken *cmp = nd->getChildPtr(1);
     if (cmp->_nodetype != comparatorNode || cmp->children_size() != 1)
@@ -420,8 +441,14 @@ static bool loopHeader(VPlan *p, NodeToken *nd)
     if (test->_nodetype != testNode || test->type != TokenLessThan || test->children_size() != 2)
         return false;
     NodeToken *iv = strip(test->getChildPtr(0));
-    if (!isLocal(iv) || strcmp(iv->getText(), p->iName) != 0 || !constantOf(test->getChildPtr(1), &to))
+    if (!isLocal(iv) || strcmp(iv->getText(), p->iName) != 0)
         return false;
+    if (!constantOf(test->getChildPtr(1), &to))
+    {
+        if (!validRow(p, test->getChildPtr(1), 0))
+            return false;
+        p->toNode = test->getChildPtr(1);
+    }
     // step: i++
     NodeToken *inc = nd->getChildPtr(2);
     NodeToken *incAssign = NULL;
@@ -1007,6 +1034,15 @@ static bool generate(VGen *g, VPlan *p, const char *name)
     // a2..: the rows (arguments) become the rows' addresses
     emit(g, string_format("%s:", name));
     emit(g, string_format("entry a1,%d", 48 + 16 * g->nconst));
+    // variable bounds come after the rows: into a8 and a9 before the
+    // rows' addresses overwrite a2..a5
+    int nrows = 0;
+    for (int r = 0; r < p->nref; r++)
+        nrows += p->ref[r].row != NULL;
+    if (p->fromNode != NULL)
+        emit(g, string_format("mov a8,a%d", 2 + nrows++));
+    if (p->toNode != NULL)
+        emit(g, string_format("mov a9,a%d", 2 + nrows));
     // the constants' table, at a7: a multiple of 16 (ee.vld.128 ignores the
     // address's low 4 bits), whatever a1's alignment
     emit(g, string_format("addi a7,a1,31"));
@@ -1042,8 +1078,10 @@ static bool generate(VGen *g, VPlan *p, const char *name)
     }
     char *head = newLabel(g), *vec = newLabel(g), *vloop = newLabel(g), *tail = newLabel(g), *done = newLabel(g);
     g->aFree = 0xFC00; // a10..a15
-    emit(g, string_format("movi a8,%d", p->from));
-    emit(g, string_format("movi a9,%d", p->to));
+    if (p->fromNode == NULL)
+        emit(g, string_format("movi a8,%d", p->from));
+    if (p->toNode == NULL)
+        emit(g, string_format("movi a9,%d", p->to));
     // one at a time until the store address is a multiple of 16
     emit(g, string_format("%s:", head));
     jumpIfDone(g, "blt", 8, 9, done);
@@ -1316,6 +1354,186 @@ static bool vectorizeFill(NodeToken *nd)
     return true;
 }
 
+// ---- copies: for (int x = A; x < B; x++) dst[E + x] = src[F + x]; ----
+// dst and src two different uint16_t (or s_int) arrays, global or bound
+// external, one dimension; A, B, E, F as for a fill (the indexes x, E + x
+// or x + E). The caller computes E, F, A and B into a10..a13 and calls a
+// generated function: one element at a time until dst's address is a
+// multiple of 16, then 8 at a time (a zero-overhead loop of ee.vld.128.ip,
+// or, src not on 16 bytes, ee.ld.128.usar.ip + ee.src.q.qup), then one at
+// a time again.
+
+// x, E + x or x + E: *base is E, NULL for x alone.
+static bool index16(VPlan *p, NodeToken *ix, NodeToken **base)
+{
+    ix = strip(ix);
+    *base = NULL;
+    if (isLocal(ix) && strcmp(ix->getText(), p->iName) == 0)
+        return true;
+    if (ix->_nodetype != binOpNode || ix->type != TokenAddition || ix->children_size() != 2)
+        return false;
+    NodeToken *l = strip(ix->getChildPtr(0)), *r = strip(ix->getChildPtr(1));
+    if (isLocal(r) && strcmp(r->getText(), p->iName) == 0)
+        *base = ix->getChildPtr(0);
+    else if (isLocal(l) && strcmp(l->getText(), p->iName) == 0)
+        *base = ix->getChildPtr(1);
+    else
+        return false;
+    return validRow(p, *base, 0);
+}
+
+// a one-dimension uint16_t or s_int array element, global or external
+static bool array16(NodeToken *n)
+{
+    if (!n->isPointer || n->asPointer || n->children_size() != 1 || n->getVarTypeObj() == NULL)
+        return false;
+    int vt = n->getVarTypeObj()->_varType;
+    if (vt != __uint16_t__ && vt != __s_int__)
+        return false;
+    const char *tt = n->getTargetText();
+    return tt != NULL && tt[0] == '@' && atoi(tt + 1) == 1 && strstr(tt, " $") == NULL && strstr(tt, " *") == NULL;
+}
+
+static bool copyBody(VPlan *p, NodeToken *body, NodeToken **dbase, NodeToken **sbase, NodeToken **target,
+                     NodeToken **source)
+{
+    NodeToken *s = body;
+    while (s != NULL && (s->_nodetype == blockStatementNode || s->_nodetype == statementNode))
+    {
+        NodeToken *only = NULL;
+        for (int k = 0; k < s->children_size(); k++)
+        {
+            NodeToken *c = s->getChildPtr(k);
+            if (c->_nodetype == statementNode && c->children_size() == 0)
+                continue;
+            if (only != NULL)
+                return false;
+            only = c;
+        }
+        s = only;
+    }
+    if (s == NULL || s->_nodetype != assignementNode || s->children_size() != 2)
+        return false;
+    NodeToken *t = s->getChildPtr(0), *v = strip(s->getChildPtr(1));
+    if (t->_nodetype != storeGlobalVariableNode && t->_nodetype != storeExtGlocalVariableNode)
+        return false;
+    if (v == NULL || (v->_nodetype != globalVariableNode && v->_nodetype != extGlobalVariableNode))
+        return false;
+    if (!array16(t) || !array16(v) || strcmp(t->getText(), v->getText()) == 0)
+        return false;
+    if (!index16(p, t->getChildPtr(0), dbase) || !index16(p, v->getChildPtr(0), sbase))
+        return false;
+    *target = t;
+    *source = v;
+    return true;
+}
+
+static void arrayAddress(VGen *g, NodeToken *n, int reg)
+{
+    if (n->_nodetype == storeExtGlocalVariableNode || n->_nodetype == extGlobalVariableNode)
+        emit(g, string_format("movExt a%d,@_ext_%s", reg, n->getText()));
+    else
+        emit(g, string_format("l32r a%d,@_%s", reg, n->getText()));
+}
+
+static bool vectorizeCopy(NodeToken *nd)
+{
+    VPlan *p = (VPlan *)calloc(1, sizeof(VPlan));
+    if (p == NULL)
+        return false;
+    NodeToken *from, *to, *dbase, *sbase, *target, *source;
+    bool ok = fillHeader(p, nd, &from, &to) &&
+              copyBody(p, fillBodyNode(nd), &dbase, &sbase, &target, &source) && register_numl.get() >= 15;
+    free(p);
+    if (!ok)
+        return false;
+    VGen *g = new VGen();
+    g->fn = 2000 + copyCount;
+    g->label = 0;
+    char *name = string_format("@____copy%d(num|num|num|num)", copyCount++);
+    // a2 E, a3 F, a4 A, a5 B
+    emit(g, string_format("%s:", name));
+    emit(g, string_format("entry a1,32"));
+    char *head = newLabel(g), *vec = newLabel(g), *unal = newLabel(g), *aend = newLabel(g), *uend = newLabel(g),
+         *vend = newLabel(g), *tail = newLabel(g), *done = newLabel(g);
+    emit(g, string_format("bge a4,a5,%s", done));
+    emit(g, string_format("sub a6,a5,a4"));
+    emit(g, string_format("add a7,a2,a4"));
+    arrayAddress(g, target, 8);
+    emit(g, string_format("addx2 a7,a7,a8"));
+    emit(g, string_format("add a9,a3,a4"));
+    arrayAddress(g, source, 8);
+    emit(g, string_format("addx2 a9,a9,a8"));
+    emit(g, string_format("%s:", head));
+    emit(g, string_format("beqz a6,%s", done));
+    emit(g, string_format("extui a11,a7,0,4"));
+    emit(g, string_format("beqz a11,%s", vec));
+    emit(g, string_format("l16ui a11,a9,0"));
+    emit(g, string_format("s16i a11,a7,0"));
+    emit(g, string_format("addi a7,a7,2"));
+    emit(g, string_format("addi a9,a9,2"));
+    emit(g, string_format("addi a6,a6,-1"));
+    emit(g, string_format("j %s", head));
+    emit(g, string_format("%s:", vec));
+    emit(g, string_format("srli a11,a6,3"));
+    emit(g, string_format("beqz a11,%s", vend));
+    emit(g, string_format("extui a12,a9,0,4"));
+    emit(g, string_format("bnez a12,%s", unal));
+    emit(g, string_format("loopnez a11,%s", aend));
+    emit(g, string_format("ee.vld.128.ip q0,a9,16"));
+    emit(g, string_format("ee.vst.128.ip q0,a7,16"));
+    emit(g, string_format("%s:", aend));
+    emit(g, string_format("j %s", vend));
+    // src not on 16 bytes: k blocks read k + 1 aligned blocks, the last
+    // one holding the last byte copied; a9 ends one block ahead
+    emit(g, string_format("%s:", unal));
+    emit(g, string_format("ee.ld.128.usar.ip q1,a9,16"));
+    emit(g, string_format("loopnez a11,%s", uend));
+    emit(g, string_format("ee.ld.128.usar.ip q2,a9,16"));
+    emit(g, string_format("ee.src.q.qup q0,q1,q2"));
+    emit(g, string_format("ee.vst.128.ip q0,a7,16"));
+    emit(g, string_format("%s:", uend));
+    emit(g, string_format("addi a9,a9,-16"));
+    emit(g, string_format("%s:", vend));
+    emit(g, string_format("extui a6,a6,0,3"));
+    emit(g, string_format("%s:", tail));
+    emit(g, string_format("beqz a6,%s", done));
+    emit(g, string_format("l16ui a11,a9,0"));
+    emit(g, string_format("s16i a11,a7,0"));
+    emit(g, string_format("addi a7,a7,2"));
+    emit(g, string_format("addi a9,a9,2"));
+    emit(g, string_format("addi a6,a6,-1"));
+    emit(g, string_format("j %s", tail));
+    emit(g, string_format("%s:", done));
+    emit(g, string_format("retw.n"));
+    char *labels[] = {head, vec, unal, aend, uend, vend, tail, done};
+    for (char *l : labels)
+        free(l);
+    NodeToken *args[4] = {dbase, sbase, from, to};
+    for (int a = 0; a < 4; a++)
+    {
+        if (args[a] == NULL)
+        {
+            bufferText->addAfter(string_format("movi a%d,0", 10 + a));
+            continue;
+        }
+        register_numl.duplicate();
+        args[a]->visitNode();
+        register_numl.pop();
+        bufferText->addAfter(string_format("mov a%d,a%d", 10 + a, register_numl.get()));
+    }
+    bufferText->addAfter(string_format("call8 %s", name));
+    asmFunctions.end();
+    for (int k = 0; k < g->lines.size(); k++)
+        asmFunctions.addAfter((const char *)g->lines.get(k));
+    for (int k = 0; k < g->lines.size(); k++)
+        free(g->lines.get(k));
+    g->lines.clear();
+    delete g;
+    free(name);
+    return true;
+}
+
 static bool enabled()
 {
     if (vectorizeOn < 0)
@@ -1329,15 +1547,18 @@ bool vectorizeLoop(NodeToken *nd)
         return false;
     if (vectorizeFill(nd))
         return true;
+    if (vectorizeCopy(nd))
+        return true;
     VPlan *p = (VPlan *)calloc(1, sizeof(VPlan));
     if (p == NULL)
         return false;
     bool h = loopHeader(p, nd);
-    bool b = h && loopBody(p, nd->getChildPtr(3));
-    bool ok = h && b && p->from < p->to;
+    bool b = h && loopBody(p, fillBodyNode(nd));
+    bool ok = h && b && (p->fromNode != NULL || p->toNode != NULL || p->from < p->to);
     int nargs = 0;
     for (int r = 0; ok && r < p->nref; r++)
         nargs += p->ref[r].row != NULL;
+    nargs += (p->fromNode != NULL) + (p->toNode != NULL);
     // the arguments go in a10..a13, the rows computed in the registers above
     ok = ok && nargs <= 4 && register_numl.get() >= 15;
     VGen *g = NULL;
@@ -1362,6 +1583,16 @@ bool vectorizeLoop(NodeToken *nd)
             {
                 register_numl.duplicate();
                 p->ref[r].row->visitNode();
+                register_numl.pop();
+                bufferText->addAfter(string_format("mov a%d,a%d", 10 + arg, register_numl.get()));
+                arg++;
+            }
+        NodeToken *bounds[2] = {p->fromNode, p->toNode};
+        for (int k = 0; k < 2; k++)
+            if (bounds[k] != NULL)
+            {
+                register_numl.duplicate();
+                bounds[k]->visitNode();
                 register_numl.pop();
                 bufferText->addAfter(string_format("mov a%d,a%d", 10 + arg, register_numl.get()));
                 arg++;

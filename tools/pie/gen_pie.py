@@ -142,7 +142,7 @@ for e in table:
     for f in e['fields']:
         pos=f['pos']+[0]*(8-len(f['pos']))
         fs.append('{%s, %d, %d, %d, %d, {%s}}'%({'q':'PIE_Q','a':'PIE_A','i':'PIE_IMM'}[f['kind']],len(f['pos']),f['step'],f['min'],f['max'],', '.join(map(str,pos))))
-    rows.append('    {"%s", 0x%06x, %d, %s, {%s}},'%(e['name'],e['base'],len(e['fields']),'true' if 'zip' in e['name'] else 'false',', '.join(fs)))
+    rows.append('    {"%s", 0x%06x, %d, %s, {%s}},'%(e['name'],e['base'],len(e['fields']),'true' if 'zip' in e['name'] or e['name'].endswith('.qup') else 'false',', '.join(fs)))
 open(os.path.join(ROOT,'src','asm_pie.h'),'w').write(HEAD.replace('2208 random','%d random'%len(vec))+'\n'+'\n'.join(rows)+'\n'+TAIL)
 import collections
 per=collections.defaultdict(list)

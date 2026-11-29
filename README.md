@@ -1658,7 +1658,7 @@ for (int x = 0; x < width; x++)
 
 A loop is vectorized when:
 
-- it is `for (int i = A; i < B; i++)` with numbers for `A` and `B` (a `#define` is a number; `width - 1` too);
+- it is `for (int i = A; i < B; i++)`, the body in braces or not; `A` and `B` are numbers (a `#define` is a number; `width - 1` too) or variables, plus or minus a number (`x0 + 1`, `n - 1`);
 - its arrays are `uint8_t`, one or two dimensions, read and written at `i` plus or minus a number (up to 64). A row (the first index of a two-dimensional array) is a variable, a number, or a variable plus or minus a number: `copy[j + 1, i - 1]`;
 - its body is `uint8_t` temporaries, then one store: no `if`, no function call, no other variable written;
 - the operators are `+`, `-`, `&`, `|` and the comparisons `==`, `!=`, `<`, `>`, `<=`, `>=`, which give 0 or 1 as everywhere else in the language;
@@ -1672,7 +1672,7 @@ Anything else compiles as an ordinary loop, so trying costs nothing. These, for 
 | `out[x] = (a[x] + b[x]) / 2;` | division (and multiplication: `a[x] * 2`) |
 | `if (a[x] > 128) out[x] = 1;` | an `if`: write `out[x] = a[x] > 128;` when 0 is fine elsewhere |
 | `big[x] = a[x] + 1;` with `int big[100]` | not a byte array |
-| `for (int x = 0; x < n; x++)` | the bound is a variable, not a number (except for the fills below) |
+| `for (int x = 0; x < n * 2; x++)` | the bound is computed: put `n * 2` in a variable first |
 
 ### Filling 16-bit arrays
 
@@ -1696,6 +1696,32 @@ How much it gains depends on where the array is. On the matouch board, 592,000 p
 | A 192 KB bound array in PSRAM | 55.0 ms | 55.0 ms |
 
 PSRAM takes about 35 MB/s of writes however they are made, so a frame buffer there gains nothing: what helps then is writing fewer pixels.
+
+### Copying 16-bit arrays
+
+A third shape copies part of one `uint16_t` (or `s_int`) array into another, a sprite's row drawn into a picture, with the same freedom as a fill:
+
+```c
+uint16_t pic[96000];
+uint16_t sprite[4096];
+
+// row j of a 64x64 sprite at x, y
+int o = (y + j) * 400 + x;
+int p = j * 64;
+for (int i = 0; i < 64; i++)
+   pic[o + i] = sprite[p + i];
+```
+
+The two arrays must be different ones (a copy within one array, `a[x] = a[x + 1]`, is left alone), each the script's own or a bound one; the indexes are `x`, `E + x` or `x + E`, `E` and the bounds as for a fill. The loop stores single pixels until the destination is on 16 bytes, then copies 8 at a time, with `ee.vld.128.ip`, or `ee.ld.128.usar.ip` and `ee.src.q.qup` when the source is not on 16 bytes the same way, then single pixels again. On the matouch board (test/board_s3/VectorLoops):
+
+| | Ordinary loop | Vectorized |
+|:----|----:|----:|
+| A 64x64 sprite drawn 100 times into a PSRAM picture, rows on 16 bytes | 18.1 ms | **11.8 ms** |
+| The same at odd x (the source not on 16 bytes) | 20.9 ms | **16.4 ms** |
+| A 400x240 PSRAM picture scrolled one line, 5 times | 27.0 ms | 27.1 ms |
+| Byte loops with variable bounds (a blur and a threshold of 400 bytes, 1000 times) | 58.0 ms | **13.3 ms** |
+
+From PSRAM to PSRAM the memory sets the pace, as for the fills.
 
 ## Writing a loop so that it vectorizes: the game of life
 

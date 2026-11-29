@@ -5,7 +5,7 @@
 // registers, every mnemonic starting with ee. Generated from GNU as
 // (xtensa-esp32s3-elf-as, esp-14.2.0): each operand bit's position was
 // found by assembling encodings that differ in that bit alone, and the
-// immediates' ranges and steps by trying every value; 2248 random
+// immediates' ranges and steps by trying every value; 2285 random
 // operand combinations then encoded exactly as as does. Fields are often
 // split (q registers in bits 15, 20, 21; an immediate's sign in bit 22),
 // hence a list of bit positions per operand. All are 3 bytes.
@@ -32,7 +32,7 @@ struct PieOp
     const char *name;
     uint32_t base;
     uint8_t nops;
-    bool distinctQ; // as refuses the same q register twice (ee.vzip...)
+    bool distinctQ; // as refuses the same q register twice (ee.vzip..., the result and qs0 of ee.src.q.qup)
     PieField f[3];
 };
 
@@ -88,6 +88,7 @@ static const PieOp pieOps[] = {
     {"ee.vunzip.16", 0xcc0384, 2, true, {{PIE_Q, 3, 1, 0, 7, {12, 13, 14, 0, 0, 0, 0, 0}}, {PIE_Q, 3, 1, 0, 7, {15, 20, 21, 0, 0, 0, 0, 0}}}},
     {"ee.vunzip.32", 0xcc0394, 2, true, {{PIE_Q, 3, 1, 0, 7, {12, 13, 14, 0, 0, 0, 0, 0}}, {PIE_Q, 3, 1, 0, 7, {15, 20, 21, 0, 0, 0, 0, 0}}}},
     {"ee.src.q", 0xcc0304, 3, false, {{PIE_Q, 3, 1, 0, 7, {4, 5, 6, 0, 0, 0, 0, 0}}, {PIE_Q, 3, 1, 0, 7, {12, 13, 14, 0, 0, 0, 0, 0}}, {PIE_Q, 3, 1, 0, 7, {15, 20, 21, 0, 0, 0, 0, 0}}}},
+    {"ee.src.q.qup", 0xcc0704, 3, true, {{PIE_Q, 3, 1, 0, 7, {4, 5, 6, 0, 0, 0, 0, 0}}, {PIE_Q, 3, 1, 0, 7, {12, 13, 14, 0, 0, 0, 0, 0}}, {PIE_Q, 3, 1, 0, 7, {15, 20, 21, 0, 0, 0, 0, 0}}}},
     {"ee.vld.l.64.ip", 0x890004, 3, false, {{PIE_Q, 3, 1, 0, 7, {15, 20, 21, 0, 0, 0, 0, 0}}, {PIE_A, 4, 1, 0, 15, {4, 5, 6, 7, 0, 0, 0, 0}}, {PIE_IMM, 8, 8, -1024, 1016, {8, 9, 10, 11, 12, 13, 14, 22}}}},
     {"ee.vld.h.64.ip", 0x880004, 3, false, {{PIE_Q, 3, 1, 0, 7, {15, 20, 21, 0, 0, 0, 0, 0}}, {PIE_A, 4, 1, 0, 15, {4, 5, 6, 7, 0, 0, 0, 0}}, {PIE_IMM, 8, 8, -1024, 1016, {8, 9, 10, 11, 12, 13, 14, 22}}}},
     {"ee.vst.l.64.ip", 0x840004, 3, false, {{PIE_Q, 3, 1, 0, 7, {15, 20, 21, 0, 0, 0, 0, 0}}, {PIE_A, 4, 1, 0, 15, {4, 5, 6, 7, 0, 0, 0, 0}}, {PIE_IMM, 8, 8, -1024, 1016, {8, 9, 10, 11, 12, 13, 14, 22}}}},

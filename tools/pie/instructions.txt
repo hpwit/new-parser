@@ -49,6 +49,7 @@ ee.vunzip.8 q1,q2
 ee.vunzip.16 q1,q2
 ee.vunzip.32 q1,q2
 ee.src.q q1,q2,q3
+ee.src.q.qup q1,q2,q3
 ee.vld.l.64.ip q1,a2,8
 ee.vld.h.64.ip q1,a2,8
 ee.vst.l.64.ip q1,a2,8
