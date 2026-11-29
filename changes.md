@@ -2,7 +2,17 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
-## Unreleased
+## 2.2.2 (2026-11-29)
+
+A fix for `safe_mode` on the ESP32-S3, a correction of what 2.2.0 said about SolarOS, and an example.
+
+### 🛟 `safe_mode` loops are no longer vectorized
+
+On the ESP32-S3, a vectorized loop did not check its writes: in a `safe_mode` script, `for (int x = 0; x < n; x++) a[x] = 5;` with `n` larger than the array wrote past it instead of stopping with an error. Fills had this since 2.1.0, the byte loops with variable bounds and the copies since 2.2.0. A script in `safe_mode` is now compiled without vector code. Host test.
+
+### 🖥️ matouch/Resolutions
+
+[matouch/Resolutions](examples/matouch/Resolutions): the six pixel sizes of the 800x480 panel one after the other, SolarOS's `resolutions.sc` run from a sketch.
 
 ### 📏 Correction: what was measured on SolarOS
 

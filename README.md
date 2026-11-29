@@ -6,7 +6,7 @@
 
 ![ESP32](https://img.shields.io/badge/ESP32-S2%20%7C%20S3-E7352C?logo=espressif&logoColor=white)
 ![Arduino library](https://img.shields.io/badge/Arduino-library-00979D?logo=arduino&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.2.1-blue)
+![Version](https://img.shields.io/badge/version-2.2.2-blue)
 ![Compiled](https://img.shields.io/badge/compiled%20to-Xtensa%20machine%20code-orange)
 ![Tested](https://img.shields.io/badge/tested-host%20%C2%B7%20QEMU%20%C2%B7%20fuzzer%20%C2%B7%20real%20board-brightgreen)
 
@@ -1059,7 +1059,7 @@ void onBoundsError(const runtime_error_struct *e)
 onScriptRuntimeError = onBoundsError;
 ```
 
-Checked: writes to global and `external` arrays declared with a size, negative indexes included. Not checked: reads, plain pointers, and arrays declared without a size. `safe_mode` applies to the script it is written in.
+Checked: writes to global and `external` arrays declared with a size, negative indexes included. Not checked: reads, plain pointers, and arrays declared without a size. `safe_mode` applies to the script it is written in. Its loops are not vectorized (on the ESP32-S3), so that every write is checked.
 
 > [!TIP]
 > Checked writes are slower: use `safe_mode` when you are hunting an indexing bug. See [SafeMode](examples/SafeMode).
@@ -2277,6 +2277,7 @@ The compiler adds about 165KB of flash and 8.6KB of RAM to a sketch; the loader 
 | `KeyboardTest` | A USB keyboard on an ESP32-S3 driving a script. Needs the `ESP32_USB_Host_HID` library. |
 | `matouch/GameOfLifeVec` | The game of life written so that its loops are vectorized on the ESP32-S3 (800x480 panel), timed: see [ESP32-S3: vector code](#esp32-s3-vector-code). |
 | `matouch/CyclicSpirals` | A cyclic cellular automaton (noise, crystals, then turning spirals that glow), five vectorized loops per frame; run without and with the vector code, timed: 65.1 ms -> 19.4 ms of computing per frame. |
+| `matouch/Resolutions` | The six pixel sizes of the 800x480 panel, one after the other, with a rainbow and a bouncing picture: a SolarOS script run from a sketch, with SolarOS's names bound (`setResolution()`, `setCursor()`, on-screen `printf()`). |
 | `JsonInput` | Script variables filled from a JSON document (needs ArduinoJson). |
 | `JsonLiveSettings` | A script on its own task getting new JSON settings every 2 seconds. esp32 only. |
 | `LanguageBasics` | Every compiling step one by one, printing the generated assembly. |

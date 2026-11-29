@@ -36,6 +36,7 @@
 #include "string_functions.h"
 #include "visitnode.h"
 #include "parser_enum.h"
+#include "parser.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -1585,7 +1586,9 @@ static bool enabled()
 
 bool vectorizeLoop(NodeToken *nd)
 {
-    if (!enabled())
+    // safe_mode: every store is checked against its array, which the vector
+    // code does not do
+    if (!enabled() || safeMode)
         return false;
     if (vectorizeFill(nd))
         return true;

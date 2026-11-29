@@ -878,7 +878,8 @@ static int vectorizedLoops(const char *script, bool *assembled)
     for (int i = 0; i < content.size(); i++)
     {
         const char *l = *content.getChildAtPos(i);
-        if (l != NULL && (strncmp(l, "call8 @____vec", 14) == 0 || strncmp(l, "call8 @____copy", 15) == 0))
+        if (l != NULL && (strncmp(l, "call8 @____vec", 14) == 0 || strncmp(l, "call8 @____copy", 15) == 0 ||
+                          strncmp(l, "call8 @____fill", 15) == 0))
             n++;
     }
     Binary bin = createBinary(&footer, &header, &content, false);
@@ -937,7 +938,10 @@ static void runVectorizeTest()
             "uint8_t a[64]; void main(){ for (int i = 1; i < 60; i++) { a[i] = a[i - 1] + 1; } }",
             "uint8_t a[64]; void main(){ for (int i = 0; i < 60; i++) { a[i] = i; } }",
             "uint8_t a[64]; void f(int n){ for (int i = 0; i < n * 2; i++) { a[i] = 1; } } void main(){ f(3); }",
-            "uint16_t a[64]; void f(int n){ for (int x = 0; x < n; x++) a[x] = a[x + 1]; } void main(){ f(3); }"};
+            "uint16_t a[64]; void f(int n){ for (int x = 0; x < n; x++) a[x] = a[x + 1]; } void main(){ f(3); }",
+            "safe_mode\nuint16_t a[64]; uint16_t b[64]; uint8_t e[64]; void f(int n){ for (int x = 0; x < n; x++) a[x] = 5;"
+            " for (int x = 0; x < n; x++) b[x] = a[x]; for (int i = 0; i < n; i++) e[i] = 1; } void main(){ f(3); }",
+            "safe_mode\nuint16_t b[64]; void f(int n){ for (int x = 0; x < n; x++) b[x] = 5; } void main(){ f(3); }"};
         for (unsigned k = 0; k < sizeof(no) / sizeof(no[0]); k++)
         {
             int m = vectorizedLoops(no[k], &ok);
