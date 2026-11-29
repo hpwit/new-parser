@@ -2,13 +2,19 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
+## Unreleased
+
+### 📏 Correction: what was measured on SolarOS
+
+The notes of 2.2.0 said that the new fills and copies left Lumenfall and GT 32 at the same speed, and gave GameOfLifeVec's gain on SolarOS as theirs. SolarOS was running its own older copy of the compiler, without the 2.2.0 loops: nothing was vectorized in the two games, so they compared the same code with itself, and GameOfLifeVec's gain (45.8 to 17.9 ms a frame) is the earlier vectorizer's. The effect of the 2.2.0 loops on the games has not been measured. The board tests (VectorBuiltins, VectorLoops), QEMU and the host tests ran the new code.
+
 ## 2.2.1 (2026-11-29)
 
 Documentation only, the code is the same as 2.2.0. The README has a new section, [When and how to write loops for the vector unit](README.md#when-and-how-to-write-loops-for-the-vector-unit): when vector code pays off (loops over arrays in internal RAM) and when it doesn't (a PSRAM frame buffer, pixel-by-pixel drawing), how to measure it, rewrites that bring a loop to a vectorized shape (masks instead of `if`, `uint8_t` temporaries, bounds and indexes in variables, one store per loop, `vadd16` for 16-bit sums), and what can't be rewritten.
 
 ## 2.2.0 (2026-11-29)
 
-More vector code on the ESP32-S3, and an editor-friendly API. Six vector functions are built in (`vfill16`, `vcopy16`, `vadd16`, `vsub16`, `vmax16`, `vmin16`: `vadd16` 15 times faster than the same loop in C on internal RAM). The compiler vectorizes more loops: byte loops with variable bounds and without braces, 16-bit copies, and 16-bit fills and copies through pointers such as a frame buffer. A script whose time goes into arrays in internal RAM gains the most: GameOfLifeVec on SolarOS goes from 19.5 to 39 frames a second; games that draw pixel by pixel into PSRAM are unchanged. `checkScript()` checks a script's language without compiling it, and `bindFunction()` accepts named parameters (`"int x,int y"`). The details follow.
+More vector code on the ESP32-S3, and an editor-friendly API. Six vector functions are built in (`vfill16`, `vcopy16`, `vadd16`, `vsub16`, `vmax16`, `vmin16`: `vadd16` 15 times faster than the same loop in C on internal RAM). The compiler vectorizes more loops: byte loops with variable bounds and without braces, 16-bit copies, and 16-bit fills and copies through pointers such as a frame buffer. `checkScript()` checks a script's language without compiling it, and `bindFunction()` accepts named parameters (`"int x,int y"`). The details follow.
 
 ### 🧮 Vector functions built in
 
@@ -18,7 +24,7 @@ More vector code on the ESP32-S3, and an editor-friendly API. Six vector functio
 
 Byte-array loops may have variables for bounds (`for (int x = x0; x < n - 1; x++)`), and a loop whose body has no braces is now vectorized like one in braces (it was always left alone, the README's examples included). A new shape copies one 16-bit array into another, `pic[o + x] = sprite[p + x]`, 8 pixels at a time at any alignment (the assembler learnt `ee.src.q.qup` for it). On the board: blur and threshold loops with variable bounds 58.0 ms to 13.3 ms, a sprite drawn into a PSRAM picture 18.1 ms to 11.8 ms (16.4 ms unaligned). Checked on the board against the same script compiled without vectors (test/board_s3/VectorLoops), on QEMU's esp32s3 with two new programs (`copy16`, `var_bounds`) and 150 random loops, and by the host test. → [Copying 16-bit arrays](README.md#copying-16-bit-arrays)
 
-The 16-bit fills and copies also take pointers: a bound one (SolarOS's `display`), a global or a local one (`uint16_t *src = layer;`); when two pointers make a copy's ranges overlap, it is done one element at a time. On SolarOS, `asm run -n` compiles without vector code to compare: GameOfLifeVec 45.8 ms a frame without, 17.9 ms with (19.5 to 39 frames a second); Lumenfall and GT 32, which draw pixel by pixel into the PSRAM frame buffer, the same either way. QEMU program `ptr16`.
+The 16-bit fills and copies also take pointers: a bound one (SolarOS's `display`), a global or a local one (`uint16_t *src = layer;`); when two pointers make a copy's ranges overlap, it is done one element at a time. QEMU program `ptr16`.
 
 ### ✅ `checkScript()`: the language only, no code
 

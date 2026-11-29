@@ -1724,15 +1724,7 @@ The two must have different names (a copy within one array, `a[x] = a[x + 1]`, i
 
 From PSRAM to PSRAM the memory sets the pace, as for the fills.
 
-What it means for a game depends on where its time goes. Measured on SolarOS (`asm run` against `asm run -n`, which compiles without vector code):
-
-| | Vector code off | On |
-|:----|----:|----:|
-| GameOfLifeVec (byte arrays in internal RAM) | 45.8 ms a frame, 19.5 frames/s | **17.9 ms, 39 frames/s** |
-| Lumenfall (1 fill and 3 copies taken, drawn into the PSRAM frame buffer) | 23.2 ms, 30.3 frames/s | 23.2 ms, 30.3 frames/s |
-| GT 32 (2 fills taken) | 29 to 32 ms, 19.5 frames/s | 30 to 32 ms, 19.5 frames/s |
-
-A game that draws pixel by pixel into PSRAM (sprites with a transparent colour, textures, 3D) gains nothing; loops over arrays in internal RAM do.
+What it means for a script depends on where its time goes. GameOfLifeVec, whose time goes into two byte loops over arrays in internal RAM, takes 17.9 ms a frame with vector code and 45.8 ms without (39 and 19.5 frames a second), measured on SolarOS with `asm run` and `asm run -n` (which compiles without vector code); its loops are of the first shape, which versions before 2.2.0 vectorize too. The fills and copies through pointers have not been timed in a game yet.
 
 ## When and how to write loops for the vector unit
 
@@ -1743,7 +1735,7 @@ The vector unit speeds up loops over arrays in **internal RAM**: the script's ow
 It gains little or nothing when the time goes elsewhere:
 
 - **Into PSRAM**, where a large frame buffer lives (SolarOS's `display`, a bound 192 KB array): a fill is as fast either way, a copy 1.3 to 1.5 times faster. The memory sets the pace.
-- **Into pixel-by-pixel drawing**: sprites with a transparent colour (`if (c != KEY)`), textures, 3D. No vector shape covers them. Lumenfall and GT 32 run at the same speed with and without vector code.
+- **Into pixel-by-pixel drawing**: sprites with a transparent colour (`if (c != KEY)`), textures, 3D. No vector shape covers them.
 
 To know, measure: on SolarOS, `asm run -n` compiles without vector code, and the frame times go to the serial port every 5 seconds; in a sketch, `setLoopVectorize(false)` before `parseScript()`.
 
