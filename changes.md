@@ -2,6 +2,10 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
+## 2.2.1 (2026-11-29)
+
+Documentation only, the code is the same as 2.2.0. The README has a new section, [When and how to write loops for the vector unit](README.md#when-and-how-to-write-loops-for-the-vector-unit): when vector code pays off (loops over arrays in internal RAM) and when it doesn't (a PSRAM frame buffer, pixel-by-pixel drawing), how to measure it, rewrites that bring a loop to a vectorized shape (masks instead of `if`, `uint8_t` temporaries, bounds and indexes in variables, one store per loop, `vadd16` for 16-bit sums), and what can't be rewritten.
+
 ## 2.2.0 (2026-11-29)
 
 More vector code on the ESP32-S3, and an editor-friendly API. Six vector functions are built in (`vfill16`, `vcopy16`, `vadd16`, `vsub16`, `vmax16`, `vmin16`: `vadd16` 15 times faster than the same loop in C on internal RAM). The compiler vectorizes more loops: byte loops with variable bounds and without braces, 16-bit copies, and 16-bit fills and copies through pointers such as a frame buffer. A script whose time goes into arrays in internal RAM gains the most: GameOfLifeVec on SolarOS goes from 19.5 to 39 frames a second; games that draw pixel by pixel into PSRAM are unchanged. `checkScript()` checks a script's language without compiling it, and `bindFunction()` accepts named parameters (`"int x,int y"`). The details follow.
