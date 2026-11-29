@@ -1,6 +1,7 @@
 #include "runtime_functions.h"
 #include "binding.h"
 #include "asm_types.h"
+#include "vector_builtins.h"
 #include <csetjmp>
 #include <cstring>
 #include <cstdarg>
@@ -205,4 +206,5 @@ void registerBuiltinRuntimeFunctions()
     if (findLink((char *)"safeModeError", function) < 0)
         bindFunction((char *)"void", (char *)"safeModeError", (char *)"char*,uint32_t,uint32_t,uint32_t",
                      (void *)artiSafeModeError);
+    registerVectorBuiltins();
 }

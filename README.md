@@ -130,6 +130,7 @@ Faster code (zero-overhead loops, smaller instructions), a compiler 2 to 3 times
   * [Loops the compiler vectorizes](#loops-the-compiler-vectorizes)
   * [Writing a loop so that it vectorizes: the game of life](#writing-a-loop-so-that-it-vectorizes-the-game-of-life)
   * [What happens inside](#what-happens-inside)
+  * [Vector functions built in](#vector-functions-built-in)
   * [Vector instructions in assembly](#vector-instructions-in-assembly)
 - [Running scripts in the background](#running-scripts-in-the-background)
   * [Parameters for a task](#parameters-for-a-task)
@@ -295,7 +296,7 @@ i:19 3*i:57
 ```
 
 > [!NOTE]
-> `printf` and `printfln` are built in, there is nothing to bind. Same for `alloc`, `free`, `writeInt` and `readInt` (see [What you can do with the language](#what-you-can-do-with-the-language)). You can call any function of the script, not only `main`, and you get its return value back (see the next section).
+> `printf` and `printfln` are built in, there is nothing to bind. Same for `alloc`, `free`, `writeInt` and `readInt`, and the vector functions `vfill16`, `vcopy16`, `vadd16`... (see [Vector functions built in](#vector-functions-built-in)) (see [What you can do with the language](#what-you-can-do-with-the-language)). You can call any function of the script, not only `main`, and you get its return value back (see the next section).
 
 ## Checking for errors
 
@@ -1785,6 +1786,44 @@ ee.vzip.8 q2,q0               // q2: elements 0 to 7 as 16-bit values, q0: 8 to 
 and, at the end of each half, `ee.vunzip.8` keeps the low byte of each value and `ee.vst.l.64.ip` stores 8 bytes.
 
 The generated function costs a few hundred bytes of code per loop (GameOfLifeVec: 1656 bytes instead of 944). Vectorizing is on by default when compiling for an ESP32-S3; `setLoopVectorize(false)` (`vectorize.h`) turns it off before `parseScript()`.
+
+## Vector functions built in
+
+Six functions on arrays of 16-bit values (RGB565 pixels, `s_int` samples) are always available, nothing to bind, like `printf`:
+
+| | |
+|---|---|
+| `vfill16(dst, value, n)` | `dst[i] = value` |
+| `vcopy16(dst, src, n)` | `dst[i] = src[i]` (the two must not overlap) |
+| `vadd16(dst, a, b, n)` | `dst[i] = a[i] + b[i]`, saturated: never above 32767 or below -32768 |
+| `vsub16(dst, a, b, n)` | `dst[i] = a[i] - b[i]`, saturated |
+| `vmax16(dst, a, b, n)` | `dst[i] = max(a[i], b[i])` |
+| `vmin16(dst, a, b, n)` | `dst[i] = min(a[i], b[i])` |
+
+`n` is the number of elements. `vfill16` and `vcopy16` take `uint16_t` arrays, the four others `s_int` arrays (signed). `dst` may be `a` or `b`. Any array or pointer will do, at any position (`&line[3]`):
+
+```c
+uint16_t line[400];
+s_int wave[256], echo[256];
+
+vfill16(line, 0xF800, 400);          // a red line
+vcopy16(&display[y * 400], line, 400);
+vadd16(wave, wave, echo, 256);       // mixed, clipped instead of wrapping
+```
+
+On the ESP32-S3 they use the vector unit, 8 values per instruction, whatever the alignment of the arrays: the first values one at a time until `dst` is on 16 bytes, then blocks of 8 (a source that is not on 16 bytes the same way is read with `ee.ld.128.usar` and `ee.src.q`), then the last ones. On the other chips they are plain C loops (`vcopy16` is `memcpy`). Measured on an ESP32-S3 (test/board_s3/VectorBuiltins), against the same loops in C compiled by GCC, one value at a time:
+
+| 16384 values in internal RAM | built-in | one at a time |
+|---|---:|---:|
+| `vfill16` | 44 µs | 139 µs |
+| `vcopy16` | 70 µs | 343 µs (`memcpy`: 86 µs) |
+| `vadd16` | 96 µs | 1499 µs |
+| `vadd16`, `a` off by 2 bytes | 160 µs | |
+| `vmax16` | 96 µs | 1100 µs |
+
+In PSRAM (96000 values, a 400x240 picture) the memory sets the pace: `vfill16` and `vcopy16` are as fast as `memcpy` there (5.5 and 8.8 ms), `vadd16` takes 11.7 ms instead of 18.1 and `vmax16` 11.7 instead of 16.1.
+
+A sketch can bind its own function under one of these names before compiling: it replaces the built-in.
 
 ## Vector instructions in assembly
 

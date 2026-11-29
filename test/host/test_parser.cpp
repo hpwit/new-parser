@@ -6,6 +6,7 @@
 // take down the rest of the suite -- it's reported as CRASH instead.
 //
 // Build/run with `make run` in this directory.
+#include "vector_builtins.h"
 #include <string>
 #include <cstdio>
 #include <cstdlib>
@@ -1403,6 +1404,130 @@ static void runNamedBindingParametersTest()
             printf("       the script calling them does not compile\n");
         fflush(stdout);
         _exit(ok ? 0 : 1);
+    }
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (WIFSIGNALED(status))
+    {
+        failed++;
+        printf("[CRASH] %s (signal %d)\n", name, WTERMSIG(status));
+    }
+    else if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    {
+        passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
+// vfill16/vcopy16/vadd16/vsub16/vmax16/vmin16 (vector_builtins.cpp): the
+// functions against a reference at every alignment and length (on the host
+// this is the plain path; the S3's PIE path is test/board_s3/VectorBuiltins),
+// and a script calling them, bound automatically, compiles.
+static void runVectorBuiltinsTest()
+{
+    const char *name = "vector built-ins: results at every alignment, a script calling them compiles";
+    printf("RUNNING: %s\n", name);
+    fflush(stdout);
+
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        int bad = 0;
+        static int16_t a[80], b[80], d[80], r[80];
+        uint32_t seed = 12345;
+        for (int i = 0; i < 80; i++)
+        {
+            seed = seed * 1103515245 + 12345;
+            a[i] = (int16_t)(seed >> 8);
+            seed = seed * 1103515245 + 12345;
+            b[i] = (int16_t)(seed >> 8);
+        }
+        a[3] = 30000, b[3] = 30000, a[4] = -30000, b[4] = -30000, a[5] = -30000, b[5] = 30000;
+        typedef void (*binop)(int16_t *, const int16_t *, const int16_t *, int32_t);
+        const binop fast[] = {vadd16, vsub16, vmax16, vmin16};
+        for (int op = 0; op < 4; op++)
+            for (int n = 0; n <= 40; n++)
+                for (int od = 0; od < 4; od++)
+                    for (int oa = 0; oa < 4; oa++)
+                    {
+                        memset(d, 0x55, sizeof(d));
+                        memset(r, 0x55, sizeof(r));
+                        fast[op](d + od, a + oa, b + 1, n);
+                        for (int i = 0; i < n; i++)
+                        {
+                            const int32_t x = a[oa + i], y = b[1 + i];
+                            int32_t v = op == 0 ? x + y : op == 1 ? x - y : op == 2 ? (x > y ? x : y) : (x < y ? x : y);
+                            r[od + i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+                        }
+                        if (memcmp(d, r, sizeof(d)) != 0)
+                            bad++;
+                    }
+        static uint16_t u[80], w[80], s[80];
+        for (int i = 0; i < 80; i++)
+            s[i] = (uint16_t)(i * 977 + 3);
+        for (int n = 0; n <= 40; n++)
+            for (int od = 0; od < 4; od++)
+            {
+                memset(u, 0, sizeof(u));
+                memset(w, 0, sizeof(w));
+                vfill16(u + od, 0xF81F, n);
+                for (int i = 0; i < n; i++)
+                    w[od + i] = 0xF81F;
+                if (memcmp(u, w, sizeof(u)) != 0)
+                    bad++;
+                for (int os = 0; os < 4; os++)
+                {
+                    memset(u, 0, sizeof(u));
+                    memset(w, 0, sizeof(w));
+                    vcopy16(u + od, s + os, n);
+                    memcpy(w + od, s + os, n * 2);
+                    if (memcmp(u, w, sizeof(u)) != 0)
+                        bad++;
+                }
+            }
+        if (bad)
+            printf("       %d wrong results\n", bad);
+        const char *script =
+            "uint16_t px[64];\n"
+            "s_int la[64];\n"
+            "s_int lb[64];\n"
+            "void main()\n"
+            "{\n"
+            "   vfill16(px, 0xF800, 64);\n"
+            "   vcopy16(&px[8], px, 32);\n"
+            "   vadd16(la, la, lb, 64);\n"
+            "   vsub16(la, la, lb, 64);\n"
+            "   vmax16(la, la, lb, 64);\n"
+            "   vmin16(&la[1], la, lb, 63);\n"
+            "}\n";
+        bool ok = compileForTest(script);
+        if (!ok)
+            printf("       the script calling them does not compile\n");
+        // a script's own function of the same name is its own
+        const char *own =
+            "s_int la[16];\n"
+            "void vmax16(s_int *d, s_int *a, int n)\n"
+            "{\n"
+            "   for (int i = 0; i < n; i++)\n"
+            "      if (a[i] > d[i]) d[i] = a[i];\n"
+            "}\n"
+            "void main()\n"
+            "{\n"
+            "   vmax16(la, la, 16);\n"
+            "}\n";
+        if (!compileForTest(own))
+        {
+            printf("       a script with its own vmax16 does not compile\n");
+            ok = false;
+        }
+        fflush(stdout);
+        _exit(ok && bad == 0 ? 0 : 1);
     }
 
     int status = 0;
@@ -4296,6 +4421,7 @@ int main()
     runVarargsOrderTest();
     runCharPointerArgumentsTest();
     runNamedBindingParametersTest();
+    runVectorBuiltinsTest();
     runSwitchErrorsTest();
     runFfloatConstantTest();
     runGenerateBinaryTest(

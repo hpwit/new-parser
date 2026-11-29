@@ -4,6 +4,10 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### 🧮 Vector functions built in
+
+`vfill16(dst, value, n)`, `vcopy16(dst, src, n)`, `vadd16(dst, a, b, n)` and `vsub16` (saturated), `vmax16` and `vmin16`, on arrays of 16-bit values, always available like `printf`. On the ESP32-S3 they run 8 values per instruction on the vector unit, at any alignment of the arrays; elsewhere they are plain loops. In internal RAM, 16384 values: `vadd16` 96 µs instead of 1499 µs for the same loop in C, `vfill16` 44 µs instead of 139, `vcopy16` 70 µs (`memcpy` 86). In PSRAM the memory sets the pace (`vadd16` 11.7 ms instead of 18.1 for a 400x240 picture). Checked against the same done one value at a time for every length up to 70 and every alignment, on the board (test/board_s3/VectorBuiltins) and on the host (`runVectorBuiltinsTest`). → [Vector functions built in](README.md#vector-functions-built-in)
+
 ### ✅ `checkScript()`: the language only, no code
 
 `checkScript(script)` reads and parses a script without generating, optimizing or assembling any code: true when its language is right, else `lastCompileError()` says where and why, as after a compile. It is what an editor's "check" key wants: on `MultiEffectController` it needs about 160 KB of heap at its peak where a compile needs 260 KB, and it takes the parsing's share of a compile's time. Everything the parser used is freed before it returns, the script right or wrong; and a failed parse no longer leaves part of the parser's node pool allocated (16 to 25 KB), after `checkScript()` or `parseScript()`. Host test in `run-large`.
