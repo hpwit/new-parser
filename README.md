@@ -1686,7 +1686,7 @@ for (int x = x0; x < x1; x++)
    buf[o + x] = colour;
 ```
 
-`x0`, `x1`, `o` and the value can each be a variable, a number, or a variable plus or minus a number; the index is `x`, `o + x` or `x + o`. The array can be the script's own or a bound one (`external uint16_t fb[96000];`). The loop becomes a call that stores single pixels until the address is a multiple of 16, then 8 pixels per `ee.vst.128.ip`, then single pixels again; the value is the same as the ordinary loop's, truncated to 16 bits.
+`x0`, `x1`, `o` and the value can each be a variable, a number, or a variable plus or minus a number; the index is `x`, `o + x` or `x + o`. The array can be the script's own or a bound one (`external uint16_t fb[96000];`), or a pointer: bound (SolarOS's `display`), global or local (`uint16_t *src = layer;`). The loop becomes a call that stores single pixels until the address is a multiple of 16, then 8 pixels per `ee.vst.128.ip`, then single pixels again; the value is the same as the ordinary loop's, truncated to 16 bits.
 
 How much it gains depends on where the array is. On the matouch board, 592,000 pixels in spans of 37:
 
@@ -1712,7 +1712,7 @@ for (int i = 0; i < 64; i++)
    pic[o + i] = sprite[p + i];
 ```
 
-The two arrays must be different ones (a copy within one array, `a[x] = a[x + 1]`, is left alone), each the script's own or a bound one; the indexes are `x`, `E + x` or `x + E`, `E` and the bounds as for a fill. The loop stores single pixels until the destination is on 16 bytes, then copies 8 at a time, with `ee.vld.128.ip`, or `ee.ld.128.usar.ip` and `ee.src.q.qup` when the source is not on 16 bytes the same way, then single pixels again. On the matouch board (test/board_s3/VectorLoops):
+The two must have different names (a copy within one array, `a[x] = a[x + 1]`, is left alone), each an array or a pointer as for a fill; two pointers may still point into the same memory, so when the two ranges overlap the copy is done one pixel at a time, as the ordinary loop does it; the indexes are `x`, `E + x` or `x + E`, `E` and the bounds as for a fill. The loop stores single pixels until the destination is on 16 bytes, then copies 8 at a time, with `ee.vld.128.ip`, or `ee.ld.128.usar.ip` and `ee.src.q.qup` when the source is not on 16 bytes the same way, then single pixels again. On the matouch board (test/board_s3/VectorLoops):
 
 | | Ordinary loop | Vectorized |
 |:----|----:|----:|
@@ -1722,6 +1722,16 @@ The two arrays must be different ones (a copy within one array, `a[x] = a[x + 1]
 | Byte loops with variable bounds (a blur and a threshold of 400 bytes, 1000 times) | 58.0 ms | **13.3 ms** |
 
 From PSRAM to PSRAM the memory sets the pace, as for the fills.
+
+What it means for a game depends on where its time goes. Measured on SolarOS (`asm run` against `asm run -n`, which compiles without vector code):
+
+| | Vector code off | On |
+|:----|----:|----:|
+| GameOfLifeVec (byte arrays in internal RAM) | 45.8 ms a frame, 19.5 frames/s | **17.9 ms, 39 frames/s** |
+| Lumenfall (1 fill and 3 copies taken, drawn into the PSRAM frame buffer) | 23.2 ms, 30.3 frames/s | 23.2 ms, 30.3 frames/s |
+| GT 32 (2 fills taken) | 29 to 32 ms, 19.5 frames/s | 30 to 32 ms, 19.5 frames/s |
+
+A game that draws pixel by pixel into PSRAM (sprites with a transparent colour, textures, 3D) gains nothing; loops over arrays in internal RAM do.
 
 ## Writing a loop so that it vectorizes: the game of life
 

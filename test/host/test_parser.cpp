@@ -916,7 +916,8 @@ static void runVectorizeTest()
             "uint8_t a[64]; void f(int n){ for (int i = 0; i < n; i++) { a[i] = 1; } } void main(){ f(3); }",
             "uint8_t a[64]; uint8_t b[64]; void f(int x0, int x1){ for (int i = x0 + 1; i < x1 - 1; i++) a[i] = b[i - 1] > 3; } void main(){ f(3, 9); }",
             "uint8_t a[4, 64]; void f(int y, int n){ for (int i = 0; i < n; i++) a[y, i] = a[y, i] + 1; } void main(){ f(1, 9); }",
-            "uint16_t a[64]; s_int b[64]; void f(int o, int x0, int x1){ for (int x = x0; x < x1; x++) a[o + x] = b[x + 2]; } void main(){ f(1, 2, 9); }"};
+            "uint16_t a[64]; s_int b[64]; void f(int o, int x0, int x1){ for (int x = x0; x < x1; x++) a[o + x] = b[x + 2]; } void main(){ f(1, 2, 9); }",
+            "uint16_t a[64]; uint16_t *pa; void f(int x0, int x1){ uint16_t *src = a; for (int x = x0; x < x1; x++) pa[x] = src[x + 1]; } void main(){ pa = a; f(1, 9); }"};
         for (unsigned k = 0; k < sizeof(yes) / sizeof(yes[0]); k++)
         {
             int m = vectorizedLoops(yes[k], &ok);
