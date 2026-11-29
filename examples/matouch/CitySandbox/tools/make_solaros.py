@@ -4,7 +4,8 @@
 The game is the same; only its bindings change. CitySandbox.ino gives the
 script fb[] with frameOffset(), present(), keyDown(), wadLoad() and
 setWindow(); SolarOS has display (the back buffer, 800 wide), updateDisplay(),
-setPixelsize(), keyHeld() and wad[] (gt32.wad, read next to the script).
+setPixelsize(), setResolution(W400x240) for the window, keyHeld() and wad[]
+(gt32.wad, read next to the script).
 The script gets small versions of the sketch's functions written with those.
 
   ./make_solaros.py [out.sc]     # default: gt32.sc next to this file
@@ -28,69 +29,25 @@ BINDINGS = '''// ===== BINDINGS: SolarOS =====
 '''
 
 HELPERS = '''// ===== SolarOS versions of CitySandbox.ino's functions =====
-int winOn = 0;       // 1: the 400x240 picture in the middle of the panel, at pixel size 1
-int backdrops = 0;   // frame buffers still to get the window's surroundings
-
-// where pixel (0, 0) of this frame goes in display
+// where pixel (0, 0) of this frame goes in display: the driver centres the
+// window itself (W400x240)
 int frameOffset() {
-  if (winOn == 1) return 120 * 800 + 200;
   return 0;
-}
-
-// Around the window: dark purple fading to black, a pink frame and a cyan one.
-void paintBackdrop() {
-  int c;
-  int v;
-  int o;
-  int d;
-  for (int y = 0; y < 480; y++) {
-    c = 0;
-    if (winOn == 1) {
-      v = ((24 - y / 20) / 8) * 2048 + ((6 - y / 80) / 4) * 32 + (60 - y / 8) / 8;
-      c = (v & 255) * 256 + v / 256;
-    }
-    o = y * 800;
-    for (int x = 0; x < 800; x++) display[o + x] = c;
-  }
-  if (winOn == 0) return;
-  for (int f = 0; f < 2; f++) {
-    d = 3;
-    c = PINK_SW;
-    if (f == 1) {
-      d = 7;
-      c = CYAN_SW;
-    }
-    for (int t = 0; t < 2; t++) {
-      for (int x = 200 - d - t; x < 600 + d + t; x++) {
-        display[(120 - d - t) * 800 + x] = c;
-        display[(359 + d + t) * 800 + x] = c;
-      }
-      for (int y = 120 - d - t; y < 360 + d + t; y++) {
-        display[y * 800 + 200 - d - t] = c;
-        display[y * 800 + 599 + d + t] = c;
-      }
-    }
-  }
 }
 
 // the frame is already in the back buffer: show it, the other one is next
 void present() {
   updateDisplay();
-  if (backdrops > 0) {
-    paintBackdrop();
-    backdrops = backdrops - 1;
-  }
 }
 
-// full screen (pixel size 2) or a window in the middle (pixel size 1)
+// full screen (each pixel 2x2) or a window in the middle (each pixel once,
+// black around it); both clear the two frame buffers
 void setWindow(int on) {
-  winOn = on;
   if (on == 1) {
-    setPixelsize(1);
+    setResolution(W400x240);
   } else {
     setPixelsize(2);
   }
-  backdrops = 2;
 }
 
 // KEY_LEFT 1, KEY_RIGHT 2, KEY_UP 3, KEY_DOWN 4, KEY_QUIT 5, KEY_ENTER 6,
