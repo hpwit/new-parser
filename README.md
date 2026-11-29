@@ -128,6 +128,7 @@ Faster code (zero-overhead loops, smaller instructions), a compiler 2 to 3 times
   * [Assembly functions: `__ASM__`](#assembly-functions-__asm__)
 - [ESP32-S3: vector code](#esp32-s3-vector-code)
   * [Loops the compiler vectorizes](#loops-the-compiler-vectorizes)
+  * [When and how to write loops for the vector unit](#when-and-how-to-write-loops-for-the-vector-unit)
   * [Writing a loop so that it vectorizes: the game of life](#writing-a-loop-so-that-it-vectorizes-the-game-of-life)
   * [What happens inside](#what-happens-inside)
   * [Vector functions built in](#vector-functions-built-in)
@@ -1732,6 +1733,46 @@ What it means for a game depends on where its time goes. Measured on SolarOS (`a
 | GT 32 (2 fills taken) | 29 to 32 ms, 19.5 frames/s | 30 to 32 ms, 19.5 frames/s |
 
 A game that draws pixel by pixel into PSRAM (sprites with a transparent colour, textures, 3D) gains nothing; loops over arrays in internal RAM do.
+
+## When and how to write loops for the vector unit
+
+### When it is worth it
+
+The vector unit speeds up loops over arrays in **internal RAM**: the script's own arrays, unless they are very large. There, a vectorized byte loop runs 3 to 4 times faster (CyclicSpirals: 65.1 to 19.4 ms of computing a frame; a blur and a threshold of 400 bytes: 58.0 to 13.3 ms), the built-in functions up to 15 times (`vadd16`), and a whole script can double its frame rate (GameOfLifeVec: 19.5 to 39 frames a second). Look at the loops that run every frame, over hundreds of elements or more: a loop of 10 elements run once a level gains nothing you will see.
+
+It gains little or nothing when the time goes elsewhere:
+
+- **Into PSRAM**, where a large frame buffer lives (SolarOS's `display`, a bound 192 KB array): a fill is as fast either way, a copy 1.3 to 1.5 times faster. The memory sets the pace.
+- **Into pixel-by-pixel drawing**: sprites with a transparent colour (`if (c != KEY)`), textures, 3D. No vector shape covers them. Lumenfall and GT 32 run at the same speed with and without vector code.
+
+To know, measure: on SolarOS, `asm run -n` compiles without vector code, and the frame times go to the serial port every 5 seconds; in a sketch, `setLoopVectorize(false)` before `parseScript()`.
+
+### How to rewrite a loop
+
+The compiler takes three shapes (see [Loops the compiler vectorizes](#loops-the-compiler-vectorizes)); anything else compiles as an ordinary loop. Most loops that are close to a shape can be brought to it:
+
+| Instead of | Write | Why |
+|:----|:----|:----|
+| `if (a[x] > 128) out[x] = 1;` | `out[x] = a[x] > 128;` | no `if`; a comparison is 0 or 1 (`out[x]` gets 0 elsewhere) |
+| `if (a[x] > 128) out[x] = 200;` | `out[x] = (0 - (a[x] > 128)) & 200;` | `0 - (comparison)` is 255 or 0 in a byte: a mask |
+| `if (a[x] > 128) out[x] = b[x]; else out[x] = c[x];` | `uint8_t m = 0 - (a[x] > 128);`<br>`out[x] = (b[x] & m) \| (c[x] & (255 - m));` | the same mask chooses between two values |
+| `int s = a[x] + b[x];` | `uint8_t s = a[x] + b[x];` | temporaries must be `uint8_t` (the store keeps the low byte anyway) |
+| `for (int x = 0; x < n * 2; x++)` | `int m = n * 2;`<br>`for (int x = 0; x < m; x++)` | a bound is a number or a variable, plus or minus a number |
+| `for (int x = x0; x <= x1; x++)` | `for (int x = x0; x < x1 + 1; x++)` | only `<` |
+| `pix[y * 400 + x] = c;` | `int o = y * 400;`<br>`pix[o + x] = c;` | the index is `x`, `o + x` or `x + o` |
+| `a[x] = 0; b[x] = 0;` in one loop | two loops, one store each | one store per loop |
+| `for (...) c[x] = a[x] + b[x];` on `s_int` | `vadd16(c, a, b, n);` | 16-bit arithmetic has no loop shape; the [built-in functions](#vector-functions-built-in) do it (saturated: they stop at 32767 instead of wrapping) |
+
+And what can't be rewritten:
+
+| Loop | Why |
+|:----|:----|
+| `out[x] = (a[x] + b[x]) / 2;` | no `*`, `/` or shifts |
+| `a[x] = a[x - 1] + 1;` | each element depends on the one before |
+| `if (c != KEY) pix[o + x] = c;` | a transparent colour: every pixel is decided on its own |
+| `pix[o + x] = pal[img[x]];` | a table lookup: the elements read are scattered |
+
+When in doubt, compile the script twice and compare the code size (`exec.exe.binary_size`) with and without `setLoopVectorize(false)`: a vectorized loop adds a few hundred bytes.
 
 ## Writing a loop so that it vectorizes: the game of life
 
