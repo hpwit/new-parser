@@ -525,7 +525,8 @@ void optimize(Text *text)
         }
         else if ((strcmp(op, "bge") == 0 || strcmp(op, "blt") == 0 || strcmp(op, "beq") == 0 ||
                   strcmp(op, "bne") == 0 || strcmp(op, "blti") == 0 || strcmp(op, "bgei") == 0 ||
-                  strcmp(op, "beqi") == 0 || strcmp(op, "bnei") == 0) &&
+                  strcmp(op, "beqi") == 0 || strcmp(op, "bnei") == 0 || strcmp(op, "bltui") == 0 ||
+                  strcmp(op, "bgeui") == 0) &&
                  d.size() > 1)
         {
             SplitResult d2(d.get(1), ",");
@@ -643,7 +644,7 @@ void optimize(Text *text)
         else if ((strcmp(op, "round.s") == 0 || strcmp(op, "floor.s") == 0 || strcmp(op, "float.s") == 0 ||
                   strcmp(op, "l32i") == 0 || strcmp(op, "s32i") == 0 || strcmp(op, "l16i") == 0 ||
                   strcmp(op, "l16si") == 0 || strcmp(op, "l16ui") == 0 || strcmp(op, "l8ui") == 0 ||
-                  strcmp(op, "s8i") == 0 || strcmp(op, "s16i") == 0 || strcmp(op, "addi") == 0 ||
+                  strcmp(op, "l8si") == 0 || strcmp(op, "s8i") == 0 || strcmp(op, "s16i") == 0 || strcmp(op, "addi") == 0 ||
                   strcmp(op, "trunc.s") == 0) &&
                  d.size() > 1)
         {
@@ -1034,8 +1035,8 @@ static bool isFunctionLabel(const char *line)
 static bool writesFirstOperandOnly(const char *op)
 {
     static const char *ops[] = {
-        "movi", "mov", "movr", "fill", "pop", "mov.s", "l32i", "l16i", "l16ui", "l16si", "l8ui", "lsi", "l32r", "movExt",
-        "add", "addi", "sub", "mull", "quos", "quou", "remu", "rems", "and", "or", "xor", "extui",
+        "movi", "mov", "movr", "fill", "pop", "mov.s", "l32i", "l16i", "l16ui", "l16si", "l8ui", "l8si", "lsi", "l32r", "movExt",
+        "add", "addi", "sub", "mull", "quos", "quou", "remu", "rems", "and", "or", "xor", "extui", "sext",
         "slli", "srli", "srai", "sll", "srl", "sra", "addx2", "addx4", "addx8", "subx8", "neg", "neg.s", "abs.s", "abs", "mulsh", "src",
         "float.s", "ufloat.s", "trunc.s", "wfr", "rfr", "add.s", "sub.s", "mul.s", "const.s",
         "nexp01.s", "div0.s"};
@@ -1878,7 +1879,7 @@ static int promoteFunction(Text *text, int start, int end)
             continue;
         bool word = strcmp(op, "l32i") == 0 || strcmp(op, "s32i") == 0 || strcmp(op, "lsi") == 0 || strcmp(op, "ssi") == 0;
         bool narrow = strcmp(op, "l8ui") == 0 || strcmp(op, "s8i") == 0 || strcmp(op, "l16ui") == 0 ||
-                      strcmp(op, "l16si") == 0 || strcmp(op, "s16i") == 0;
+                      strcmp(op, "l16si") == 0 || strcmp(op, "s16i") == 0 || strcmp(op, "l8si") == 0;
         if (n != 3 || strcmp(ops[1], "a1") != 0 || strcmp(ops[0], "a1") == 0 || (!word && !narrow))
         {
             // the frame's address is used some other way: leave it alone
@@ -2312,6 +2313,7 @@ static bool collectSlots(LineFlow *f, int frame, long *weight, LoopCandidate *ca
                     : strcmp(op, "l8ui") == 0 || strcmp(op, "s8i") == 0 ? 1
                     : strcmp(op, "l16ui") == 0 || strcmp(op, "s16i") == 0 ? 2
                     : strcmp(op, "l16si") == 0 ? -2
+                    : strcmp(op, "l8si") == 0  ? -1
                                                 : 0;
         if (n != 3 || strcmp(ops[1], "a1") != 0 || strcmp(ops[0], "a1") == 0 || width == 0)
             return false;
@@ -3105,7 +3107,8 @@ static int tidyFunction(Text *text, int start, int end)
     static const char *const inverse[][2] = {{"blt", "bge"}, {"bge", "blt"}, {"bltu", "bgeu"}, {"bgeu", "bltu"},
                                              {"beq", "bne"}, {"bne", "beq"}, {"blti", "bgei"}, {"bgei", "blti"},
                                              {"beqi", "bnei"}, {"bnei", "beqi"}, {"beqz", "bnez"}, {"bnez", "beqz"},
-                                             {"bltz", "bgez"}, {"bgez", "bltz"}};
+                                             {"bltz", "bgez"}, {"bgez", "bltz"}, {"bltui", "bgeui"},
+                                             {"bgeui", "bltui"}};
     for (int i = 0; i + 2 < f.n && changes == 0; i++)
     {
         if (f.target[i] != i + 2 || strncmp(f.line[i + 1], "j ", 2) != 0 || f.line[i][0] != 'b')
@@ -3760,7 +3763,8 @@ static bool zolFor(LineFlow *f, int b, ZolShape *z)
     lineOp(f->line[b], bop, sizeof(bop));
     bool inclusive = strcmp(bop, "bge") == 0 || strcmp(bop, "bgeu") == 0;
     if (k < 0 || k >= b ||
-        (strcmp(bop, "blt") != 0 && strcmp(bop, "bltu") != 0 && strcmp(bop, "blti") != 0 && !inclusive))
+        (strcmp(bop, "blt") != 0 && strcmp(bop, "bltu") != 0 && strcmp(bop, "blti") != 0 &&
+         strcmp(bop, "bltui") != 0 && !inclusive))
         return false;
     int p = k - 1;
     while (p >= 0 && f->line[p][0] == 0)
@@ -3806,7 +3810,8 @@ static bool zolWhile(LineFlow *f, int b, ZolShape *z)
         tb++;
     char bop[8];
     lineOp(f->line[tb], bop, sizeof(bop));
-    if (tb >= b || (strcmp(bop, "bge") != 0 && strcmp(bop, "bgeu") != 0 && strcmp(bop, "bgei") != 0))
+    if (tb >= b || (strcmp(bop, "bge") != 0 && strcmp(bop, "bgeu") != 0 && strcmp(bop, "bgei") != 0 &&
+                    strcmp(bop, "bgeui") != 0))
         return false;
     // the test leaves to just after the j
     int e = b + 1;
@@ -3977,7 +3982,7 @@ static int zeroOverheadLoop(Text *text, int start, int end)
             int idx = atoi(ops[1]);
             if (idx < 0 || idx > 15)
                 continue;
-            snprintf(guard, sizeof(guard), "bgei %s,%s,%s", ops[0], ops[1], label);
+            snprintf(guard, sizeof(guard), "%s %s,%s,%s", strchr(op, 'u') != NULL ? "bgeui" : "bgei", ops[0], ops[1], label);
             snprintf(count1, sizeof(count1), "movi a%d,%d", cnt, b4const[idx]);
             snprintf(count2, sizeof(count2), "sub a%d,a%d,%s", cnt, cnt, ops[0]);
         }
@@ -4098,4 +4103,25 @@ void zeroOverheadLoops(Text *text)
         }
         i = end;
     }
+}
+
+// `l8si aD,aS,n` (an int8_t load): the chip has no such instruction, it is
+// `l8ui aD,aS,n` and `sext aD,aD,7`.
+void lowerSignedByteLoads(Text *text)
+{
+    for (int i = 0; i < text->size(); i++)
+    {
+        const char *l = *text->getChildAtPos(i);
+        while (*l == ' ')
+            l++;
+        if (strncmp(l, "l8si ", 5) != 0)
+            continue;
+        int reg = atoi(l + 6);
+        char *load = string_format("l8ui %s", l + 5);
+        text->replaceText(i, (const char *)load);
+        free(load);
+        text->addAfter(i, string_format("sext a%d,a%d,7", reg, reg));
+        i++;
+    }
+    text->end();
 }

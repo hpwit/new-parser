@@ -81,6 +81,7 @@ const char *nodeTypeNames[] =
 		"jsonBindingNode",
 		"switchNode",
 		"caseNode",
+		"doWhileNode",
 		"UnknownNode"
 
 #endif
@@ -859,6 +860,9 @@ void NodeToken::visitNode()
 		break;
 	case caseNode:
 		_visitcaseNode(this);
+		break;
+	case doWhileNode:
+		_visitdoWhileNode(this);
 		break;
 	case UnknownNode:
 		_visitUnknownNode(this);

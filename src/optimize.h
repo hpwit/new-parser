@@ -110,4 +110,6 @@ void scheduleLoadUse(Text *text);
 // zero-overhead loops (`loop`): no limit reload, no taken branch per
 // iteration. Runs last. See optimize.cpp.
 void zeroOverheadLoops(Text *text);
+// int8_t loads, at the end of the optimizer: see optimize.cpp
+void lowerSignedByteLoads(Text *text);
 #endif

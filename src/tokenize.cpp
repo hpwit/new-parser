@@ -50,6 +50,10 @@ tokenType __keywordTypes[] = {
     TokenKeywordSwitch,
     TokenKeywordCase,
     TokenKeywordDefault,
+    TokenKeywordDo,
+    TokenKeywordConst,
+    TokenKeywordEnum,
+    TokenKeywordVarType, // int8_t: as ffloat
     TokenKeywordVarType // ffloat: a type, but after the others (see __ffloat__)
 
 };
@@ -170,7 +174,11 @@ const char * tokenNames[] = {
     "TokenKeywordAs",
     "TokenKeywordSwitch",
     "TokenKeywordCase",
-    "TokenKeywordDefault"
+    "TokenKeywordDefault",
+    "TokenKeywordDo",
+    "TokenKeywordConst",
+    "TokenKeywordEnum",
+    "TokenTilde"
 
 #endif
 };
@@ -191,7 +199,8 @@ const char * varTypeEnumNames[] = {
     "__bool__",
     "__userDefined__",
     "__unknown__",
-    "__ffloat__"
+    "__ffloat__",
+    "__int8_t__"
 #endif
 
 };
@@ -202,7 +211,7 @@ const char * keyword_array[] =
      "import", "from", "__ASM__",
      "define", "safe_mode", "_header_", "_content_", "and", "or", "continue",
      "break", "fabs", "abs", "save_reg",
-     "save_reg_abs", "struct","override","json","as","switch","case","default","ffloat"};
+     "save_reg_abs", "struct","override","json","as","switch","case","default","do","const","enum","int8_t","ffloat"};
 
 bool _for_display = false;
 
@@ -431,6 +440,18 @@ varType _varTypes[] = {
      .sizes = {4},
      .size = 1,
      .total_size = 4},
+    {._varType = __int8_t__,
+     .varName = (char *)"num",
+     ._varSize = 1,
+     .load = {l8si},
+     .store = {s8i},
+     .membersNames = {},
+     .starts = {},
+     .memberSize = {},
+     .types = {},
+     .sizes = {1},
+     .size = 1,
+     .total_size = 1},
 };
 
  Script::Script()
@@ -1016,6 +1037,27 @@ Token transNumber(char *str, char *end,Tokens *_tks)
             }
         }
     }
+    // 0b101: kept as its decimal value (it used to read as 0)
+    char *digits = *str == '-' ? str + 1 : str;
+    if (end - digits >= 2 && digits[0] == '0' && (digits[1] == 'b' || digits[1] == 'B'))
+    {
+        uint32_t v = 0;
+        bool binary = true;
+        for (char *c = digits + 2; c <= end; c++)
+        {
+            binary = binary && (*c == '0' || *c == '1');
+            v = v * 2 + (*c == '1');
+        }
+        if (binary)
+        {
+            Token b = Token(TokenNumber, (int)__int__);
+            char *text = string_format("%d", digits == str ? (int)v : -(int)v);
+            b.addText(text); // the pool keeps text
+            if (todelete)
+                free(str);
+            return b;
+        }
+    }
     char *p = strpbrk(str, ".");
     Token t;
     if (p != NULL and p < end)
@@ -1367,6 +1409,8 @@ int tokenizer(Script *script, bool update, bool increae_line,
                     t._vartype = isKeyword(vchar, endchar);
                 if (isKeyword(vchar, endchar) == nb_keywords - 1) // "ffloat"
                     t._vartype = __ffloat__;
+                if (isKeyword(vchar, endchar) == nb_keywords - 2) // "int8_t"
+                    t._vartype = __int8_t__;
                 if (t.getType() == TokenKeywordExternalVar)
                 {
                     t.type = (int)TokenExternal;
@@ -2135,6 +2179,73 @@ int tokenizer(Script *script, bool update, bool increae_line,
                 _tks->push(t);
             continue;
         }
+        if (c == '\'' && !_for_display)
+        {
+            // 'a', '\n': the character's code, an int
+            int value = (unsigned char)script->nextChar();
+            int width = 2;
+            if (value == '\\')
+            {
+                value = (unsigned char)script->nextChar();
+                width++;
+                switch (value)
+                {
+                case 'n':
+                    value = '\n';
+                    break;
+                case 'r':
+                    value = '\r';
+                    break;
+                case 't':
+                    value = '\t';
+                    break;
+                case 'b':
+                    value = '\b';
+                    break;
+                case 'e':
+                    value = 27;
+                    break;
+                case '0':
+                    value = 0;
+                    break;
+                default: // \\ \' \"
+                    break;
+                }
+            }
+            if (value == '\n' && width == 2)
+                script->previousChar(); // a quote alone at the end of a line
+            else if (script->nextChar() == '\'')
+            {
+                char *text = string_format("%d", value);
+                t = Token(TokenNumber, (int)__int__);
+                t.addText(text); // the pool keeps text
+                t.line = _token_line;
+                t.pos = pos_in_line;
+                t.lineref = line_ref;
+                pos_in_line += width;
+                _tks->push(t);
+                nbReadToken++;
+                continue;
+            }
+            else
+                script->previousChar();
+            t = Token(TokenUnknown, EOF_VARTYPE, _token_line);
+            t.pos = pos_in_line;
+            t.lineref = line_ref;
+            _tks->push(t);
+            nbReadToken++;
+            continue;
+        }
+        if (c == '~')
+        {
+            t = Token(TokenTilde, EOF_VARTYPE, _token_line);
+            if (_for_display)
+                t.addText("~");
+            t.pos = pos_in_line;
+            t.lineref = line_ref;
+            _tks->push(t);
+            continue;
+        }
         if (c == '\'')
         {
             // Token t;
@@ -2313,6 +2424,9 @@ int findMember(varType *v, char * member)
     for (int i = 0; i < v->size; i++)
     {
         //    printf("look for %s %s\n", member.c_str(), v->membersNames[i].c_str());
+        // fewer members than components when there is padding
+        if (v->membersNames[i] == NULL)
+            break;
         if (strcmp(v->membersNames[i],member) == 0)
         {
             return i;

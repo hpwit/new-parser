@@ -100,6 +100,7 @@ struct ForInPending
 {
     vect<Token> decl;
     ForInAlias alias;
+    int names; // localArrayNames before the loop
 };
 static vect<ForInPending *> forInPending;
 // the current token is an alias rewritten: the original, to put it back
@@ -128,11 +129,431 @@ static void rewriteForInAlias(Tokens *tks, tokenType before)
     }
 }
 
+// A local array is kept with the globals, under its name: the second one
+// of a name (in another function, or hiding a global) gets another, which
+// replaces it as the tokens come, until its block ends. NULL: the name is
+// again a variable's own (an inner `int t` behind an array t).
+struct LocalArrayName
+{
+    char *name;
+    char *as;
+};
+static vect<LocalArrayName> localArrayNames;
+// the names taken so far
+static vect<char *> localArrays;
+
+static void dropLocalArrayNames(int keep)
+{
+    while (localArrayNames.size() > keep)
+    {
+        free(localArrayNames[localArrayNames.size() - 1].name);
+        free(localArrayNames[localArrayNames.size() - 1].as);
+        localArrayNames.pop_back();
+    }
+}
+
+static void renameLocalArrayUse(Token *t)
+{
+    for (int i = localArrayNames.size() - 1; i >= 0; i--)
+        if (strcmp(localArrayNames[i].name, t->getText()) == 0)
+        {
+            if (localArrayNames[i].as != NULL)
+                t->addText((const char *)localArrayNames[i].as);
+            return;
+        }
+}
+
+// The names a script gives to numbers, `const int SIZE = 5;` and
+// `enum { RED, GREEN };`: read as the number wherever they come (an array's
+// size, a case...), as a #define would be, unless a variable hides them.
+struct NamedConstant
+{
+    char *name;
+    Token value;
+};
+static vect<NamedConstant> namedConstants;
+// enum types: int
+static vect<char *> enumNames;
+// the current token had `const` in front
+static bool constSeen = false;
+
+static void clearNamedConstants()
+{
+    for (int i = 0; i < namedConstants.size(); i++)
+        free(namedConstants[i].name);
+    namedConstants.clear();
+    for (int i = 0; i < enumNames.size(); i++)
+        free(enumNames[i]);
+    enumNames.clear();
+    constSeen = false;
+    dropLocalArrayNames(0);
+    for (int i = 0; i < localArrays.size(); i++)
+        free(localArrays[i]);
+    localArrays.clear();
+}
+
+static int findNamedConstant(const char *name)
+{
+    for (int i = 0; i < namedConstants.size(); i++)
+        if (strcmp(namedConstants[i].name, name) == 0)
+            return i;
+    return -1;
+}
+
+static Token madeToken(Token *at, tokenType type, int vartype, const char *text)
+{
+    Token t = Token(type, vartype, at->line);
+    t.pos = at->pos;
+    t.lineref = at->lineref;
+    t.addText(text);
+    return t;
+}
+
+void Parser::rewriteConstants(tokenType before)
+{
+    if (_tks != &__allTokens) // a binding's declaration
+        return;
+    while (Match(TokenKeywordConst))
+    {
+        _tks->remove(0);
+        constSeen = true;
+    }
+    if (Match(TokenKeywordEnum) && Match(TokenIdentifier, 1) && !Match(TokenOpenCurlyBracket, 2))
+        _tks->remove(0); // `enum Color c`
+    if (!Match(TokenIdentifier) || before == TokenMember || before == TokenKeywordVarType ||
+        before == TokenUserDefinedVariable || before == TokenKeywordEnum)
+        return;
+    const char *name = current()->getText();
+    Token with;
+    int k = findNamedConstant(name);
+    if (k >= 0)
+    {
+        with = madeToken(current(), TokenNumber, namedConstants[k].value._vartype, namedConstants[k].value.getText());
+        if (Match(TokenOpenParenthesis, 1))
+            return;
+    }
+    else
+    {
+        int e = 0;
+        while (e < enumNames.size() && strcmp(enumNames[e], name) != 0)
+            e++;
+        if (e == enumNames.size())
+            return;
+        with = madeToken(current(), TokenKeywordVarType, __int__, "int");
+    }
+    NodeToken *found = search_result;
+    findVariable(current_cntx, current()->getText(), false);
+    bool hidden = search_result != NULL;
+    search_result = found;
+    if (hidden)
+        return;
+    *current() = with;
+}
+
+// The value of a constant expression in the tokens from *i on (an integer:
+// numbers, named constants, + - * / % << >> & | ~ and parentheses, with
+// the language's priorities). level 0: a value.
+bool Parser::constantTerm(int *i, long *v, int level)
+{
+    if (level == 0)
+    {
+        Token *t = peek(*i);
+        if (Match(TokenSubstraction, *i) || Match(TokenTilde, *i) || Match(TokenAddition, *i))
+        {
+            tokenType op = t->getType();
+            (*i)++;
+            if (!constantTerm(i, v, 0))
+                return false;
+            *v = op == TokenSubstraction ? -*v : op == TokenTilde ? ~*v : *v;
+            return true;
+        }
+        if (Match(TokenOpenParenthesis, *i))
+        {
+            (*i)++;
+            if (!constantValue(i, v) || !Match(TokenCloseParenthesis, *i))
+                return false;
+            (*i)++;
+            return true;
+        }
+        const char *text = NULL;
+        if (Match(TokenNumber, *i) && t->_vartype == __int__)
+            text = t->getText();
+        else if (Match(TokenIdentifier, *i))
+        {
+            int k = findNamedConstant(t->getText());
+            if (k >= 0 && namedConstants[k].value._vartype == __int__)
+                text = namedConstants[k].value.getText();
+        }
+        if (text == NULL)
+            return false;
+        *v = (long)strtoll(text, NULL, strchr(text, 'x') || strchr(text, 'X') ? 16 : 10);
+        (*i)++;
+        return true;
+    }
+    if (!constantTerm(i, v, level - 1))
+        return false;
+    while (level == 1 ? Match(TokenStar, *i) || Match(TokenSlash, *i) || Match(TokenModulo, *i) ||
+                            Match(TokenUppersand, *i) || Match(TokenKeywordAnd, *i) || Match(TokenKeywordOr, *i)
+                      : Match(TokenAddition, *i) || Match(TokenSubstraction, *i) || Match(TokenShiftLeft, *i) ||
+                            Match(TokenShiftRight, *i))
+    {
+        tokenType op = peek(*i)->getType();
+        long w;
+        (*i)++;
+        if (!constantTerm(i, &w, level - 1))
+            return false;
+        switch (op)
+        {
+        case TokenStar:
+            *v *= w;
+            break;
+        case TokenSlash:
+        case TokenModulo:
+            if (w == 0)
+                return false;
+            *v = op == TokenSlash ? *v / w : *v % w;
+            break;
+        case TokenUppersand:
+        case TokenKeywordAnd:
+            *v &= w;
+            break;
+        case TokenKeywordOr:
+            *v |= w;
+            break;
+        case TokenAddition:
+            *v += w;
+            break;
+        case TokenSubstraction:
+            *v -= w;
+            break;
+        default:
+            if (w < 0 || w > 31)
+                return false;
+            *v = op == TokenShiftLeft ? *v << w : *v >> w;
+            break;
+        }
+        *v = (int32_t)*v;
+    }
+    return true;
+}
+
+bool Parser::constantValue(int *i, long *v)
+{
+    return constantTerm(i, v, 2);
+}
+
+// On the name of a local being declared: see LocalArrayName.
+void Parser::renameLocalArray()
+{
+    LocalArrayName n;
+    n.as = NULL;
+    if (!Match(TokenOpenBracket, 1))
+    {
+        bool renamed = false;
+        for (int i = 0; i < localArrayNames.size(); i++)
+            renamed = renamed || strcmp(localArrayNames[i].name, current()->getText()) == 0;
+        if (!renamed)
+            return;
+        n.name = strdup(current()->getText());
+        localArrayNames.push_back(n);
+        return;
+    }
+    findVariable(current_cntx, current(), true);
+    if (search_result != NULL)
+        return; // twice in the same block: an error
+    n.name = strdup(current()->getText());
+    findVariable(&main_context, current(), true);
+    bool taken = search_result != NULL;
+    for (int i = 0; i < localArrays.size() && !taken; i++)
+        taken = strcmp(localArrays[i], n.name) == 0;
+    if (!taken)
+    {
+        localArrays.push_back(n.name);
+        return;
+    }
+    static int number = 0;
+    n.as = string_format("%s__%d", n.name, ++number);
+    current()->addText((const char *)n.as);
+    localArrayNames.push_back(n);
+}
+
+// The constant expression at the current token (`W * H`, an array's size),
+// made one number.
+void Parser::foldConstant()
+{
+    int n = 0;
+    long v;
+    if (!constantValue(&n, &v) || n < 2)
+        return;
+    Token here = *current();
+    char *text = string_format("%ld", v);
+    for (int i = 1; i < n; i++)
+        _tks->remove(1);
+    *current() = madeToken(&here, TokenNumber, __int__, text);
+    free(text);
+}
+
+// `const int A = 5, B = A * 2;` at the top level, on its type: kept as
+// numbers, no variable (an address can't be taken, nothing can be stored).
+// False, nothing read, when a value is not known now or the type is another
+// (a string, an ffloat, an array...): an ordinary variable then.
+bool Parser::parseConstants()
+{
+    int type = current()->_vartype;
+    if (!Match(TokenKeywordVarType) ||
+        !(type == __int__ || type == __uint8_t__ || type == __uint16_t__ || type == __uint32_t__ || type == __s_int__ ||
+          type == __int8_t__ || type == __bool__ || type == __float__))
+        return false;
+    int known = namedConstants.size();
+    int i = 1;
+    while (true)
+    {
+        Token name = *peek(i); // a copy: peek() can move the tokens
+        bool ok = Match(TokenIdentifier, i) && Match(TokenEqual, i + 1);
+        char *text = NULL;
+        if (ok)
+        {
+            NodeToken *found = search_result;
+            findVariable(&main_context, name.getText(), false);
+            bool twice = search_result != NULL || findNamedConstant(name.getText()) >= 0;
+            search_result = found;
+            if (twice)
+            {
+                Error.error = alreadyDeclaredVariableInScope;
+                Error.token = peek(i);
+                return true;
+            }
+            i += 2;
+            if (type == __float__)
+            {
+                const char *sign = "";
+                if (Match(TokenSubstraction, i))
+                {
+                    sign = "-";
+                    i++;
+                }
+                ok = Match(TokenNumber, i) && strchr(peek(i)->getText(), 'x') == NULL;
+                if (ok)
+                    text = string_format("%s%s%s", sign, peek(i)->getText(), strchr(peek(i)->getText(), '.') ? "" : ".0");
+                i++;
+            }
+            else
+            {
+                long v = 0;
+                ok = constantValue(&i, &v);
+                // a number in a script is an int
+                if (type == __uint32_t__ && (v < 0 || v > 0x7fffffffL))
+                    ok = false;
+                switch (type)
+                {
+                case __uint8_t__:
+                    v = (uint8_t)v;
+                    break;
+                case __uint16_t__:
+                    v = (uint16_t)v;
+                    break;
+                case __s_int__:
+                    v = (int16_t)v;
+                    break;
+                case __int8_t__:
+                    v = (int8_t)v;
+                    break;
+                case __bool__:
+                    v = v != 0;
+                    break;
+                default:
+                    break;
+                }
+                if (ok)
+                    text = string_format("%ld", v);
+            }
+        }
+        if (!ok || !(Match(TokenComma, i) || Match(TokenSemicolon, i)))
+        {
+            free(text);
+            while (namedConstants.size() > known)
+            {
+                free(namedConstants[namedConstants.size() - 1].name);
+                namedConstants.pop_back();
+            }
+            return false;
+        }
+        NamedConstant c;
+        c.name = strdup(name.getText());
+        c.value = madeToken(&name, TokenNumber, type == __float__ ? __float__ : __int__, text);
+        free(text);
+        namedConstants.push_back(c);
+        if (Match(TokenSemicolon, i))
+            break;
+        i++;
+    }
+    for (; i >= 0; i--)
+        next();
+    return true;
+}
+
+// `enum Color { RED, GREEN = 5, BLUE };` (the name is optional)
+void Parser::parseEnum()
+{
+    next();
+    if (Match(TokenIdentifier))
+    {
+        enumNames.push_back(strdup(current()->getText()));
+        next();
+    }
+    if (!Match(TokenOpenCurlyBracket))
+        RETURN_ERROR(expectingOpenCurlyBracket)
+    long value = 0;
+    next();
+    while (!Match(TokenCloseCurlyBracket))
+    {
+        if (Match(TokenNumber))
+            RETURN_ERROR(alreadyDeclaredVariableInScope) // a constant's name, replaced
+        if (!Match(TokenIdentifier))
+            RETURN_ERROR(expectingCloseCurlyBracket)
+        findVariable(&main_context, current()->getText(), false);
+        if (search_result != NULL)
+            RETURN_ERROR(alreadyDeclaredVariableInScope)
+        NamedConstant c;
+        int i = 1;
+        if (Match(TokenEqual, 1))
+        {
+            i = 2;
+            if (!constantValue(&i, &value))
+                RETURN_ERROR(expectingInteger)
+        }
+        c.name = strdup(current()->getText());
+        char *text = string_format("%ld", value);
+        c.value = madeToken(current(), TokenNumber, __int__, text);
+        free(text);
+        value++;
+        bool more = Match(TokenComma, i);
+        if (!more && !Match(TokenCloseCurlyBracket, i))
+            RETURN_ERROR(expectingcomma)
+        for (; i > 0; i--)
+            next();
+        namedConstants.push_back(c);
+        if (more)
+            next();
+    }
+    next();
+    if (!Match(TokenSemicolon))
+        RETURN_ERROR(expectingSemicolon)
+    next();
+}
+
 Token *Parser::next()
 {
     tokenType before = current()->getType();
     _tks->next();
     rewriteForInAlias(_tks, before);
+    constSeen = false;
+    if (localArrayNames.size() > 0 && Match(TokenIdentifier) && before != TokenMember &&
+        before != TokenKeywordVarType && before != TokenUserDefinedVariable)
+        renameLocalArrayUse(current());
+    if (Match(TokenIdentifier) ? namedConstants.size() + enumNames.size() > 0
+                               : Match(TokenKeywordConst) || Match(TokenKeywordEnum))
+        rewriteConstants(before);
     return current();
 }
 Token *Parser::prev()
@@ -269,6 +690,7 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     PARSER_LOG("fold address scales")
     foldAddressScales(&content);
     removeBlankLines(&content);
+    lowerSignedByteLoads(&content);
     PARSER_LOG("schedule loads")
     scheduleLoadUse(&content);
     PARSER_LOG("zero-overhead loops")
@@ -278,6 +700,7 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     // Global initializers run as one more function, @__footer.
     compileProgressRange(PROGRESS_OPTIMIZED, PROGRESS_OPTIMIZED, "optimizing");
     preserveAcrossCalls(&footer);
+    lowerSignedByteLoads(&footer);
     PARSER_PHASE("optimized")
     compileProgressRange(PROGRESS_OPTIMIZED, PROGRESS_ASM_LINES, "assembling");
 }
@@ -467,15 +890,6 @@ static void sizeArrayFromInitializer(NodeToken *nd, Token *at)
     }
 }
 
-static Token forInToken(Token *at, tokenType type, int vartype, const char *text)
-{
-    Token t = Token(type, vartype, at->line);
-    t.pos = at->pos;
-    t.lineref = at->lineref;
-    t.addText(text);
-    return t;
-}
-
 // `for (x in a)`, `for (int x in a)` and `for (int x : a)`, a an array of
 // one dimension with a known size, run the body once per element of a,
 // in x. Called on the `for` token: the header is rewritten in the token
@@ -499,7 +913,9 @@ bool Parser::rewriteForIn(vect<Token> *decl, ForInAlias *alias)
         !(Match(TokenIdentifier, name + 1) && strcmp(peek(name + 1)->getText(), "in") == 0))
         return false;
 
-    Token *at = current();
+    Token here = *current(); // a copy: reading or inserting tokens moves them
+    Token *at = &here;
+    renameLocalArrayUse(peek(name + 2));
     findVariable(current_cntx, peek(name + 2)->getText(), false);
     NodeToken *array = search_result;
     if (array == NULL)
@@ -526,10 +942,10 @@ bool Parser::rewriteForIn(vect<Token> *decl, ForInAlias *alias)
     {
         ForInAlias a;
         a.name = strdup(peek(name)->getText());
-        a.tokens[0] = forInToken(at, TokenIdentifier, EOF_VARTYPE, array->getText());
-        a.tokens[1] = forInToken(at, TokenOpenBracket, EOF_VARTYPE, "[");
-        a.tokens[2] = forInToken(at, TokenIdentifier, EOF_VARTYPE, index);
-        a.tokens[3] = forInToken(at, TokenCloseBracket, EOF_VARTYPE, "]");
+        a.tokens[0] = madeToken(at, TokenIdentifier, EOF_VARTYPE, array->getText());
+        a.tokens[1] = madeToken(at, TokenOpenBracket, EOF_VARTYPE, "[");
+        a.tokens[2] = madeToken(at, TokenIdentifier, EOF_VARTYPE, index);
+        a.tokens[3] = madeToken(at, TokenCloseBracket, EOF_VARTYPE, "]");
         *alias = a;
     }
     // x = a[__forinN];  with the type in front when x is declared here
@@ -546,20 +962,20 @@ bool Parser::rewriteForIn(vect<Token> *decl, ForInAlias *alias)
             // char *names[]: s is a char *, not the uint32_t it is stored as
             int pointee = pointerArrayTarget(array->getTargetText());
             int type = pointee >= 0 ? pointee : array->_vartype;
-            decl->push_back(forInToken(at, TokenKeywordVarType, type, _varTypes[type].varName));
+            decl->push_back(madeToken(at, TokenKeywordVarType, type, _varTypes[type].varName));
             if (pointee >= 0)
-                decl->push_back(forInToken(at, TokenStar, EOF_VARTYPE, "*"));
+                decl->push_back(madeToken(at, TokenStar, EOF_VARTYPE, "*"));
         }
     }
     if (alias->name == NULL)
     {
-        decl->push_back(forInToken(at, TokenIdentifier, EOF_VARTYPE, peek(name)->getText()));
-        decl->push_back(forInToken(at, TokenEqual, EOF_VARTYPE, "="));
-        decl->push_back(forInToken(at, TokenIdentifier, EOF_VARTYPE, array->getText()));
-        decl->push_back(forInToken(at, TokenOpenBracket, EOF_VARTYPE, "["));
-        decl->push_back(forInToken(at, TokenIdentifier, EOF_VARTYPE, index));
-        decl->push_back(forInToken(at, TokenCloseBracket, EOF_VARTYPE, "]"));
-        decl->push_back(forInToken(at, TokenSemicolon, EOF_VARTYPE, ";"));
+        decl->push_back(madeToken(at, TokenIdentifier, EOF_VARTYPE, peek(name)->getText()));
+        decl->push_back(madeToken(at, TokenEqual, EOF_VARTYPE, "="));
+        decl->push_back(madeToken(at, TokenIdentifier, EOF_VARTYPE, array->getText()));
+        decl->push_back(madeToken(at, TokenOpenBracket, EOF_VARTYPE, "["));
+        decl->push_back(madeToken(at, TokenIdentifier, EOF_VARTYPE, index));
+        decl->push_back(madeToken(at, TokenCloseBracket, EOF_VARTYPE, "]"));
+        decl->push_back(madeToken(at, TokenSemicolon, EOF_VARTYPE, ";"));
     }
 
     // the header, up to its `)`
@@ -567,17 +983,17 @@ bool Parser::rewriteForIn(vect<Token> *decl, ForInAlias *alias)
         _tks->remove(2);
     char *size = string_format("%d", count);
     Token header[] = {
-        forInToken(at, TokenKeywordVarType, __int__, "int"),
-        forInToken(at, TokenIdentifier, EOF_VARTYPE, index),
-        forInToken(at, TokenEqual, EOF_VARTYPE, "="),
-        forInToken(at, TokenNumber, __int__, "0"),
-        forInToken(at, TokenSemicolon, EOF_VARTYPE, ";"),
-        forInToken(at, TokenIdentifier, EOF_VARTYPE, index),
-        forInToken(at, TokenLessThan, EOF_VARTYPE, "<"),
-        forInToken(at, TokenNumber, __int__, size),
-        forInToken(at, TokenSemicolon, EOF_VARTYPE, ";"),
-        forInToken(at, TokenIdentifier, EOF_VARTYPE, index),
-        forInToken(at, TokenPlusPlus, EOF_VARTYPE, "++"),
+        madeToken(at, TokenKeywordVarType, __int__, "int"),
+        madeToken(at, TokenIdentifier, EOF_VARTYPE, index),
+        madeToken(at, TokenEqual, EOF_VARTYPE, "="),
+        madeToken(at, TokenNumber, __int__, "0"),
+        madeToken(at, TokenSemicolon, EOF_VARTYPE, ";"),
+        madeToken(at, TokenIdentifier, EOF_VARTYPE, index),
+        madeToken(at, TokenLessThan, EOF_VARTYPE, "<"),
+        madeToken(at, TokenNumber, __int__, size),
+        madeToken(at, TokenSemicolon, EOF_VARTYPE, ";"),
+        madeToken(at, TokenIdentifier, EOF_VARTYPE, index),
+        madeToken(at, TokenPlusPlus, EOF_VARTYPE, "++"),
     };
     for (int i = 0; i < (int)(sizeof(header) / sizeof(header[0])); i++)
         _tks->insert(2 + i, header[i]);
@@ -632,6 +1048,7 @@ void Parser::parseProgram()
     ext_function_cntx.parent=&main_context;
     current_node = &program;
     Error.error = 0;
+    clearNamedConstants();
     while (Match(TokenEndOfFile) == false)
     {
         if (progressScript != NULL && compileProgressWanted())
@@ -654,7 +1071,7 @@ void Parser::parseProgram()
             next();
             if (Match(TokenUserDefinedName))
             {
-                varType usded;
+                varType usded = varType();
                 usded._varType = __userDefined__;
                 usded.fillers = 0;
                 usded.pointerMembers = 0;
@@ -938,6 +1355,15 @@ void Parser::parseProgram()
             if (typeNd.isPointer)
                 prev(); // ...and past the '*' too, if there was one
         }
+        else if (Match(TokenKeywordEnum))
+        {
+            parseEnum();
+            RETURN_IF_ERROR
+        }
+        else if (constSeen && parseConstants())
+        {
+            RETURN_IF_ERROR
+        }
         else if (Match(TokenKeywordSafeMode))
         {
             safeMode = true;
@@ -959,6 +1385,11 @@ void Parser::parseProgram()
             RETURN_IF_ERROR
             if (Match(TokenOpenParenthesis, 1))
             {
+                // refused here: calling it ended in the assembler's "label
+                // @_stackr not found"
+                if (nodeTokenList.backptr()->type == TokenUserDefinedVariable && !nodeTokenList.backptr()->isPointer &&
+                    !isExternal && !isASM)
+                    RETURN_ERROR(structReturn)
 
                 parseDefFunction();
 
@@ -1288,6 +1719,10 @@ void Parser::parseVariableForCreation()
 
     if (Match(TokenOpenBracket, 1))
     {
+        // the elements of `pt *a[3]` would be read as structures
+        if (nodeTokenList.size() > 0 && nodeTokenList.backptr()->_nodetype == typeNode &&
+            nodeTokenList.backptr()->type == TokenUserDefinedVariable && nodeTokenList.backptr()->isPointer && !isExternal)
+            RETURN_ERROR(structPointerArray)
 
         // we are in the case led[];
         char *sizestr = NULL;
@@ -1296,6 +1731,7 @@ void Parser::parseVariableForCreation()
         next();
         next();
         var._total_size = 1;
+        foldConstant();
         if (Match(TokenNumber))
         {
             j++;
@@ -1314,6 +1750,7 @@ void Parser::parseVariableForCreation()
                 next();
                 // displaytoken(current());
 
+                foldConstant();
                 if (current()->getVarType() == __int__)
                 {
                     j++;
@@ -1497,6 +1934,27 @@ void Parser::parseFactor()
         return;
     }
 
+    else if (Match(TokenTilde) && Match(TokenNumber, 1) && peek(1)->getVarType() == __int__)
+    {
+        next();
+        char *text = string_format("%d", ~(int)strtoul(current()->getText(), NULL, 0));
+        current()->addText(text); // the pool keeps text
+        parseFactor();
+        return;
+    }
+    else if (Match(TokenTilde))
+    {
+        // ~x is -1 - x
+        current_node = current_node->addChild(NodeToken(binOpNode));
+        current_node->type = TokenSubstraction;
+        current_node->addChild(numberNodeOf(-1));
+        next();
+        parseFactor();
+        RETURN_IF_ERROR
+        current_node = current_node->parent;
+        return;
+    }
+
     else if (Match(TokenNot) || Match(TokenAddition) || Match(TokenSubstraction) || Match(TokenUppersand) || Match(TokenKeywordFabs) || Match(TokenKeywordAbs))
     {
 
@@ -1560,7 +2018,7 @@ void Parser::parseFactor()
             if (change_type.size() > 0 && change_type.back()->_vartype != __float__)
             {
                 if (_castType == __float__ || _castType == __uint32_t__ || _castType == __int__ ||
-                    _castType == __uint8_t__ || _castType == __uint16_t__ || _castType == __s_int__ ||
+                    _castType == __uint8_t__ || _castType == __uint16_t__ || _castType == __s_int__ || _castType == __int8_t__ ||
                     _castType == __bool__ || _castType == __ffloat__)
                 {
                     change_type.back()->_vartype = _castType;
@@ -1641,7 +2099,7 @@ void Parser::parseFactor()
                 // updated change_type's inferred type either.
                 if (tmp_sav->_vartype == __float__ || tmp_sav->_vartype == __uint32_t__ ||
                     tmp_sav->_vartype == __int__ || tmp_sav->_vartype == __uint8_t__ ||
-                    tmp_sav->_vartype == __uint16_t__ || tmp_sav->_vartype == __s_int__ ||
+                    tmp_sav->_vartype == __uint16_t__ || tmp_sav->_vartype == __s_int__ || tmp_sav->_vartype == __int8_t__ ||
                     tmp_sav->_vartype == __bool__ || tmp_sav->_vartype == __ffloat__ ||
                     // A char * (a string) as an argument: without its type
                     // the call's signature said "none*", so no function
@@ -2128,6 +2586,7 @@ void Parser::parseFunctionCall()
             if (search_result->getChildPtr(0)->_vartype == __float__ || search_result->getChildPtr(0)->_vartype == __uint32_t__ ||
                 search_result->getChildPtr(0)->_vartype == __int__ || search_result->getChildPtr(0)->_vartype == __uint8_t__ ||
                 search_result->getChildPtr(0)->_vartype == __uint16_t__ || search_result->getChildPtr(0)->_vartype == __s_int__ ||
+                search_result->getChildPtr(0)->_vartype == __int8_t__ ||
                 search_result->getChildPtr(0)->_vartype == __bool__ || search_result->getChildPtr(0)->_vartype == __ffloat__ ||
                 // A function returning char *, as for a char * variable in
                 // parseFactor().
@@ -2211,6 +2670,518 @@ __attribute__((noinline)) void Parser::forInBodyEnd(ForInPending *forIn)
     }
     forInAliases.pop_back();
     free(forIn->alias.name);
+}
+
+// do { ... } while (condition);
+void Parser::parseDoWhile()
+{
+    current_cntx = current_cntx->addChild(NodeToken());
+    targetList.push(all_text.addText(string_format(_label_underscore_d, for_if_num)));
+    for_if_num++;
+    current_node = current_node->addChild(NodeToken(current(), doWhileNode, targetList.get()));
+    next();
+    if (Match(TokenOpenCurlyBracket))
+        parseBlockStatement();
+    else
+        parseUnbracedBody();
+    RETURN_IF_ERROR
+    if (!Match(TokenKeywordWhile))
+        RETURN_ERROR(expectingWhile)
+    next();
+    if (!Match(TokenOpenParenthesis))
+        RETURN_ERROR(expectingOpenparenthesis)
+    next();
+    parseComparaison();
+    RETURN_IF_ERROR
+    if (!Match(TokenSemicolon))
+        RETURN_ERROR(expectingSemicolon)
+    Error.error = 0;
+    current_cntx = current_cntx->parent;
+    current_node = current_node->parent;
+    next();
+}
+
+static __attribute__((noinline)) void addToken(vect<Token> *out, Token *at, tokenType type, int vartype, const char *text)
+{
+    out->push_back(madeToken(at, type, vartype, text));
+}
+
+// One value of a local's initializer, the tokens from i to its end: the
+// assignments `target = value;` it makes, in out. dataType: the element's
+// struct (_userDefinedTypes), or -1.
+void Parser::initializerElement(int i, int dataType, vect<Token> *out, vect<Token> *target)
+{
+    Token here = *current(); // a copy: reading or inserting tokens moves them
+    Token *at = &here;
+    vect<Token> value;
+    if (Match(TokenOpenCurlyBracket, i))
+    {
+        varType *st = dataType >= 0 ? _userDefinedTypes.getptr(dataType) : NULL;
+        int member = 0;
+        if (st == NULL) // a CRGB
+        {
+            addToken(&value, at, TokenKeywordVarType, __CRGB__, "CRGB");
+            addToken(&value, at, TokenOpenParenthesis, EOF_VARTYPE, "(");
+        }
+        int depth = 1;
+        i++;
+        while (depth > 0)
+        {
+            if (Match(TokenEndOfFile, i) || Match(TokenSemicolon, i))
+                RETURN_ERROR(expectingCloseCurlyBracket)
+            bool end = depth == 1 && (Match(TokenComma, i) || Match(TokenCloseCurlyBracket, i));
+            if (end && st != NULL && value.size() > 0)
+            {
+                if (member >= 20 || member >= st->size || st->membersNames[member] == NULL)
+                {
+                    snprintf(error_detail, sizeof(error_detail), "%s", st->varName);
+                    Error.error = tooManyInitializers;
+                    Error.token = current();
+                    return;
+                }
+                for (int k = 0; k < target->size(); k++)
+                    out->push_back((*target)[k]);
+                addToken(out, at, TokenMember, EOF_VARTYPE, ".");
+                addToken(out, at, TokenIdentifier, EOF_VARTYPE, st->membersNames[member++]);
+                addToken(out, at, TokenEqual, EOF_VARTYPE, "=");
+                for (int k = 0; k < value.size(); k++)
+                    out->push_back(value[k]);
+                addToken(out, at, TokenSemicolon, EOF_VARTYPE, ";");
+                value.clear();
+            }
+            else if (!(end && (st != NULL || Match(TokenCloseCurlyBracket, i))))
+                value.push_back(*peek(i));
+            if (Match(TokenOpenCurlyBracket, i) || Match(TokenOpenParenthesis, i) || Match(TokenOpenBracket, i))
+                depth++;
+            else if (Match(TokenCloseCurlyBracket, i) || Match(TokenCloseParenthesis, i) || Match(TokenCloseBracket, i))
+                depth--;
+            i++;
+        }
+        if (st != NULL)
+        {
+            // the members left: 0
+            for (; member < 20 && member < st->size && st->membersNames[member] != NULL; member++)
+            {
+                for (int k = 0; k < target->size(); k++)
+                    out->push_back((*target)[k]);
+                addToken(out, at, TokenMember, EOF_VARTYPE, ".");
+                addToken(out, at, TokenIdentifier, EOF_VARTYPE, st->membersNames[member]);
+                addToken(out, at, TokenEqual, EOF_VARTYPE, "=");
+                addToken(out, at, TokenNumber, __int__, "0");
+                addToken(out, at, TokenSemicolon, EOF_VARTYPE, ";");
+            }
+            return;
+        }
+        addToken(&value, at, TokenCloseParenthesis, EOF_VARTYPE, ")");
+    }
+    else
+    {
+        for (int depth = 0; depth > 0 || !(Match(TokenComma, i) || Match(TokenCloseCurlyBracket, i)); i++)
+        {
+            if (Match(TokenEndOfFile, i) || Match(TokenSemicolon, i))
+                RETURN_ERROR(expectingCloseCurlyBracket)
+            if (Match(TokenOpenParenthesis, i) || Match(TokenOpenBracket, i))
+                depth++;
+            else if (Match(TokenCloseParenthesis, i) || Match(TokenCloseBracket, i))
+                depth--;
+            value.push_back(*peek(i));
+        }
+    }
+    for (int k = 0; k < target->size(); k++)
+        out->push_back((*target)[k]);
+    addToken(out, at, TokenEqual, EOF_VARTYPE, "=");
+    for (int k = 0; k < value.size(); k++)
+        out->push_back(value[k]);
+    addToken(out, at, TokenSemicolon, EOF_VARTYPE, ";");
+}
+
+// In a function, `int a[3] = {1, x, f()};` (also [] and [2][2], CRGB and
+// structures, and `pt p = {1, 2};`): the declaration alone, then one
+// assignment per value; what is left is set to 0, as in C. Called on the
+// type; the tokens are rewritten, true on an error.
+bool Parser::rewriteInitializer()
+{
+    int name = Match(TokenStar, 1) ? 2 : 1;
+    if (!Match(TokenIdentifier, name))
+        return false;
+    bool array = Match(TokenOpenBracket, name + 1);
+    if (!array && !(Match(TokenUserDefinedVariable) && name == 1 && Match(TokenEqual, name + 1) &&
+                    Match(TokenOpenCurlyBracket, name + 2)))
+        return false;
+    int i = name + 1, dims = 0;
+    long size = 1, last = 1;
+    if (array)
+    {
+        i++;
+        while (!Match(TokenCloseBracket, i))
+        {
+            if (!constantValue(&i, &last))
+                return false;
+            dims++;
+            size *= last;
+            if (Match(TokenComma, i))
+                i++;
+            else if (!Match(TokenCloseBracket, i))
+                return false;
+        }
+        i++;
+        if (!Match(TokenEqual, i) || !Match(TokenOpenCurlyBracket, i + 1))
+            return false;
+    }
+    return expandInitializer(name, i, array ? dims : -1, size, last);
+}
+
+// Its work, for the declaration whose `=` is the token `equal`; dims < 0:
+// not an array, else its dimensions, size elements, the last one `last`.
+bool Parser::expandInitializer(int name, int equal, int dims, long size, long last)
+{
+    Token here = *current(); // a copy: reading or inserting tokens moves them
+    Token *at = &here;
+    bool array = dims >= 0;
+    int i;
+    int dataType = Match(TokenUserDefinedVariable) ? findStruct(current()->getText()) : -1;
+    bool aggregate = (dataType >= 0 || current()->_vartype == __CRGB__ || current()->_vartype == __CRGBW__) && name == 1;
+    if ((dataType >= 0 && name == 2) || current()->_vartype == __CRGBW__)
+        return false;
+    char *variable = strdup(peek(name)->getText());
+    vect<Token> out;
+    int count = 0;
+    if (!array)
+    {
+        vect<Token> target;
+        addToken(&target, at, TokenIdentifier, EOF_VARTYPE, variable);
+        initializerElement(equal + 1, dataType, &out, &target);
+    }
+    // the values: in braces row by row when there are several dimensions
+    int depth = 1;
+    for (i = equal + 2; depth > 0 && Error.error == 0;)
+    {
+        if (Match(TokenEndOfFile, i) || Match(TokenSemicolon, i))
+        {
+            free(variable);
+            Error.error = expectingCloseCurlyBracket;
+            Error.token = peek(i);
+            return true;
+        }
+        if (Match(TokenCloseCurlyBracket, i))
+        {
+            depth--;
+            if (depth > 0 && last > 0 && array) // a row ends: the next starts at its place
+                while (count % last != 0)
+                {
+                    char *index = string_format("%d", count++);
+                    addToken(&out, at, TokenIdentifier, EOF_VARTYPE, variable);
+                    addToken(&out, at, TokenOpenBracket, EOF_VARTYPE, "[");
+                    addToken(&out, at, TokenNumber, __int__, index);
+                    addToken(&out, at, TokenCloseBracket, EOF_VARTYPE, "]");
+                    addToken(&out, at, TokenEqual, EOF_VARTYPE, "=");
+                    addToken(&out, at, TokenNumber, __int__, "0");
+                    addToken(&out, at, TokenSemicolon, EOF_VARTYPE, ";");
+                    free(index);
+                }
+            i++;
+            continue;
+        }
+        if (Match(TokenComma, i))
+        {
+            i++;
+            continue;
+        }
+        bool brace = Match(TokenOpenCurlyBracket, i);
+        if (array && brace && !aggregate)
+        {
+            depth++;
+            i++;
+            if (depth > dims)
+            {
+                free(variable);
+                Error.error = expectingClosingBracket;
+                Error.token = peek(i);
+                return true;
+            }
+            continue;
+        }
+        if (array)
+        {
+            char *index = string_format("%d", count++);
+            vect<Token> target;
+            addToken(&target, at, TokenIdentifier, EOF_VARTYPE, variable);
+            addToken(&target, at, TokenOpenBracket, EOF_VARTYPE, "[");
+            addToken(&target, at, TokenNumber, __int__, index);
+            addToken(&target, at, TokenCloseBracket, EOF_VARTYPE, "]");
+            free(index);
+            initializerElement(i, dataType, &out, &target);
+        }
+        // past this value
+        int inside = 0;
+        while (inside > 0 || !(Match(TokenComma, i) || Match(TokenCloseCurlyBracket, i)))
+        {
+            if (Match(TokenOpenCurlyBracket, i) || Match(TokenOpenParenthesis, i) || Match(TokenOpenBracket, i))
+                inside++;
+            else if (Match(TokenCloseCurlyBracket, i) || Match(TokenCloseParenthesis, i) || Match(TokenCloseBracket, i))
+                inside--;
+            else if (Match(TokenEndOfFile, i) || Match(TokenSemicolon, i))
+                break;
+            i++;
+        }
+    }
+    if (Error.error == 0 && array && dims > 0 && count > size)
+    {
+        snprintf(error_detail, sizeof(error_detail), "%s holds %ld, %d given", variable, size, count);
+        Error.error = tooManyInitializers;
+        Error.token = current();
+    }
+    if (Error.error)
+    {
+        free(variable);
+        return true;
+    }
+    for (int k = equal; k < i; k++)
+        _tks->remove(equal);
+    if (array && dims == 0)
+    {
+        char *text = string_format("%d", count);
+        _tks->insert(equal - 1, madeToken(at, TokenNumber, __int__, text));
+        free(text);
+        equal++;
+        size = count;
+    }
+    if (!Match(TokenSemicolon, equal))
+    {
+        free(variable);
+        Error.error = expectingSemicolon;
+        Error.token = peek(equal);
+        return true;
+    }
+    if (count < size && array && dataType < 0)
+    {
+        // for (int __zero = count; __zero < size; __zero++) a[__zero] = 0;
+        char *from = string_format("%d", count), *to = string_format("%ld", size);
+            addToken(&out, at, TokenKeywordFor, EOF_VARTYPE, "for");
+            addToken(&out, at, TokenOpenParenthesis, EOF_VARTYPE, "(");
+            addToken(&out, at, TokenKeywordVarType, __int__, "int");
+            addToken(&out, at, TokenIdentifier, EOF_VARTYPE, "__zero");
+            addToken(&out, at, TokenEqual, EOF_VARTYPE, "=");
+            addToken(&out, at, TokenNumber, __int__, from);
+            addToken(&out, at, TokenSemicolon, EOF_VARTYPE, ";");
+            addToken(&out, at, TokenIdentifier, EOF_VARTYPE, "__zero");
+            addToken(&out, at, TokenLessThan, EOF_VARTYPE, "<");
+            addToken(&out, at, TokenNumber, __int__, to);
+            addToken(&out, at, TokenSemicolon, EOF_VARTYPE, ";");
+            addToken(&out, at, TokenIdentifier, EOF_VARTYPE, "__zero");
+            addToken(&out, at, TokenPlusPlus, EOF_VARTYPE, "++");
+            addToken(&out, at, TokenCloseParenthesis, EOF_VARTYPE, ")");
+            addToken(&out, at, TokenIdentifier, EOF_VARTYPE, variable);
+            addToken(&out, at, TokenOpenBracket, EOF_VARTYPE, "[");
+            addToken(&out, at, TokenIdentifier, EOF_VARTYPE, "__zero");
+            addToken(&out, at, TokenCloseBracket, EOF_VARTYPE, "]");
+            addToken(&out, at, TokenEqual, EOF_VARTYPE, "=");
+        free(from);
+        free(to);
+        if (current()->_vartype == __CRGB__)
+        {
+            addToken(&out, at, TokenKeywordVarType, __CRGB__, "CRGB");
+            addToken(&out, at, TokenOpenParenthesis, EOF_VARTYPE, "(");
+            for (int c = 0; c < 3; c++)
+            {
+                addToken(&out, at, TokenNumber, __int__, "0");
+                if (c < 2)
+                    addToken(&out, at, TokenComma, EOF_VARTYPE, ",");
+            }
+            addToken(&out, at, TokenCloseParenthesis, EOF_VARTYPE, ")");
+        }
+        else
+            addToken(&out, at, TokenNumber, __int__, "0");
+        addToken(&out, at, TokenSemicolon, EOF_VARTYPE, ";");
+    }
+    for (; array && dataType >= 0 && count < size; count++)
+    {
+        // a structure element left out: each of its members
+        varType *st = _userDefinedTypes.getptr(dataType);
+        char *index = string_format("%d", count);
+        for (int m = 0; m < 20 && m < st->size && st->membersNames[m] != NULL; m++)
+        {
+            addToken(&out, at, TokenIdentifier, EOF_VARTYPE, variable);
+            addToken(&out, at, TokenOpenBracket, EOF_VARTYPE, "[");
+            addToken(&out, at, TokenNumber, __int__, index);
+            addToken(&out, at, TokenCloseBracket, EOF_VARTYPE, "]");
+            addToken(&out, at, TokenMember, EOF_VARTYPE, ".");
+            addToken(&out, at, TokenIdentifier, EOF_VARTYPE, st->membersNames[m]);
+            addToken(&out, at, TokenEqual, EOF_VARTYPE, "=");
+            addToken(&out, at, TokenNumber, __int__, "0");
+            addToken(&out, at, TokenSemicolon, EOF_VARTYPE, ";");
+        }
+        free(index);
+    }
+    for (int k = 0; k < out.size(); k++)
+        _tks->insert(equal + 1 + k, out[k]);
+    free(variable);
+    return false;
+}
+
+// `a[i] += x`, `p.n++`, `v &= m`: the variable's tokens are copied behind
+// an = and the operator (`a[i] = a[i] + x`), which parseStatement() then
+// reads as an assignment, its value with parseCompoundValue() (x is a whole
+// expression: a[i] *= b + 1 is a[i] * (b + 1)). Called on the variable's
+// name; a plain variable's ++ and +=, read without this, are left alone.
+static bool compoundAssignment = false;
+
+bool Parser::rewriteCompound()
+{
+    compoundAssignment = false;
+    int n = 1; // tokens in the variable
+    bool called = false;
+    while (Match(TokenOpenBracket, n) || (Match(TokenMember, n) && Match(TokenIdentifier, n + 1)))
+    {
+        if (Match(TokenMember, n))
+        {
+            n += 2;
+            continue;
+        }
+        int depth = 0;
+        do
+        {
+            if (Match(TokenOpenBracket, n))
+                depth++;
+            else if (Match(TokenCloseBracket, n))
+                depth--;
+            else if (Match(TokenSemicolon, n) || Match(TokenEndOfFile, n) || Match(TokenOpenCurlyBracket, n))
+                return false; // not closed: the parser says so
+            else if (Match(TokenOpenParenthesis, n) && Match(TokenIdentifier, n - 1))
+                called = true;
+            n++;
+        } while (depth > 0);
+    }
+    int removed = 1;
+    tokenType op = peek(n)->getType();
+    switch (op)
+    {
+    case TokenPlusPlus:
+    case TokenMinusMinus:
+        if (n == 1)
+            return false;
+        op = op == TokenPlusPlus ? TokenAddition : TokenSubstraction;
+        break;
+    case TokenPlusEqual:
+    case TokenMinusEqual:
+    case TokenStarEqual:
+    case TokenSlashEqual:
+        if (n == 1 && !_asPointer)
+            return false;
+        op = op == TokenPlusEqual ? TokenAddition : op == TokenMinusEqual ? TokenSubstraction
+                                                : op == TokenStarEqual    ? TokenStar
+                                                                          : TokenSlash;
+        break;
+    case TokenModulo:
+    case TokenUppersand:
+    case TokenKeywordOr:
+    case TokenShiftLeft:
+    case TokenShiftRight:
+        if (!Match(TokenEqual, n + 1))
+            return false;
+        removed = 2;
+        break;
+    default:
+        return false;
+    }
+    bool step = removed == 1 && (Match(TokenPlusPlus, n) || Match(TokenMinusMinus, n));
+    Token here = *current(); // a copy: reading or inserting tokens moves them
+    Token *at = &here;
+
+    if (called)
+    {
+        // a call in an index would run twice: the indexes first, in
+        // variables, `{ int __opN = f(); a[__opN] += x; }`
+        int end = n, depth = 0;
+        while (!(depth == 0 && Match(TokenSemicolon, end)))
+        {
+            if (Match(TokenOpenParenthesis, end))
+                depth++;
+            else if (Match(TokenCloseParenthesis, end) && --depth < 0)
+                break;
+            if (Match(TokenEndOfFile, end))
+                break;
+            end++;
+        }
+        if (!Match(TokenSemicolon, end))
+        {
+            Error.error = compoundIndexCall;
+            Error.token = current();
+            return true;
+        }
+        static int indexNum = 0;
+        vect<Token> decl;
+        decl.push_back(madeToken(at, TokenOpenCurlyBracket, EOF_VARTYPE, "{"));
+        _tks->insert(end + 1, madeToken(at, TokenCloseCurlyBracket, EOF_VARTYPE, "}"));
+        int i = 1;
+        while (!Match(TokenOpenBracket, i))
+            i++;
+        i++;
+        for (int level = 1; level > 0;)
+        {
+            char *name = string_format("__op%d", indexNum++);
+            decl.push_back(madeToken(at, TokenKeywordVarType, __int__, "int"));
+            decl.push_back(madeToken(at, TokenIdentifier, EOF_VARTYPE, name));
+            decl.push_back(madeToken(at, TokenEqual, EOF_VARTYPE, "="));
+            int paren = 0;
+            for (;; _tks->remove(i))
+            {
+                if (Match(TokenOpenBracket, i))
+                    level++;
+                else if (Match(TokenCloseBracket, i) && --level == 0)
+                    break;
+                else if (Match(TokenOpenParenthesis, i))
+                    paren++;
+                else if (Match(TokenCloseParenthesis, i))
+                    paren--;
+                else if (Match(TokenComma, i) && level == 1 && paren == 0)
+                    break;
+                decl.push_back(*peek(i));
+            }
+            decl.push_back(madeToken(at, TokenSemicolon, EOF_VARTYPE, ";"));
+            _tks->insert(i, madeToken(at, TokenIdentifier, EOF_VARTYPE, name));
+            free(name);
+            i += 2; // past the comma
+        }
+        for (int k = 0; k < decl.size(); k++)
+            _tks->insert(k, decl[k]);
+        return true; // a block now
+    }
+
+    vect<Token> tokens;
+    tokens.push_back(madeToken(at, TokenEqual, EOF_VARTYPE, "="));
+    if (_asPointer)
+        tokens.push_back(madeToken(at, TokenStar, EOF_VARTYPE, "*"));
+    for (int i = 0; i < n; i++)
+        tokens.push_back(*peek(i));
+    tokens.push_back(madeToken(at, op, EOF_VARTYPE, "op"));
+    if (step)
+        tokens.push_back(madeToken(at, TokenNumber, __int__, "1"));
+    for (int i = 0; i < removed; i++)
+        _tks->remove(n);
+    for (int i = 0; i < tokens.size(); i++)
+        _tks->insert(n + i, tokens[i]);
+    compoundAssignment = true;
+    return false;
+}
+
+// `a[i] + x`, as rewriteCompound() wrote it: x whole, as if in parentheses.
+void Parser::parseCompoundValue()
+{
+    compoundAssignment = false;
+    parseFactor();
+    RETURN_IF_ERROR
+    tokenType op = current()->getType();
+    next();
+    _node_token_stack.push_back(current_node->children_back());
+    current_node->children_pop();
+    current_node = current_node->addChild(NodeToken(binOpNode));
+    current_node->addChildClear(_node_token_stack.back());
+    _node_token_stack.pop_back();
+    current_node->type = op == TokenUppersand ? TokenKeywordAnd : op;
+    parseExprAndOr();
+    RETURN_IF_ERROR
+    current_node = current_node->parent;
 }
 
 void Parser::parseStatement()
@@ -2372,6 +3343,12 @@ void Parser::parseStatement()
     else if (Match(TokenIdentifier))
     {
         // NodeAssignement nd;
+        if (rewriteCompound())
+        {
+            RETURN_IF_ERROR
+            parseStatement(); // a block: see rewriteCompound()
+            return;
+        }
 
         current_node = current_node->addChild(NodeToken(assignementNode));
         getVariable(true);
@@ -2414,7 +3391,10 @@ void Parser::parseStatement()
             current_node = current_node->addChild(nd);
             change_type.push_back(current_node);
             next();
-            parseExprAndOr(); // a full expression: comparisons, && ||, ?:
+            if (compoundAssignment)
+                parseCompoundValue();
+            else
+                parseExprAndOr(); // a full expression: comparisons, && ||, ?:
             if (Error.error)
             {
                 return;
@@ -2487,13 +3467,15 @@ void Parser::parseStatement()
             {
                 return;
             }
-            if (Match(TokenSemicolon))
+            // `)`: for (...; ...; i += 2)
+            if (Match(TokenSemicolon) || Match(TokenCloseParenthesis))
             {
                 Error.error = 0;
 
                 current_node = current_node->parent;
                 current_node = current_node->parent;
                 current_node = current_node->parent;
+                change_type.pop_back();
                 next();
 
                 return;
@@ -2624,6 +3606,7 @@ void Parser::parseStatement()
         }
         else
         {
+            foldConstant();
             bool negative = false;
             if (Match(TokenSubstraction))
             {
@@ -2701,6 +3684,11 @@ void Parser::parseStatement()
         else
             RETURN_ERROR(expectingOpenparenthesis)
     }
+    else if (Match(TokenKeywordDo))
+    {
+        parseDoWhile();
+        return;
+    }
     else if (Match(TokenKeywordIf))
     {
 
@@ -2758,6 +3746,7 @@ void Parser::parseStatement()
         // per nested statement, and these took 96 bytes of stack each time
         // (an on-board compile overflowed the 8 KB Arduino loop task)
         ForInPending *forIn = new ForInPending;
+        forIn->names = localArrayNames.size();
         forInPending.push_back(forIn);
         if (rewriteForIn(&forIn->decl, &forIn->alias))
             RETURN_IF_ERROR
@@ -2859,6 +3848,7 @@ void Parser::parseStatement()
             current_node = current_node->parent;
 
             _for_depth_reg.set(savedForDepthReg);
+            dropLocalArrayNames(forIn->names);
             forInPending.pop_back();
             delete forIn;
             return;
@@ -2869,6 +3859,8 @@ void Parser::parseStatement()
 
     else if (Match(TokenKeywordVarType) or Match(TokenUserDefinedVariable))
     {
+        if (rewriteInitializer())
+            return;
 
         parseType();
         varTypeEnum d = nodeTokenList.back().getVarTypeObj()->_varType;
@@ -2878,13 +3870,14 @@ void Parser::parseStatement()
             return;
         }
         nodeTokenList.push_back(nodeTokenList.back());
+        renameLocalArray();
         parseVariableForCreation();
         if (Error.error)
         {
 
             return;
         }
-        if (_for_depth_reg.get() <= _MAX_FOR_DEPTH_REG_2 and (d == __float__ or d == __int__ or d == __s_int__ or d == __uint8_t__ or d == __uint32_t__ or d == __uint16_t__))
+        if (_for_depth_reg.get() <= _MAX_FOR_DEPTH_REG_2 and (d == __float__ or d == __int__ or d == __s_int__ or d == __uint8_t__ or d == __uint32_t__ or d == __uint16_t__ or d == __int8_t__))
         {
             _is_variable_as_register.set(true);
         }
@@ -3068,14 +4061,8 @@ void Parser::parseStatement()
         parseExpr();
 
         RETURN_IF_ERROR
-
-        if (!Match(TokenSemicolon) && !Match(TokenCloseParenthesis))
-            RETURN_ERROR(expectingSemicolon)
-        current_node = current_node->parent; //  expr
-
-        change_type.pop_back();
-        next();
-        return;
+        // a value alone (`5;`, `x + 1;`, `++i;`): asserted
+        RETURN_ERROR(invalidStatement)
     }
 }
 
@@ -3121,6 +4108,7 @@ void Parser::parseBlockStatement()
     block_statement_num++;
 
     current_node = current_node->addChild(NodeToken(current(), blockStatementNode));
+    int names = localArrayNames.size();
     next();
     while (!Match(TokenCloseCurlyBracket) && !Match(TokenEndOfFile))
     {
@@ -3138,6 +4126,7 @@ void Parser::parseBlockStatement()
     Error.error = 0;
     current_cntx = current_cntx->parent;
     current_node = current_node->parent;
+    dropLocalArrayNames(names);
     next();
     return;
 }
@@ -3333,8 +4322,55 @@ if (!isStructFunction and !isExtra)
     return;
 }
 
+// Whether an expression can only be 0 or 1: a comparison, !x, a bool, and
+// those joined by && || & |.
+static bool isTruthValue(NodeToken *nd)
+{
+    if (nd->_nodetype == testNode)
+        return true;
+    if (nd->_nodetype == unitaryOpNode)
+        return nd->type == TokenNot;
+    if (nd->_nodetype == binOpNode && (nd->type == TokenKeywordAnd || nd->type == TokenKeywordOr))
+        return isTruthValue(nd->getChildPtr(0)) && isTruthValue(nd->getChildPtr(1));
+    if (nd->_nodetype == numberNode && nd->children_size() == 0)
+        return strcmp(nd->getText(), "0") == 0 || strcmp(nd->getText(), "1") == 0;
+    if (nd->_nodetype == callFunctionNode || nd->_nodetype == extCallFunctionNode)
+        return nd->children_size() > 0 && nd->getChildPtr(0)->getVarType() == __bool__;
+    if (nd->type == TokenUserDefinedVariable)
+        return false;
+    return nd->_vartype == __bool__ && !(nd->isPointer && nd->children_size() == 0);
+}
+
+// Turns the last value parsed, x, into x != 0 unless it is already 0 or 1:
+// && and || give 0 or 1 whatever their operands, but are computed as & and
+// | (4 && 2 was 0).
+void Parser::truthTest()
+{
+    if (isTruthValue(current_node->children_backptr()))
+        return;
+    _node_token_stack.push_back(current_node->children_back());
+    current_node->children_pop();
+    NodeToken *test = current_node->addChild(NodeToken(testNode));
+    test->type = TokenNotEqual;
+    test->target = all_text.addText(string_format(_label_underscore_d, for_if_num));
+    for_if_num++;
+    NodeToken nd = NodeToken(changeTypeNode);
+    nd.type = TokenKeywordVarType;
+    nd._vartype = findfloat(_node_token_stack.backptr());
+    if (nd._vartype != __float__)
+        nd._vartype = finduint32_t(_node_token_stack.backptr());
+    test->addChild(nd)->addChildClear(_node_token_stack.back());
+    _node_token_stack.pop_back();
+    test->addChild(nd)->addChild(numberNodeOf(0));
+}
+
+// the expression being parsed is the condition of an if, while or for
+static bool conditionExpr = false;
+
 void Parser::parseExprAndOr()
 {
+    bool condition = conditionExpr;
+    conditionExpr = false;
 #ifdef PARSER_DEBUG
     updateMem();
 #endif
@@ -3346,6 +4382,9 @@ void Parser::parseExprAndOr()
     RETURN_IF_ERROR
     while (Match(TokenDoubleUppersand) || Match(TokenDoubleOr))
     {
+        bool isAnd = Match(TokenDoubleUppersand);
+        if (isAnd)
+            truthTest();
 
         sav_t.push_back(*current());
         next();
@@ -3366,7 +4405,12 @@ void Parser::parseExprAndOr()
         sav_t.pop_back();
         parseExprConditionnal();
         RETURN_IF_ERROR
+        if (isAnd)
+            truthTest();
         current_node = current_node->parent;
+        // a || b: any value but 0 is enough for a condition
+        if (!isAnd && !condition && !Match(TokenDoubleOr))
+            truthTest();
     }
 
     // Lowest precedence: the condition is everything parsed so far.
@@ -3722,7 +4766,7 @@ char *findForWhile(bool forBreak)
 {
 
     NodeToken *p = current_node;
-    while (p->_nodetype != forNode and p->_nodetype != whileNode and !(forBreak and p->_nodetype == switchNode))
+    while (p->_nodetype != forNode and p->_nodetype != whileNode and p->_nodetype != doWhileNode and !(forBreak and p->_nodetype == switchNode))
     {
         p = p->parent;
         if (p == NULL)
@@ -4188,6 +5232,7 @@ void Parser::parseComparaison()
     current_node = current_node->addChild(NodeToken(current(), comparatorNode));
 
     current_node->target = targetList.pop();
+    conditionExpr = true;
     parseExprAndOr();
     //  parseExprConditionnal();
     if (Error.error)
@@ -4210,7 +5255,9 @@ NodeToken createNodeLocalVariableForCreation(NodeToken var, NodeToken nd)
     case defGlobalVariableNode:
     {
         NodeToken v = NodeToken(var, defGlobalVariableNode);
+        int elements = v._total_size;
         copyPrty(&nd, &v);
+        makePointerArray(&nd, &v, elements); // char *names[2], as for a global
         return v;
     }
     break;
@@ -4710,6 +5757,7 @@ void Parser::clean()
 {
     asmFunctions.clear(); // a failed compile's __ASM__ bodies
     resetLoopVectorize();
+    clearNamedConstants();
     for (int i = 0; i < forInPending.size(); i++)
         delete forInPending[i];
     forInPending.clear();

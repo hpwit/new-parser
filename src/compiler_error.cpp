@@ -52,7 +52,11 @@ const char *error_messages[]=
 "Can't take the address of this variable",
 "Not an array or a pointer: it can't be indexed",
 "Too many values in the initializer",
-"for (x in a) needs an array of one dimension with a known size"
+"for (x in a) needs an array of one dimension with a known size",
+    "A call in the index: not possible here, put the index in a variable first",
+    "Expecting while",
+    "No arrays of pointers to structures: use an array of structures",
+    "A function can't return a structure: give it a pointer to fill"
 
 };
 char error_detail[240] = "";

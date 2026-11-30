@@ -44,6 +44,22 @@ public:
     void forInBodyStart(ForInPending *forIn);
     void forInBodyEnd(ForInPending *forIn);
     void parseInitializerValue();
+    // noinline: their locals stay out of the frame of parseStatement(),
+    // which recurses once per nested statement
+    __attribute__((noinline)) bool rewriteCompound();
+    __attribute__((noinline)) void parseCompoundValue();
+    __attribute__((noinline)) void truthTest();
+    __attribute__((noinline)) void parseDoWhile();
+    __attribute__((noinline)) bool rewriteInitializer();
+    __attribute__((noinline)) bool expandInitializer(int name, int equal, int dims, long size, long last);
+    __attribute__((noinline)) void initializerElement(int i, int dataType, vect<Token> *out, vect<Token> *target);
+    __attribute__((noinline)) void rewriteConstants(tokenType before);
+    bool constantTerm(int *i, long *v, int level);
+    bool constantValue(int *i, long *v);
+    void foldConstant();
+    bool parseConstants();
+    __attribute__((noinline)) void renameLocalArray();
+    void parseEnum();
     void parseCreateArguments();
     void parseStatement();
     void getVariable(bool isStore);

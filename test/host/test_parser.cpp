@@ -3883,7 +3883,7 @@ static void runPointerDimensionsTest()
 // A compile that fails must not leave anything behind: compiling the
 // corrected script afterwards used to fail with "label @_helper(num) is
 // already declared" (the failed compile's generated assembly stayed).
-// A parse error deep in nested blocks (here `hp[best]--;`, an unsupported
+// A parse error deep in nested blocks (here `hp[best] 3;`, a broken
 // form, inside if/for inside a function) used to crash the cleanup of the
 // failed compile: the parser's working stack held shallow copies of nodes
 // whose children the half-built tree also owned, and both were freed
@@ -3898,7 +3898,7 @@ static void runNestedErrorCleanupTest()
         "int hp[4];\nfloat d[4];\nvoid hit(int n)\n{\n   int best = -1;\n"
         "   for (int i = 0; i < n; i++)\n   {\n      if (hp[i] > 0)\n      {\n"
         "         if (d[i] < 3.0)\n            best = i;\n      }\n   }\n"
-        "   if (best >= 0)\n   {\n      hp[best]--;\n   }\n}\nvoid main()\n{\n   hit(4);\n}\n";
+        "   if (best >= 0)\n   {\n      hp[best] 3;\n   }\n}\nvoid main()\n{\n   hit(4);\n}\n";
     const char *good =
         "int hp[4];\nvoid hit(int n)\n{\n   for (int i = 0; i < n; i++)\n   {\n"
         "      if (hp[i] > 0)\n         hp[i] = hp[i] - 1;\n   }\n}\nvoid main()\n{\n   hit(4);\n}\n";

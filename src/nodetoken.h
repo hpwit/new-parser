@@ -73,6 +73,7 @@ enum nodeType
 	onlyNode,
 	switchNode, // children: the value (changeTypeNode), the body (blockStatementNode)
 	caseNode,	// `case K:` (child: K's numberNode) or `default:` (no child); target: its label
+	doWhileNode, // children: the body, the condition (comparatorNode)
 	UnknownNode
 
 };

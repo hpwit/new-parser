@@ -53,6 +53,10 @@ addressNotPossible,
 notIndexable,
 tooManyInitializers,
 forInNeedsArray,
+compoundIndexCall,
+expectingWhile,
+structPointerArray,
+structReturn,
 };
 struct error_message_struct
 {

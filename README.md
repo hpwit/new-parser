@@ -238,9 +238,9 @@ What you get, led or no led:
 
 | | |
 |:--|:--|
-| 🧮 **Numbers** | `int`, `uint8_t`... `uint32_t`, `float`, `ffloat` fixed point, `^` power, `<<` `>>`, bitwise `&` / `\|` |
+| 🧮 **Numbers** | `int`, `int8_t`, `uint8_t`... `uint32_t`, `float`, `ffloat` fixed point, `^` power, `<<` `>>`, bitwise `&` / `\|` / `~`, `const` and `enum` |
 | 🧱 **Data** | structs with methods and constructors, arrays of structs, structs by value and by pointer, 1D/2D/3D arrays, pointers, `char *` strings |
-| 🔀 **Control flow** | `if`/`else`, `while`, `for`, `break`/`continue`, `switch`/`case`/`default`, the ternary operator, short-circuit `&&` / `\|\|`, recursion |
+| 🔀 **Control flow** | `if`/`else`, `while`, `do`/`while`, `for`, `break`/`continue`, `switch`/`case`/`default`, the ternary operator, short-circuit `&&` / `\|\|`, recursion |
 | 🧠 **Memory** | `alloc()` / `free()` with `writeInt()` / `readInt()`, `safe_mode` bounds checking |
 | 🔌 **Your C++** | any function or variable of the sketch, bound by name; scripts calling them and them calling back into the script |
 | 🧵 **System** | background FreeRTOS tasks, GPIO interrupts, direct register access, binaries saved and loaded |
@@ -1502,7 +1502,7 @@ It is `""` after a load that worked. The bound functions and variables are not s
 
 # What you can do with the language
 
-- loops (`while`, `for`), `break`, `continue`
+- loops (`while`, `do`/`while`, `for`), `break`, `continue`
 - `if`, `else`, `(test) ? true_statement : false_statement`
 - `switch`/`case`/`default`, as in C (see [SwitchCase](examples/SwitchCase)):
 
@@ -1523,9 +1523,33 @@ It is `""` after a load that worked. The bound functions and variables are not s
   }
   }
   ```
-  The case values are integer constants (a number, hex, negative, or a `#define`).
+  The case values are integer constants (a number, hex, negative, a character, a `#define`, a `const` or an `enum` value).
 - blocks `{ ... }` with their own local variables
-- `++`, `--` for integers and pointers; `+=`, `-=`, `/=`, `*=`
+- `++`, `--` for integers and pointers; `+=`, `-=`, `/=`, `*=`, `%=`, `&=`, `|=`, `<<=`, `>>=`: on a variable, an array element (`score[i]++`, `grid[y, x] += 2`), a member (`p.x -= 1`, `p->lives--`), as statements (not inside an expression: `j = i++` is not possible). There is no `^=` (`^` is the power)
+- arrays and structures with their values, in a function too:
+
+  ```c
+  int k[3] = {1, x, f(x)};       // any values
+  int row[8] = {1};              // the others are 0
+  float gain[] = {0.5, 1.0, 2.0};
+  int m[2][3] = {{1, 2, 3}, {4, 5, 6}};
+  pt p = {3, 4};
+  ```
+  A function's array is kept with the globals: it costs no stack, and a recursive call shares it.
+- `const` numbers and `enum`:
+
+  ```c
+  const int W = 64, H = 32;
+  const float GRAVITY = 0.25;
+  enum State { IDLE, RUN = 10, JUMP };   // 0, 10, 11
+
+  uint8_t grid[H][W];
+  int cells[W * H];
+  State s = JUMP;
+  ```
+  A global `const` number is replaced by its value, as a `#define` is: it takes no memory, and can be an array's size or a `case`. In front of anything else (a pointer, an array, a local) `const` is accepted and changes nothing: the compiler does not refuse a store.
+- characters: `'a'` is its code, an `int` (`'\n'`, `'\t'`, `'\\'`, `'\''`, `'\0'`); numbers in hex `0x1F` and binary `0b101`
+- `uint8_t`, `uint16_t`, `int8_t` and `s_int` wrap around when a value is stored in them, variables in registers and parameters included
 - pointers
 - strings as `char *`: functions returning one, `char *` parameters, `%s` in `printfln` (see [StringFunctions](examples/StringFunctions)):
 
@@ -1543,11 +1567,11 @@ It is `""` after a load that worked. The bound functions and variables are not s
      printfln("%s / %s", dayName(0), s);   // Sunday / weekday
   }
   ```
-  Indexing a `char *` local (`s[0]`) is not supported yet.
+  A string is read character by character with `s[i]`.
 - `^` for power (`x^2` is x squared, not a xor)
 - `>>` and `<<` (`>>` keeps the sign of an `int`, as in C)
-- bitwise `&` and `|`. They bind like `*`, not as in C: `a + b & 4` is `a + (b & 4)`, so put parentheses around them when mixing
-- `&&`, `||` (or `and`, `or`)
+- bitwise `&`, `|` (the words `and` and `or` too) and `~`. `&` and `|` bind like `*`, not as in C: `a + b & 4` is `a + (b & 4)`, and `<<` and `>>` like `+`: `1 << a + 1` is `(1 << a) + 1`. Put parentheses around them when mixing
+- `&&`, `||`, 0 or 1 whatever their operands. They have the same priority, read from left to right: put parentheses when mixing them
 - type conversion `(float)(expr)`, `(int)(expr)` (the parentheses around `expr` are needed). The conversion float <-> int is automatic, and in an expression whose result is a `float`, `/` between ints divides as floats, unlike C: `float f = 57 / 13;` is 4.38. `%` between ints stays the integer remainder.
 - `#define`: see below
 - built in: `printf`, `printfln`, and `alloc(size)`, `free(p)`, `writeInt(p, offset, value)`, `readInt(p, offset)` for memory blocks (see [MemoryAllocator](examples/MemoryAllocator))
@@ -2328,7 +2352,7 @@ Every change to the compiler goes through: the whole compiler built and tested a
 - **No `sync()` and no pre/post kill** from v1's `scriptRuntime`. Running, listing, pausing, restarting and killing scripts by name is there: see [The script scheduler](#the-script-scheduler).
 - **`import`** (v1's `import rand`...) **doesn't work yet.** Declare the function `external` and bind a host function instead.
 - **No built-in `hsv()` or led support**: bind them yourself (see [CRGB and the hue function](#crgb-and-the-hue-function)).
-- A function can't return a structure, and a `char *` local can't be indexed yet.
+- A function can't return a structure (give it a pointer to fill), and there are no arrays of pointers to structures.
 
 ---
 

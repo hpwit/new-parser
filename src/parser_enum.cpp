@@ -57,10 +57,8 @@ const char *const asmInstructionsName[] =
         // *pre-encoded b4const table index* (0-15, not the actual
         // comparison value -- e.g. comparing against 10 encodes as 9; see
         // asm_encoders.h's bin_blti/bin_bgei/op_blti and visitnode.cpp's
-        // isBranchImmediate()/valBranchImmediate()), then the label. No
-        // "u" (unsigned) variant -- b4const's values are all small enough
-        // (1..256) that signed and unsigned comparisons agree, so this
-        // covers both without needing bltui/bgeui at all.
+        // isBranchImmediate()/valBranchImmediate()), then the label. The
+        // unsigned bltui/bgeui are at the end of the table.
         "blti a%d,%d,%s%s",
         "beqi a%d,%d,%s%s",
         "bgei a%d,%d,%s%s",
@@ -77,5 +75,8 @@ const char *const asmInstructionsName[] =
         "rfr a%d,f%d",
         "extui a%d,a%d,%d,%d",
         "rems a%d,a%d,a%d",
-        "sra a%d,a%d"
+        "sra a%d,a%d",
+        "l8si a%d,a%d,%d",
+        "bltui a%d,%d,%s%s",
+        "bgeui a%d,%d,%s%s"
 };

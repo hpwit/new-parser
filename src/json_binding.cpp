@@ -44,6 +44,7 @@ static int elementSize(varTypeEnum type)
     switch (type)
     {
     case __uint8_t__:
+    case __int8_t__:
     case __char__:
     case __bool__:
         return 1;
@@ -62,6 +63,7 @@ static void writeElement(uint8_t *dst, varTypeEnum type, JsonVariant v)
     switch (type)
     {
     case __uint8_t__:
+    case __int8_t__:
     case __char__:
     case __bool__:
     {

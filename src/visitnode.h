@@ -37,6 +37,7 @@ void _visitstoreExtGlocalVariableNode(NodeToken *nd);
 void _visitifNode(NodeToken *nd);
 void _visitelseNode(NodeToken *nd);
 void _visitwhileNode(NodeToken *nd);
+void _visitdoWhileNode(NodeToken *nd);
 void _visitreturnNode(NodeToken *nd);
 void _visitdefAsmFunctionNode(NodeToken *nd);
 void _visitstringNode(NodeToken *nd);

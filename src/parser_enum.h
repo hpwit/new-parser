@@ -1,7 +1,7 @@
 #pragma once
 #ifndef __PARSER_ENUM__
 #define __PARSER_ENUM__
-#define nb_keywords 43
+#define nb_keywords 47
 #define nb_typeVariables 13
 enum asmInstruction
 {
@@ -73,7 +73,10 @@ enum asmInstruction
 
   extui,
   rems,
-  sra
+  sra,
+  l8si,
+  bltui,
+  bgeui
 
 };
 
@@ -97,7 +100,10 @@ enum varTypeEnum
   // 32-bit fixed point, FFLOAT_FRAC_BITS fraction bits: written like a
   // float, computed with integer instructions (visitnode.cpp). Last, so
   // that no other type's value -- nor EOF_VARTYPE (14) -- moves.
-  __ffloat__
+  __ffloat__,
+  // a signed byte: loaded by l8si, a pseudo-instruction (l8ui then sext,
+  // see lowerSignedByteLoads())
+  __int8_t__
 };
 #define FFLOAT_FRAC_BITS 16
 
@@ -187,7 +193,11 @@ enum tokenType
   TokenKeywordAs,
   TokenKeywordSwitch,
   TokenKeywordCase,
-  TokenKeywordDefault
+  TokenKeywordDefault,
+  TokenKeywordDo,
+  TokenKeywordConst,
+  TokenKeywordEnum,
+  TokenTilde
 
 };
 extern const char *const asmInstructionsName[];

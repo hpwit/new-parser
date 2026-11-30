@@ -275,6 +275,15 @@ uint32_t bin_bgei(uint32_t *values)
 {
     return 0xE6 + (((values[1] << 12) & 0xF000)) + (((values[0] << 8) & 0xF00));
 }
+// unsigned: the same constants from index 2 up (0 and 1 are 32768, 65536)
+uint32_t bin_bltui(uint32_t *values)
+{
+    return 0xB6 + (((values[1] << 12) & 0xF000)) + (((values[0] << 8) & 0xF00));
+}
+uint32_t bin_bgeui(uint32_t *values)
+{
+    return 0xF6 + (((values[1] << 12) & 0xF000)) + (((values[0] << 8) & 0xF00));
+}
 uint32_t bin_bnei(uint32_t *values)
 {
     return 0x66 + (((values[1] << 12) & 0xF000)) + (((values[0] << 8) & 0xF00));

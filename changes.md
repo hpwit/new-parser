@@ -2,6 +2,26 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
+## Unreleased: language fixes
+
+Wrong results fixed, and the pieces of C met most often in scripts. The 225 scripts of the examples, the tests and SolarOS that compile outside a board compile to the same machine code as with 2.2.2, with and without vector code, except the 19 that use `&&` on plain numbers, which get 32 to 288 bytes smaller.
+
+### Fixed
+
+- `a[i] += x` crashed the compiler (array elements; `-=`, `*=`, `/=` too).
+- `a && c` with plain numbers was computed as `a & c`: 4 && 2 was false, in an `if` too. `a || c` as a value gave the bits (4, not 1). The README said that the words `and` and `or` are the same as `&&` and `||`: they are `&` and `|`, as before.
+- `uint32_t` compared with a number (`a > 5`) was a signed comparison, wrong from 2^31 up. Now `bltui`/`bgeui`, as short and as fast.
+- `~x` was ignored; `0b101` read as 0.
+- `uint8_t`, `uint16_t` and `s_int` locals and parameters kept values too large for them (a `uint8_t` local at 260). A mask is added only where the compiler can't tell that the value fits; casts cut too. A function's returned value is not cut.
+- Two functions could not each have a local array of the same name.
+- A value alone as a statement (`5;`) reset the board; an array of pointers to structures read garbage, and a function returning a structure ended in an assembler error: both are now clear errors.
+
+### New
+
+`a[i]++`, `p.x--`, `%=` `&=` `|=` `<<=` `>>=`; values for arrays and structures in a function; `do`/`while`; `const` and `enum`; `int8_t`; `'a'`; constant expressions as array sizes. See the [language notes](README.md#what-you-can-do-with-the-language).
+
+Tests: 13 regression programs compared with C in QEMU; all suites pass.
+
 ## 2.2.2 (2026-11-29)
 
 A fix for `safe_mode` on the ESP32-S3, a correction of what 2.2.0 said about SolarOS, and an example.

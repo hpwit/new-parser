@@ -4,6 +4,9 @@
 #include "binding.h"
 #include "string_constants.h"
 static const char *branchSuffix(asmInstruction op, const char *add);
+static bool needsNarrowing(varTypeEnum type, NodeToken *value);
+static char *narrowLine(varTypeEnum type, int dst, int src);
+static bool loopStepFits(NodeToken *store, NodeToken *value);
 
 Stack<int> register_numr = Stack<int>(15);
 Stack<int> register_numl = Stack<int>(15);
@@ -503,6 +506,7 @@ static bool isIntegerOperand(NodeToken *nd)
     case __uint8_t__:
     case __uint16_t__:
     case __s_int__:
+    case __int8_t__:
     case __bool__:
         return true;
     default:
@@ -2542,6 +2546,21 @@ static int valBranchImmediate(int val)
     }
 }
 
+// A branch on register reg against the constant f. Unsigned (add is "u"),
+// the table is the same from 2 up: bltui/bgeui. It has no 1, but u < 1 and
+// u >= 1 are u == 0 and u != 0. Without this `uint32_t a; a > 5` was a
+// signed comparison, false from 2^31 up.
+static char *immediateBranch(asmInstruction op, const char *add, int reg, int f, const char *label, const char *suffix)
+{
+    if (add[0] == 'u' && (op == blti || op == bgei))
+    {
+        if (f == 1)
+            return string_format(op == blti ? "beqz a%d,%s%s" : "bnez a%d,%s%s", reg, label, suffix);
+        op = op == blti ? bltui : bgeui;
+    }
+    return string_format(op, reg, valBranchImmediate(f), label, suffix);
+}
+
 // True if `nd` (a comparatorNode's RHS operand -- always a changeTypeNode
 // wrapper, see parser.cpp's parseExprConditionnal()) is nothing more than
 // a bare integer literal, e.g. `5` in `x < 5` -- not `x < y` or
@@ -2847,7 +2866,7 @@ static void emitTestBranch(NodeToken *nd, int totalSize, const char *target)
                 // true last element is somewhere inside that body, not
                 // the RHS's own movi.
                 bufferText->replaceText(rhsPos, " ");
-                bufferText->addAfter(string_format(compop, leftl, valBranchImmediate(f), nd->getTargetText(), "_if"));
+                bufferText->addAfter(immediateBranch(compop, _add, leftl, f, nd->getTargetText(), "_if"));
             }
             bufferText->addAfter(string_format("j %s_end", nd->getTargetText()));
             bufferText->addAfter(string_format("%s_if:", nd->getTargetText()));
@@ -2966,7 +2985,7 @@ static void emitTestBranch(NodeToken *nd, int totalSize, const char *target)
                 // (not blankCurrent()) is what correctly survives a prior
                 // iterator rewind.
                 bufferText->replaceText(rhsPos, " ");
-                bufferText->addAfter(string_format(compop, leftl, valBranchImmediate(f), nd->getTargetText(), "_end"));
+                bufferText->addAfter(immediateBranch(compop, _add, leftl, f, nd->getTargetText(), "_end"));
             }
             register_numl.increase();
         }
@@ -3355,7 +3374,7 @@ void _visitforConditionRotated(NodeToken *test, char *bodyLabel, int distance)
         else
         {
             bufferText->replaceText(rhsPos, " ");
-            bufferText->addAfter(string_format(compop, leftl, valBranchImmediate(f), bodyLabel, ""));
+            bufferText->addAfter(immediateBranch(compop, _add, leftl, f, bodyLabel, ""));
         }
     }
     else
@@ -3425,7 +3444,7 @@ void _visitforConditionRotated(NodeToken *test, char *bodyLabel, int distance)
         else
         {
             bufferText->replaceText(rhsPos, " ");
-            bufferText->addAfter(string_format(compop, leftl, valBranchImmediate(f), bodyLabel, "_skip"));
+            bufferText->addAfter(immediateBranch(compop, _add, leftl, f, bodyLabel, "_skip"));
         }
         bufferText->addAfter(string_format("j %s", bodyLabel));
         bufferText->addAfter(string_format("%s_skip:", bodyLabel));
@@ -4290,7 +4309,17 @@ void _visitstoreLocalVariableNodeAsRegister(NodeToken *nd)
         bufferText->addAfter(bufferText->sp.pop(), string_format(rfr, nd->target, register_numl.get()));
     }
     else
-        bufferText->addAfter(bufferText->sp.pop(), string_format(mov, nd->target, register_numl.get()));
+    {
+        // a register holds 32 bits: a uint8_t local used to keep 260
+        NodeToken *value = nd->parent != NULL && nd->parent->_nodetype == assignementNode && nd->parent->children_size() > 1
+                               ? nd->parent->getChildPtr(1)
+                               : NULL;
+        varTypeEnum type = nd->getVarType();
+        if (!nd->isPointer && value != NULL && needsNarrowing(type, value) && !loopStepFits(nd, value))
+            bufferText->addAfter(bufferText->sp.pop(), narrowLine(type, nd->target, register_numl.get()));
+        else
+            bufferText->addAfter(bufferText->sp.pop(), string_format(mov, nd->target, register_numl.get()));
+    }
 }
 
 void _visitdefLocalVariableNode(NodeToken *nd) {}
@@ -4723,6 +4752,39 @@ void _visitwhileNode(NodeToken *nd)
     _compare.pop_back();
 }
 
+// The body, then the test branching back to it: one branch per turn.
+void _visitdoWhileNode(NodeToken *nd)
+{
+    point_regnum = 5;
+    const char *label = nd->getTargetText();
+    bufferText->addAfter(string_format("%s:", label));
+    int bodyStart = bufferText->get();
+    NodeToken *condition = nd->children_backptr();
+    register_numl.duplicate();
+    for (int i = 0; i < nd->children_size() - 1; i++)
+        nd->getChildPtr(i)->visitNode();
+    register_numl.pop();
+    bufferText->addAfter(string_format("%s_continue:", label));
+
+    NodeToken *test = condition->getChildPtr(0);
+    register_numl.duplicate();
+    if (test->_nodetype == testNode && test->getChildPtr(0)->_vartype != __float__ &&
+        test->getChildPtr(1)->_vartype != __float__ &&
+        test->getChildPtr(0)->_vartype != __ffloat__ && test->getChildPtr(1)->_vartype != __ffloat__)
+    {
+        _visitforConditionRotated(test, nd->getTargetText(), (bufferText->get() - bodyStart) * 3);
+    }
+    else
+    {
+        // to <label>_end when it fails
+        condition->_total_size = 0;
+        condition->visitNode();
+        bufferText->addAfter(string_format("j %s", label));
+    }
+    register_numl.pop();
+    bufferText->addAfter(string_format("%s_end:", label));
+}
+
 void _visitreturnNode(NodeToken *nd)
 {
     NodeToken *t = nd;
@@ -4831,6 +4893,245 @@ void _visitstringNode(NodeToken *nd)
     bufferText->addAfter(string_format("%.*s", size, target + 1));
 }
 
+// The values an integer expression can take, from what it is made of: a
+// constant, a variable of a narrow type, a comparison... Unknown: false.
+static bool valueRange(NodeToken *nd, int64_t *lo, int64_t *hi)
+{
+    int64_t a, b, c, d;
+    if (nd->_nodetype == changeTypeNode && nd->children_size() == 1 &&
+        nd->_vartype != __float__ && nd->_vartype != __ffloat__ && strlen(nd->getText()) == 0)
+        return valueRange(nd->getChildPtr(0), lo, hi);
+    if (nd->_nodetype == numberNode && nd->children_size() == 0)
+    {
+        if (nd->_vartype == __float__ || nd->_vartype == __ffloat__ || nd->getText() == NULL)
+            return false;
+        *lo = *hi = (int64_t)(int32_t)strtoll(nd->getText(), NULL, strchr(nd->getText(), 'x') ? 16 : 10);
+        return true;
+    }
+    if (nd->_nodetype == testNode || (nd->_nodetype == unitaryOpNode && nd->type == TokenNot))
+    {
+        *lo = 0;
+        *hi = 1;
+        return true;
+    }
+    bool call = nd->_nodetype == callFunctionNode || nd->_nodetype == extCallFunctionNode;
+    if (call || isValueNode(nd))
+    {
+        NodeToken *typed = call && nd->children_size() > 0 ? nd->getChildPtr(0) : nd;
+        if (typed->isPointer && !typed->asPointer && typed->children_size() == 0)
+            return false;
+        switch (typed->getVarType())
+        {
+        case __uint8_t__:
+        case __char__:
+            *lo = 0;
+            *hi = 255;
+            return true;
+        case __bool__:
+            *lo = 0;
+            *hi = 1;
+            return true;
+        case __uint16_t__:
+            *lo = 0;
+            *hi = 65535;
+            return true;
+        case __s_int__:
+            *lo = -32768;
+            *hi = 32767;
+            return true;
+        case __int8_t__:
+            *lo = -128;
+            *hi = 127;
+            return true;
+        default:
+            return false;
+        }
+    }
+    if (nd->_nodetype == ternaryIfNode && nd->children_size() == 3)
+    {
+        if (!valueRange(nd->getChildPtr(1), &a, &b) || !valueRange(nd->getChildPtr(2), &c, &d))
+            return false;
+        *lo = a < c ? a : c;
+        *hi = b > d ? b : d;
+        return true;
+    }
+    if (nd->_nodetype == unitaryOpNode && nd->children_size() == 1)
+    {
+        if (!valueRange(nd->getChildPtr(0), &a, &b))
+            return false;
+        switch (nd->type)
+        {
+        case TokenSubstraction:
+        case TokenNegation:
+            *lo = -b;
+            *hi = -a;
+            return true;
+        case TokenPlusPlus:
+            *lo = a + 1;
+            *hi = b + 1;
+            return true;
+        case TokenMinusMinus:
+            *lo = a - 1;
+            *hi = b - 1;
+            return true;
+        default:
+            return false;
+        }
+    }
+    if (nd->_nodetype != binOpNode || nd->children_size() != 2)
+        return false;
+    bool left = valueRange(nd->getChildPtr(0), &a, &b), right = valueRange(nd->getChildPtr(1), &c, &d);
+    if (nd->type == TokenKeywordAnd)
+    {
+        // a value that is not negative bounds the result
+        if (!(left && a >= 0) && !(right && c >= 0))
+            return false;
+        *lo = 0;
+        *hi = !(left && a >= 0) ? d : !(right && c >= 0) ? b : b < d ? b : d;
+        return true;
+    }
+    if (nd->type == TokenModulo && right && c == d && c > 0)
+    {
+        *lo = left && a >= 0 ? 0 : -(c - 1);
+        *hi = c - 1;
+        return true;
+    }
+    if (!left || !right)
+        return false;
+    switch (nd->type)
+    {
+    case TokenAddition:
+        *lo = a + c;
+        *hi = b + d;
+        break;
+    case TokenSubstraction:
+        *lo = a - d;
+        *hi = b - c;
+        break;
+    case TokenStar:
+    {
+        int64_t p[4] = {a * c, a * d, b * c, b * d};
+        *lo = *hi = p[0];
+        for (int i = 1; i < 4; i++)
+        {
+            *lo = p[i] < *lo ? p[i] : *lo;
+            *hi = p[i] > *hi ? p[i] : *hi;
+        }
+        break;
+    }
+    case TokenSlash:
+        if (c != d || c <= 0)
+            return false;
+        *lo = a / c;
+        *hi = b / c;
+        break;
+    case TokenShiftRight:
+        if (c != d || c < 0 || c > 31)
+            return false;
+        *lo = a >> c;
+        *hi = b >> c;
+        break;
+    case TokenShiftLeft:
+        if (c != d || c < 0 || c > 24 || a < 0)
+            return false;
+        *lo = a << c;
+        *hi = b << c;
+        break;
+    case TokenKeywordOr:
+        if (a < 0 || c < 0)
+            return false;
+        *lo = 0;
+        for (*hi = 1; *hi <= b || *hi <= d;)
+            *hi = *hi * 2;
+        *hi -= 1;
+        break;
+    default:
+        return false;
+    }
+    return *lo >= INT32_MIN && *hi <= INT32_MAX;
+}
+
+// Whether a value must be cut to fit the type (in memory its store does
+// it; a register keeps all 32 bits).
+static bool needsNarrowing(varTypeEnum type, NodeToken *value)
+{
+    int64_t lo, hi, min, max;
+    switch (type)
+    {
+    case __uint8_t__:
+        min = 0;
+        max = 255;
+        break;
+    case __uint16_t__:
+        min = 0;
+        max = 65535;
+        break;
+    case __s_int__:
+        min = -32768;
+        max = 32767;
+        break;
+    case __int8_t__:
+        min = -128;
+        max = 127;
+        break;
+    default:
+        return false;
+    }
+    return value == NULL || !valueRange(value, &lo, &hi) || lo < min || hi > max;
+}
+
+static char *narrowLine(varTypeEnum type, int dst, int src)
+{
+    if (type == __s_int__ || type == __int8_t__)
+        return string_format("sext a%d,a%d,%d", dst, src, type == __int8_t__ ? 7 : 15);
+    return string_format("extui a%d,a%d,0,%d", dst, src, type == __uint8_t__ ? 8 : 16);
+}
+
+// `for (uint8_t i = 0; i < n; i++)`: the step can't pass the type's end
+// when the test keeps i inside it and the body doesn't change i.
+static bool storesVariable(NodeToken *nd, NodeToken *var)
+{
+    if (nd->_nodetype == storeLocalVariableNodeAsRegister && nd->target == var->target)
+        return true;
+    for (int i = 0; i < nd->children_size(); i++)
+        if (storesVariable(nd->getChildPtr(i), var))
+            return true;
+    return false;
+}
+
+static bool loopStepFits(NodeToken *store, NodeToken *value)
+{
+    NodeToken *statement = store->parent != NULL ? store->parent->parent : NULL;
+    NodeToken *loop = statement != NULL ? statement->parent : NULL;
+    if (value->_nodetype != unitaryOpNode || loop == NULL || loop->_nodetype != forNode || loop->children_size() < 4 ||
+        loop->getChildPtr(2) != statement)
+        return false;
+    NodeToken *test = loop->getChildPtr(1)->getChildPtr(0);
+    if (test->_nodetype != testNode || test->children_size() != 2)
+        return false;
+    NodeToken *var = test->getChildPtr(0);
+    while (var->_nodetype == changeTypeNode && var->children_size() == 1)
+        var = var->getChildPtr(0);
+    int64_t lo, hi;
+    if (var->_nodetype != localVariableNodeAsRegister || var->target != store->target ||
+        !valueRange(test->getChildPtr(1), &lo, &hi))
+        return false;
+    int64_t min = store->getVarType() == __int8_t__ ? -128 : store->getVarType() == __s_int__ ? -32768 : 0;
+    int64_t max = store->getVarType() == __uint8_t__    ? 255
+                  : store->getVarType() == __uint16_t__ ? 65535
+                  : store->getVarType() == __s_int__    ? 32767
+                                                        : 127;
+    bool fits = value->type == TokenPlusPlus
+                    ? (test->type == TokenLessThan && hi <= max) || (test->type == TokenLessOrEqualThan && hi < max)
+                    : (test->type == TokenMoreThan && lo >= min) || (test->type == TokenMoreOrEqualThan && lo > min);
+    if (!fits)
+        return false;
+    for (int i = 3; i < loop->children_size(); i++)
+        if (storesVariable(loop->getChildPtr(i), store))
+            return false;
+    return true;
+}
+
 void _visitchangeTypeNode(NodeToken *nd)
 {
     // Its type was inferred while parsing from whatever came last (a float
@@ -4871,6 +5172,10 @@ void _visitchangeTypeNode(NodeToken *nd)
         {
             // translateType(globalType.get(), nd->getChildPtr(i)->_token->_varType, register_numl.get());
         }
+        // a cast, (uint8_t)(x): cut to the type, as in C
+        if (strlen(nd->getText()) > 0 && nd->type == TokenKeywordVarType && !nd->isPointer &&
+            needsNarrowing(nd->getVarType(), nd->getChildPtr(i)))
+            bufferText->addAfter(narrowLine(nd->getVarType(), register_numl.get(), register_numl.get()));
         register_numl.decrease();
     }
     // varTypeEnum s = globalType.pop();
@@ -5741,6 +6046,9 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
 
             else
             {
+                if (i < func->getChildPtr(1)->children_size() && !func->getChildPtr(1)->getChildPtr(i)->isPointer &&
+                    needsNarrowing(_vartype, nd->getChildPtr(2)->getChildPtr(i)))
+                    bufferText->addAfter(narrowLine(_vartype, register_numl.get(), register_numl.get()));
                 if (hold)
                 {
                     bufferText->addAfter(string_format("push a%d", register_numl.get()));
@@ -5794,6 +6102,8 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
         {
             if (nd->getChildPtr(2)->getChildPtr(i)->getVarTypeObj() != NULL)
                 translateType(globalType.get(), nd->getChildPtr(2)->getChildPtr(i)->getVarTypeObj()->_varType, regbase + i);
+            if (!func->getChildPtr(1)->getChildPtr(i)->isPointer && needsNarrowing(globalType.get(), nd->getChildPtr(2)->getChildPtr(i)))
+                bufferText->addAfter(narrowLine(globalType.get(), regbase + i, regbase + i));
             globalType.pop();
         }
     }

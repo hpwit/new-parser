@@ -892,6 +892,13 @@ static result_parse_line parseline(asm_line sp, parsedLines *asm_parsed)
         ps.calculateOfssetJump = jump_blt;
         return ps;
     }
+    if (strcmp(op, "bltui") == 0 || strcmp(op, "bgeui") == 0)
+    {
+        result_parse_line ps = parseOperandes(sp.operandes, 3, op_blti, 3, op[1] == 'l' ? bin_bltui : bin_bgeui);
+        ps.op = opCodeType::jump;
+        ps.calculateOfssetJump = jump_blt;
+        return ps;
+    }
     if (strcmp(op, "bnei") == 0)
     {
         result_parse_line ps = parseOperandes(sp.operandes, 3, op_blti, 3, bin_bnei);
@@ -1293,7 +1300,8 @@ static const BranchForm kBranchForms[] = {
     {"blt", "bge", 8}, {"bge", "blt", 8}, {"bltu", "bgeu", 8}, {"bgeu", "bltu", 8},
     {"beq", "bne", 8}, {"bne", "beq", 8}, {"blti", "bgei", 8}, {"bgei", "blti", 8},
     {"beqi", "bnei", 8}, {"bnei", "beqi", 8}, {"bt", "bf", 8}, {"bf", "bt", 8},
-    {"beqz", "bnez", 12}, {"bnez", "beqz", 12}, {"bltz", "bgez", 12}, {"bgez", "bltz", 12}};
+    {"beqz", "bnez", 12}, {"bnez", "beqz", 12}, {"bltz", "bgez", 12}, {"bgez", "bltz", 12},
+    {"bltui", "bgeui", 8}, {"bgeui", "bltui", 8}};
 
 static const BranchForm *branchFormOf(const char *line)
 {
