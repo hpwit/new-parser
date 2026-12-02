@@ -6,7 +6,7 @@
 
 ![ESP32](https://img.shields.io/badge/ESP32-S2%20%7C%20S3-E7352C?logo=espressif&logoColor=white)
 ![Arduino library](https://img.shields.io/badge/Arduino-library-00979D?logo=arduino&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.2.2-blue)
+![Version](https://img.shields.io/badge/version-2.3.0-blue)
 ![Compiled](https://img.shields.io/badge/compiled%20to-Xtensa%20machine%20code-orange)
 ![Tested](https://img.shields.io/badge/tested-host%20%C2%B7%20QEMU%20%C2%B7%20fuzzer%20%C2%B7%20real%20board-brightgreen)
 
@@ -90,7 +90,7 @@ For the speed of the code itself, see [Performance](#performance).
 
 ## 🆕 What's new
 
-Faster code (zero-overhead loops, smaller instructions), a compiler 2 to 3 times faster, structures shared with your sketch, a script scheduler, compile errors you can show: the latest changes and their measurements are in **[changes.md](changes.md)**.
+2.3.0: more of C (`a[i]++`, `+=` on anything, `do`/`while`, `const`, `enum`, `int8_t`, `'a'`, values for local arrays), wrong results fixed (methods' return values, floats with shifts, parameters past the sixth...), benchmark kernels comparing scripts with the same C++, and a BASIC and a Forth written as scripts. The latest changes and their measurements are in **[changes.md](changes.md)**.
 
 ---
 

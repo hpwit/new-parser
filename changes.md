@@ -2,9 +2,9 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
-## Unreleased: language fixes
+## 2.3.0 (2026-12-02)
 
-Wrong results fixed, and the pieces of C met most often in scripts. The 225 scripts of the examples, the tests and SolarOS that compile outside a board compile to the same machine code as with 2.2.2, with and without vector code, except the 19 that use `&&` on plain numbers, which get 32 to 288 bytes smaller, and Ironforge, Driftwing and Wickwire (see the second list).
+The pieces of C met most often in scripts, and wrong results fixed: some since the first version, found by comparing benchmark kernels with the same source compiled as C++, and by running the tests on an ESP32-S3. Code that was right runs at the same speed. A BASIC and a Forth, each one script, show what the language can do now. The 225 scripts of the examples, the tests and SolarOS that compile outside a board compile to the same machine code as with 2.2.2, with and without vector code, except the 19 that use `&&` on plain numbers, which get 32 to 288 bytes smaller, and Ironforge, Driftwing and Wickwire (see the second list).
 
 ### Fixed
 
