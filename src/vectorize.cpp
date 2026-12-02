@@ -149,7 +149,7 @@ static bool constantOf(NodeToken *n, long *v)
         const char *t = n->getText();
         if (t == NULL || strchr(t, '.') != NULL || strchr(t, 'x') != NULL || strchr(t, 'X') != NULL)
             return false;
-        *v = strtol(t, NULL, 10);
+        *v = (int32_t)strtoll(t, NULL, 10);
         return true;
     }
     if (n->_nodetype == binOpNode && n->children_size() == 2)

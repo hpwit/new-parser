@@ -1038,7 +1038,10 @@ void drawBalls()
          int y = (int)(by[b]);
          fillRect(x - 2, y - 1, 4, 2, ballColor);
          fillRect(x - 1, y - 2, 2, 4, ballColor);
-         led16[(y - 1) * STRIDE + x - 1] = white;
+         // the shine, inside the screen: a ball waiting at (0, 0) before a serve
+         // wrote it above the frame buffer, over what is there
+         if (x > 0 && y > 0)
+            led16[(y - 1) * STRIDE + x - 1] = white;
       }
 }
 

@@ -446,7 +446,19 @@ static bool containsValueOfType(NodeToken *nd, varTypeEnum t)
         if (vt != NULL && vt->_varType == t)
             return true;
     }
-    for (int i = 0; i < nd->children_size(); i++)
+    // Unsigned: not a value's indexes nor a call's arguments (`w[k] >> 2` is
+    // not unsigned because k is); a cast has the type written, and a shift
+    // its left operand's. (For the fixed point, a cast or an index keeps
+    // the computation in ffloat, as it always has.)
+    if (t == __uint32_t__)
+    {
+        if (isValueNode(nd))
+            return false;
+        if (nd->_nodetype == changeTypeNode && strlen(nd->getText()) > 0 && nd->type == TokenKeywordVarType)
+            return nd->getVarType() == t;
+    }
+    bool shift = t == __uint32_t__ && nd->_nodetype == binOpNode && (nd->type == TokenShiftLeft || nd->type == TokenShiftRight);
+    for (int i = 0; i < (shift ? 1 : nd->children_size()); i++)
         if (containsValueOfType(nd->getChildPtr(i), t))
             return true;
     return false;
@@ -657,9 +669,9 @@ void _visitnumberNode(NodeToken *nd)
         }
         else
         {
-            int __num = 0;
-
-            sscanf(nd->getText(), "%d", &__num);
+            // not sscanf("%d") nor strtol(), which stop at 2147483647 on the
+            // chip, where a long has 32 bits: 4000000000 is a uint32_t
+            int __num = (int)strtoll(nd->getText(), NULL, 10);
 
             if (__num >= 2048 or __num <= -2047)
             {
@@ -704,17 +716,54 @@ void _visitnumberNode(NodeToken *nd)
     }
 }
 
+// A truth value, computed as the int 0 or 1 whatever is compared: a
+// comparison, or comparisons joined by && || & |.
+static bool isTruth(NodeToken *nd)
+{
+    if (nd->_nodetype == testNode)
+        return true;
+    if ((nd->_nodetype == comparatorNode || (nd->_nodetype == changeTypeNode && strlen(nd->getText()) == 0)) &&
+        nd->children_size() == 1)
+        return isTruth(nd->getChildPtr(0));
+    return nd->_nodetype == binOpNode && nd->children_size() == 2 &&
+           (nd->type == TokenKeywordAnd || nd->type == TokenKeywordOr) &&
+           isTruth(nd->getChildPtr(0)) && isTruth(nd->getChildPtr(1));
+}
+
+static bool isIntegerExpr(NodeToken *nd);
+
+// The two sides of a comparison: a truth value is an int (`(x > 1.0) == 1`,
+// where the parser saw the float inside), and stays one unless what it is
+// compared with is a float.
+static void truthSides(NodeToken *test)
+{
+    for (int i = 0; i < 2; i++)
+    {
+        NodeToken *side = test->getChildPtr(i), *other = test->getChildPtr(1 - i);
+        if (side->_vartype != __float__ || !isTruth(side) || other->children_size() != 1)
+            continue;
+        if (!isTruth(other) && !isIntegerExpr(other->getChildPtr(0)))
+            continue;
+        side->_vartype = __int__;
+        other->_vartype = __int__;
+    }
+}
+
 // An expression of integers only: integer literals and variables (of any
 // integer type), and + - * / % & | << >> or a minus sign over them.
 static bool isIntegerExpr(NodeToken *nd)
 {
-    if (isIntegerOperand(nd))
+    if (isIntegerOperand(nd) || isTruth(nd))
         return true;
     if (isValueNode(nd))
     {
         varType *vt = nd->getVarTypeObj();
         return vt != NULL && vt->_varType == __uint32_t__ && !(nd->isPointer && !nd->asPointer && nd->children_size() == 0);
     }
+    if (nd->_nodetype == changeTypeNode && nd->type == TokenKeywordVarType && strlen(nd->getText()) > 0) // a cast
+        return !nd->isPointer && (nd->getVarType() == __uint32_t__ || nd->getVarType() == __int__ ||
+                                  nd->getVarType() == __uint8_t__ || nd->getVarType() == __uint16_t__ ||
+                                  nd->getVarType() == __s_int__ || nd->getVarType() == __int8_t__);
     if (nd->_nodetype == unitaryOpNode && nd->children_size() == 1 &&
         (nd->type == TokenSubstraction || nd->type == TokenNegation))
         return isIntegerExpr(nd->getChildPtr(0));
@@ -743,13 +792,20 @@ void _visitbinOpNode(NodeToken *nd)
     // no float remainder, so it is done between the integers, then turned
     // into a float (`float f = 57 % 13;` is 5; it gave 57). `/` stays as it
     // is: in a float expression it divides as floats, as scripts expect.
-    if (globalType.get() == __float__ && nd->type == TokenModulo && nd->children_size() == 2 &&
+    // The same for the shifts, & and |, which work on integer registers: they
+    // were done on the registers of the integers already converted
+    // (`float f = a >> 1;` gave a).
+    if (globalType.get() == __float__ && nd->children_size() == 2 &&
+        (nd->type == TokenModulo || nd->type == TokenShiftLeft || nd->type == TokenShiftRight ||
+         nd->type == TokenKeywordAnd || nd->type == TokenKeywordOr) &&
         isIntegerExpr(nd->getChildPtr(0)) && isIntegerExpr(nd->getChildPtr(1)))
     {
+        int result = register_numl.get();
         globalType.push(__int__);
         _visitbinOpNode(nd);
         globalType.pop();
-        translateType(__float__, __int__, register_numl.get());
+        translateType(__float__, __int__, result);
+        nd->_vartype = __float__;
         return;
     }
     if (globalType.get() == __ffloat__)
@@ -2588,6 +2644,7 @@ static void emitTestBranch(NodeToken *nd, int totalSize, const char *target)
     nd->_total_size = totalSize;
     nd->addTargetText(target);
     ffloatComparison(nd);
+    truthSides(nd);
     if (nd->getChildPtr(0)->_vartype == __float__)
         nd->getChildPtr(1)->_vartype = __float__;
     if (nd->getChildPtr(1)->_vartype == __float__)
@@ -3918,7 +3975,7 @@ int stek = ((nd->parent->stack_pos) / 8 + 1) * 8 + _FRAME_RESERVED;
                 else
                 {
                     asmInstruction asmInstr = nd->getChildPtr(i)->getVarTypeObj()->load[0];
-                    bufferText->addAfter(string_format(asmInstr, 15, 1, stek + start - nd->getChildPtr(6)->stack_pos));
+                    bufferText->addAfter(string_format(asmInstr, 15, 1, stek + (i - 6) * 4)); // one word each, as in C
                     asmInstr = nd->getChildPtr(i)->getVarTypeObj()->store[0];
                     bufferText->addAfter(string_format(asmInstr, 15, 1, start));
                 }
@@ -5145,6 +5202,11 @@ void _visitchangeTypeNode(NodeToken *nd)
         (globalType.get() == __ffloat__ || containsValueOfType(nd, __ffloat__)))
         nd->_vartype = __ffloat__;
 
+    // a comparison's value is an int, 0 or 1, whatever it compares (`bool b =
+    // x > 2.0;` read a float register that held no result)
+    if (nd->_vartype == __float__ && isTruth(nd) && (nd->parent == NULL || nd->parent->_nodetype != testNode))
+        nd->_vartype = __int__;
+
     // a pointer (`fl`, `fl + 2` with `float fl[4]`) is an address: computed
     // as an int, whatever it points to
     bool pointerExpr = strlen(nd->getText()) == 0 && nd->children_size() == 1 &&
@@ -5262,6 +5324,7 @@ void _visittestNode(NodeToken *nd)
     int numl = register_numl.get();
 
     ffloatComparison(nd);
+    truthSides(nd);
     if (nd->getChildPtr(0)->_vartype == __float__)
         nd->getChildPtr(1)->_vartype = __float__;
     if (nd->getChildPtr(1)->_vartype == __float__)
@@ -5396,7 +5459,18 @@ void _visittestNode(NodeToken *nd)
     }
     if(_add!=NULL)
     free(_add);
+    nd->_vartype = __int__; // the 0 or 1
     // f = f + g.f;
+}
+
+// A branch of ?: is brought to the type the expression is computed in, as
+// the other one is (`float f = c ? n : 0.5;` left the int n in its register).
+static void branchType(NodeToken *branch)
+{
+    varType *v = branch->getVarTypeObj();
+    if (v != NULL && v->_varType != __none__ && (!branch->isPointer || branch->children_size() > 0) && !branch->asPointer &&
+        (globalType.get() == __float__) != (v->_varType == __float__))
+        translateType(globalType.get(), v->_varType, register_numl.get());
 }
 
 void _visitternaryIfNode(NodeToken *nd)
@@ -5427,6 +5501,7 @@ void _visitternaryIfNode(NodeToken *nd)
     register_numl.duplicate();
     nd->getChildPtr(1)->visitNode();
     register_numl.pop();
+    branchType(nd->getChildPtr(1));
     bufferText->addAfter(string_format("j %s_end", nd->getTargetText()));
     bufferText->addAfter(string_format("%s_end:", falseTarget));
     free(falseTarget);
@@ -5434,6 +5509,7 @@ void _visitternaryIfNode(NodeToken *nd)
     register_numl.duplicate();
     nd->getChildPtr(2)->visitNode();
     register_numl.pop();
+    branchType(nd->getChildPtr(2));
     bufferText->addAfter(string_format("%s_end:", nd->getTargetText()));
 
     // Leave things the way any other expression does, so the expression
@@ -5667,10 +5743,19 @@ static bool isTrivialArgument(NodeToken *arg)
            e->_nodetype == localVariableNode || e->_nodetype == localVariableNodeAsRegister;
 }
 
+// Whether a call inside one of the arguments has enough of its own to write
+// the register of an argument to its right, already evaluated.
+static bool nestedCallOverwrites(NodeToken *args)
+{
+    for (int j = 0; j < args->children_size(); j++)
+        if (j + 1 < args->children_size() && largestNestedCall(args->getChildPtr(j)) > j + 1)
+            return true;
+    return false;
+}
+
 void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
 {
 
-    int staack_offset = (nd->getChildPtr(2)->children_size() - 7) * 4;
     bool convert = true;
     bool isArg = false;
     // int nbfloat = 0;
@@ -5735,6 +5820,10 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
         // Unknown (NULL) parameter types -- struct method calls among
         // others -- keep the previous behaviour too.
         varType *ptObj = func->getChildPtr(1)->getChildPtr(k)->getVarTypeObj();
+        // a method's `this`, when a call in one argument would overwrite
+        // another one already in its register: `s[g.f(2)].f(1)`
+        if (k == 0 && ptObj == NULL && func->getChildPtr(1)->getChildPtr(0)->isPointer && nestedCallOverwrites(nd->getChildPtr(2)))
+            continue;
         if (ptObj == NULL || ptObj->_varType == __CRGB__ || ptObj->_varType == __CRGBW__)
             orderedArgs = false;
         else if (ptObj->_varType == __Args__)
@@ -5760,9 +5849,7 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
         if (!trivialArg[k])
             nonTrivial++;
     bool deferred[6] = {false, false, false, false, false, false};
-    int heldReg[6]; // >= 0: argument i was pushed (see below)
-    for (int k = 0; k < 6; k++)
-        heldReg[k] = -1;
+    uint32_t held = 0; // bit i: argument i was pushed (see below)
     // Every argument expression visited below pushes buffer positions of
     // its own onto bufferText->sp and nothing pops them. Remember the
     // depth here so they can be dropped once the call is emitted -- see
@@ -5853,6 +5940,14 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
             }
             hold = !trivialArg[i] && nonTrivial >= 2;
         }
+        else if (i >= 6 && i < 20)
+        {
+            // On the stack, where a call nested to the left with as many
+            // arguments puts its own: parked until just before the call.
+            for (int j = 0; j < i; j++)
+                if (largestNestedCall(nd->getChildPtr(2)->getChildPtr(j)) > i)
+                    hold = true;
+        }
         else if (i >= 4 && i < 6)
         {
             // The fifth and sixth arguments still go through the fixed
@@ -5878,11 +5973,15 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
             if (hold)
             {
                 bufferText->addAfter(string_format("push a%d", register_numl.get()));
-                heldReg[i] = 1;
+                held |= 1u << i;
             }
             else if (save_in_stack == true)
             {
                 bufferText->addAfter(string_format("s32i a%d,a1,%d", register_numl.get(), i * 4 + _START_2));
+            }
+            else if (i >= 6) // past the registers, on the stack
+            {
+                bufferText->addAfter(string_format("s32i a%d,a1,%d", register_numl.get(), (i - 6) * 4));
             }
             else
             {
@@ -5947,11 +6046,15 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
                     // Float arguments travel as their bits in an a-register.
                     bufferText->addAfter(string_format("rfr a9,f%d", register_numl.get()));
                     bufferText->addAfter("push a9");
-                    heldReg[i] = 1;
+                    held |= 1u << i;
                 }
                 else if (save_in_stack == true)
                 {
                     bufferText->addAfter(string_format("ssi f%d,a1,%d", register_numl.get(), i * 4 + _START_2));
+                }
+                else if (i >= 6) // past the registers, on the stack
+                {
+                    bufferText->addAfter(string_format("ssi f%d,a1,%d", register_numl.get(), (i - 6) * 4));
                 }
                 else
                 {
@@ -6052,7 +6155,7 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
                 if (hold)
                 {
                     bufferText->addAfter(string_format("push a%d", register_numl.get()));
-                    heldReg[i] = 1;
+                    held |= 1u << i;
                 }
                 else if (save_in_stack == true)
                 {
@@ -6063,8 +6166,7 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
                     // to change
                     if (i >= 6)
                     {
-                        bufferText->addAfter(string_format("s32i a%d,a1,%d", register_numl.get(), staack_offset));
-                        staack_offset -= 4;
+                        bufferText->addAfter(string_format("s32i a%d,a1,%d", register_numl.get(), (i - 6) * 4));
                     }
                     else
                     {
@@ -6081,8 +6183,14 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
     // argument registers. They were pushed as they were evaluated, right
     // to left, so they come back left to right.
     for (int i = 0; i < 6; i++)
-        if (heldReg[i] >= 0)
+        if ((held >> i) & 1)
             bufferText->addAfter(string_format("pop a%d", regbase + i));
+    for (int i = 6; i < 20; i++)
+        if ((held >> i) & 1)
+        {
+            bufferText->addAfter("pop a9");
+            bufferText->addAfter(string_format("s32i a9,a1,%d", (i - 6) * 4));
+        }
 
     // Deferred trivial arguments, loaded straight into their registers.
     for (int i = 0; i < 6; i++)

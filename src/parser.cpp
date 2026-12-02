@@ -250,10 +250,18 @@ void Parser::rewriteConstants(tokenType before)
     *current() = with;
 }
 
+// A constant as a number's text. (A long is 32 bits on the chip.)
+static char *constantText(int64_t v)
+{
+    if (v > 0x7fffffff)
+        return string_format("%lu", (unsigned long)(uint32_t)v);
+    return string_format("%ld", (long)(int32_t)v);
+}
+
 // The value of a constant expression in the tokens from *i on (an integer:
 // numbers, named constants, + - * / % << >> & | ~ and parentheses, with
 // the language's priorities). level 0: a value.
-bool Parser::constantTerm(int *i, long *v, int level)
+bool Parser::constantTerm(int *i, int64_t *v, int level)
 {
     if (level == 0)
     {
@@ -286,7 +294,7 @@ bool Parser::constantTerm(int *i, long *v, int level)
         }
         if (text == NULL)
             return false;
-        *v = (long)strtoll(text, NULL, strchr(text, 'x') || strchr(text, 'X') ? 16 : 10);
+        *v = strtoll(text, NULL, strchr(text, 'x') || strchr(text, 'X') ? 16 : 10);
         (*i)++;
         return true;
     }
@@ -298,7 +306,7 @@ bool Parser::constantTerm(int *i, long *v, int level)
                             Match(TokenShiftRight, *i))
     {
         tokenType op = peek(*i)->getType();
-        long w;
+        int64_t w;
         (*i)++;
         if (!constantTerm(i, &w, level - 1))
             return false;
@@ -337,7 +345,7 @@ bool Parser::constantTerm(int *i, long *v, int level)
     return true;
 }
 
-bool Parser::constantValue(int *i, long *v)
+bool Parser::constantValue(int *i, int64_t *v)
 {
     return constantTerm(i, v, 2);
 }
@@ -382,11 +390,11 @@ void Parser::renameLocalArray()
 void Parser::foldConstant()
 {
     int n = 0;
-    long v;
+    int64_t v;
     if (!constantValue(&n, &v) || n < 2)
         return;
     Token here = *current();
-    char *text = string_format("%ld", v);
+    char *text = constantText(v);
     for (int i = 1; i < n; i++)
         _tks->remove(1);
     *current() = madeToken(&here, TokenNumber, __int__, text);
@@ -439,10 +447,10 @@ bool Parser::parseConstants()
             }
             else
             {
-                long v = 0;
+                int64_t v = 0;
                 ok = constantValue(&i, &v);
                 // a number in a script is an int
-                if (type == __uint32_t__ && (v < 0 || v > 0x7fffffffL))
+                if (type == __uint32_t__ && (v < 0 || v > 0x7fffffff))
                     ok = false;
                 switch (type)
                 {
@@ -465,7 +473,7 @@ bool Parser::parseConstants()
                     break;
                 }
                 if (ok)
-                    text = string_format("%ld", v);
+                    text = constantText(v);
             }
         }
         if (!ok || !(Match(TokenComma, i) || Match(TokenSemicolon, i)))
@@ -503,7 +511,7 @@ void Parser::parseEnum()
     }
     if (!Match(TokenOpenCurlyBracket))
         RETURN_ERROR(expectingOpenCurlyBracket)
-    long value = 0;
+    int64_t value = 0;
     next();
     while (!Match(TokenCloseCurlyBracket))
     {
@@ -523,7 +531,7 @@ void Parser::parseEnum()
                 RETURN_ERROR(expectingInteger)
         }
         c.name = strdup(current()->getText());
-        char *text = string_format("%ld", value);
+        char *text = constantText(value);
         c.value = madeToken(current(), TokenNumber, __int__, text);
         free(text);
         value++;
@@ -2809,7 +2817,7 @@ bool Parser::rewriteInitializer()
                     Match(TokenOpenCurlyBracket, name + 2)))
         return false;
     int i = name + 1, dims = 0;
-    long size = 1, last = 1;
+    int64_t size = 1, last = 1;
     if (array)
     {
         i++;
@@ -3615,7 +3623,7 @@ void Parser::parseStatement()
             }
             if (!Match(TokenNumber) || strchr(current()->getText(), '.') != NULL)
                 RETURN_ERROR(expectingCaseConstant)
-            long k = strtol(current()->getText(), NULL, 0);
+            long k = (int32_t)strtoll(current()->getText(), NULL, 0);
             if (negative)
                 k = -k;
             for (int i = 0; i < body->children_size(); i++)
@@ -5164,7 +5172,15 @@ void Parser::getVariable(bool isStore)
         else
             nd._nodetype = localVariableNode;
 
-        nd.type = TokenUserDefinedVariableMemberFunction;
+        // through a pointer, p->f() or p[i].f(): `this` is the address it
+        // holds (plus i structures), not its own address
+        if (isStructPointer(current_node))
+        {
+            nd.type = TokenUserDefinedVariable;
+            nd.asPointer = current_node->children_size() > 0;
+        }
+        else
+            nd.type = TokenUserDefinedVariableMemberFunction;
         nd.isPointer = true;
         nd._total_size = search_result->getVarTypeObj()->total_size;
         // nd is built fresh from search_result (the bare declaration --
@@ -5190,7 +5206,7 @@ void Parser::getVariable(bool isStore)
             nd.addChild(*current_node->getChildPtr(i));
         }
         current_node->_nodetype = UnknownNode;
-        // NodeToken *par = current_node;
+        NodeToken *placeholder = current_node;
         _node_token_stack.push_back(current_node);
         current_node = current_node->parent;
 
@@ -5206,6 +5222,11 @@ void Parser::getVariable(bool isStore)
         // current_node->getChildAtPos(current_node->children_size() - 1)->getChildAtPos(0)->getChildAtPos(0)->copyChildren(_node_token_stack.back());
         // to put again 16/03
        // _node_token_stack.backptr()->clear();
+        // In an expression the call takes the place of the variable: left in
+        // front of it, the variable's empty node was read as the value
+        // (`int r = p.f(2);` gave whatever its register held).
+        if (!isStore)
+            current_node->erase(placeholder);
         _node_token_stack.pop_back();
         isStructFunction = false;
         Error.error = 0;

@@ -54,8 +54,8 @@ public:
     __attribute__((noinline)) bool expandInitializer(int name, int equal, int dims, long size, long last);
     __attribute__((noinline)) void initializerElement(int i, int dataType, vect<Token> *out, vect<Token> *target);
     __attribute__((noinline)) void rewriteConstants(tokenType before);
-    bool constantTerm(int *i, long *v, int level);
-    bool constantValue(int *i, long *v);
+    bool constantTerm(int *i, int64_t *v, int level);
+    bool constantValue(int *i, int64_t *v);
     void foldConstant();
     bool parseConstants();
     __attribute__((noinline)) void renameLocalArray();

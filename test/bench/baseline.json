@@ -1,0 +1,107 @@
+{
+ "blend565": {
+  "bytes": 408,
+  "instructions": 721023,
+  "vector": 0
+ },
+ "crc32": {
+  "bytes": 360,
+  "instructions": 498638,
+  "vector": 0
+ },
+ "dense8": {
+  "bytes": 384,
+  "instructions": 393922,
+  "vector": 0
+ },
+ "fft16": {
+  "bytes": 704,
+  "instructions": 227939,
+  "vector": 0
+ },
+ "fib": {
+  "bytes": 80,
+  "instructions": 55345,
+  "vector": 0
+ },
+ "fir": {
+  "bytes": 408,
+  "instructions": 304622,
+  "vector": 0
+ },
+ "hash": {
+  "bytes": 312,
+  "instructions": 305159,
+  "vector": 0
+ },
+ "idct": {
+  "bytes": 968,
+  "instructions": 203706,
+  "vector": 192427
+ },
+ "lz77": {
+  "bytes": 832,
+  "instructions": 64933,
+  "vector": 63811
+ },
+ "matmul": {
+  "bytes": 328,
+  "instructions": 357231,
+  "vector": 0
+ },
+ "matmulf": {
+  "bytes": 368,
+  "instructions": 496500,
+  "vector": 0
+ },
+ "nbody": {
+  "bytes": 1520,
+  "instructions": 230595,
+  "vector": 0
+ },
+ "nqueens": {
+  "bytes": 192,
+  "instructions": 393964,
+  "vector": 0
+ },
+ "quicksort": {
+  "bytes": 448,
+  "instructions": 333114,
+  "vector": 0
+ },
+ "rays": {
+  "bytes": 1560,
+  "instructions": 533175,
+  "vector": 0
+ },
+ "sha256": {
+  "bytes": 1048,
+  "instructions": 142134,
+  "vector": 0
+ },
+ "sieve": {
+  "bytes": 200,
+  "instructions": 693488,
+  "vector": 0
+ },
+ "spectral": {
+  "bytes": 688,
+  "instructions": 498192,
+  "vector": 0
+ },
+ "synth": {
+  "bytes": 728,
+  "instructions": 553602,
+  "vector": 0
+ },
+ "text": {
+  "bytes": 640,
+  "instructions": 154741,
+  "vector": 0
+ },
+ "vm": {
+  "bytes": 536,
+  "instructions": 674242,
+  "vector": 0
+ }
+}

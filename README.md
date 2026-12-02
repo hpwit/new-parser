@@ -2309,6 +2309,8 @@ The compiler adds about 165KB of flash and 8.6KB of RAM to a sketch; the loader 
 | `PrintBinaryHex` | Hex dump of a compiled script. |
 | `PrintFibonacciAssembly` | The generated Xtensa assembly of a recursive `fib()`. |
 | `MultiEffectController` | A real multi-effect script of several hundred lines. |
+| `BasicInterpreter` | A BASIC interpreter written as one script, at the Serial Monitor: a compiler to bytecode and a stack machine, strings, arrays, `FOR`/`WHILE`/`GOSUB`, 8 demo programs. Needs PSRAM to compile. |
+| `ForthInterpreter` | A Forth written as one script: threaded code, `IF`/`DO`/`BEGIN`/`CASE`, `CREATE ... DOES>`, 8 demo programs. Needs PSRAM to compile. |
 | `GameOfLife` | Conway's Game of Life on a 2D `external CRGB leds[h, w]` matrix. |
 | `ProceduralEffects` | Plasma, fire, Voronoi, mandala and spinning squares for a 128x96 matrix ([frames](examples/ProceduralEffects/README.md)). |
 | `FloatVsFfloat` | The same calculations in `float` and in `ffloat`, timed side by side. |
@@ -2343,7 +2345,7 @@ Whole games, from 400 to 5200 lines of script each, compiled on the board or loa
 
 # Testing
 
-Every change to the compiler goes through: the whole compiler built and tested as a program on a computer (`test/host/`), the compiled machine code run on Espressif's QEMU esp32 emulator (`test/qemu/`), the example effects compared frame by frame with the same code in C (`test/effects/`), and random programs run both through the compiler and as plain C, the results compared (`test/fuzz/`). Then the examples run on real boards.
+Every change to the compiler goes through: the whole compiler built and tested as a program on a computer (`test/host/`), the compiled machine code run on Espressif's QEMU esp32 emulator (`test/qemu/`), the example effects compared frame by frame with the same code in C (`test/effects/`), and random programs run both through the compiler and as plain C, the results compared (`test/fuzz/`). Benchmark kernels, each a script that is also C++, compare the two on QEMU (instructions counted) and on a board (`test/bench/`, `test/board_s3/BenchKernels`), and the regression programs are compiled and run on the board itself too (`test/board_s3/Regressions`). Then the examples run on real boards.
 
 ---
 

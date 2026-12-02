@@ -4,7 +4,7 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased: language fixes
 
-Wrong results fixed, and the pieces of C met most often in scripts. The 225 scripts of the examples, the tests and SolarOS that compile outside a board compile to the same machine code as with 2.2.2, with and without vector code, except the 19 that use `&&` on plain numbers, which get 32 to 288 bytes smaller.
+Wrong results fixed, and the pieces of C met most often in scripts. The 225 scripts of the examples, the tests and SolarOS that compile outside a board compile to the same machine code as with 2.2.2, with and without vector code, except the 19 that use `&&` on plain numbers, which get 32 to 288 bytes smaller, and Ironforge, Driftwing and Wickwire (see the second list).
 
 ### Fixed
 
@@ -16,11 +16,28 @@ Wrong results fixed, and the pieces of C met most often in scripts. The 225 scri
 - Two functions could not each have a local array of the same name.
 - A value alone as a statement (`5;`) reset the board; an array of pointers to structures read garbage, and a function returning a structure ended in an assembler error: both are now clear errors.
 
+Found with the benchmark kernels of [test/bench](test/bench) and on the board (all in 2.2.2 too):
+
+- A method's returned value: `int r = p.f(2);`, `if (b.hit(x))`, any expression but the call alone as a statement.
+- A method called through a pointer, `p->f()` and `p[i].f()`, worked on the pointer itself.
+- `<<`, `>>`, `&`, `|` between integers in a `float` expression: `float f = a >> 1;` gave `a`. In Driftwing and Wickwire an angle was not cut by its `& 1023`.
+- `w[k] >> 2` with a `uint32_t` index (or `f(u) >> 2`) was an unsigned shift: a negative element became huge.
+- Parameters past the sixth: a `float` one was lost, 8 and 16-bit ones were read at the wrong place, and a call with more than six arguments inside another's arguments overwrote them.
+- The value of a comparison of floats: `bool b = x > 2.0;`, `return x > 2.0;`, `x > 1.0 && y < 2.0` as a value, `(x > 1.0) == 1`.
+- `float f = c ? n : 0.5;` with an int `n`, and `float` in the branch of an int one.
+- Compiled on the chip, a decimal number above 2147483647 became 2147483647 (`uint32_t u = 4000000000;` in a function), where a computer's compiler was right. Found by running the regression programs on an ESP32-S3 ([test/board_s3/Regressions](test/board_s3/Regressions)).
+
 ### New
 
 `a[i]++`, `p.x--`, `%=` `&=` `|=` `<<=` `>>=`; values for arrays and structures in a function; `do`/`while`; `const` and `enum`; `int8_t`; `'a'`; constant expressions as array sizes. See the [language notes](README.md#what-you-can-do-with-the-language).
 
-Tests: 13 regression programs compared with C in QEMU; all suites pass.
+PrismBreak (matouch and guiton) drew its ball's shine above the frame buffer while the ball waited at (0, 0) before a serve, over the system's memory there: a crash at the next `printf()`.
+
+Examples: [BasicInterpreter](examples/BasicInterpreter) and [ForthInterpreter](examples/ForthInterpreter), a BASIC and a Forth, each written as one script.
+
+Tests: 21 regression programs compared with C in QEMU; 21 benchmark kernels, each compiled as a script and as C++ from the same source, which must give the same values (`test/bench/run.py`, its instruction counts kept in `baseline.json`; `test/board_s3/BenchKernels` for the times on a board); all suites pass.
+
+On an ESP32-S3: the kernels and the 78 regression programs (with and without vector code) give the C results; fib(40), the Mandelbrot, the bouncing balls, the rainbow, the vector tests and 10 games run at the same speed as with 2.2.2 (within 1-2%, the noise of a game whose code did not change); the kernels take 1.38 times as long as the same C++ (geometric mean).
 
 ## 2.2.2 (2026-11-29)
 

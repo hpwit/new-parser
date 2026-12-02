@@ -1829,6 +1829,7 @@ static int promoteFunction(Text *text, int start, int end)
     bool bad[PROMOTE_MAX_SLOTS];
     bool floatOnly[PROMOTE_MAX_SLOTS];
     int nslots = 0;
+    int frame = 1 << 30;
     int badLo[PROMOTE_MAX_SLOTS], badHi[PROMOTE_MAX_SLOTS];
     int nbad = 0;
 
@@ -1876,7 +1877,10 @@ static int promoteFunction(Text *text, int start, int end)
         strcpy(buf, line);
         int n = splitInstruction(buf, &op, ops);
         if (strcmp(op, "entry") == 0)
+        {
+            frame = atoi(ops[1]);
             continue;
+        }
         bool word = strcmp(op, "l32i") == 0 || strcmp(op, "s32i") == 0 || strcmp(op, "lsi") == 0 || strcmp(op, "ssi") == 0;
         bool narrow = strcmp(op, "l8ui") == 0 || strcmp(op, "s8i") == 0 || strcmp(op, "l16ui") == 0 ||
                       strcmp(op, "l16si") == 0 || strcmp(op, "s16i") == 0 || strcmp(op, "l8si") == 0;
@@ -1915,7 +1919,9 @@ static int promoteFunction(Text *text, int start, int end)
             weights[s] = 0;
             // below _START_2: the arguments past the sixth of a call this
             // function makes, read there by the called function
-            bad[s] = off < _START_2;
+            // from the frame's size up: this function's own arguments past
+            // the sixth, in its caller's frame
+            bad[s] = off < _START_2 || off >= frame;
             floatOnly[s] = true;
             nslots++;
         }
@@ -3093,6 +3099,8 @@ static int tidyFunction(Text *text, int start, int end)
         if (m != 3 || strcmp(ops[1], "a1") != 0)
             continue;
         int off = atoi(ops[2]);
+        if (off < _START_2)
+            continue; // a call's argument past the sixth, read by the called function
         bool read = false;
         for (int k = 0; k < nloaded && !read; k++)
             read = loaded[k] > off - 4 && loaded[k] < off + 4;
