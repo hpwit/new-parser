@@ -56,7 +56,8 @@ const char *error_messages[]=
     "A call in the index: not possible here, put the index in a variable first",
     "Expecting while",
     "No arrays of pointers to structures: use an array of structures",
-    "A function can't return a structure: give it a pointer to fill"
+    "A function can't return a structure: give it a pointer to fill",
+    "Shader"
 
 };
 char error_detail[240] = "";

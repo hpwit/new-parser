@@ -1,6 +1,7 @@
 
 #include "parser.h"
 #include "vectorize.h"
+#include "shader.h"
 #include "compile_progress.h"
 #include "nodetoken.h"
 #include "compiler_error.h"
@@ -599,6 +600,7 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     // below has any chance of resolving a call to one of them.
     registerBuiltinRuntimeFunctions();
     error_detail[0] = 0;
+    shaderNewScript();
 
     // safe_mode is a property of the script being compiled, switched on
     // by the keyword in its own text -- not something a previous script
@@ -637,6 +639,8 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     _tks->tokenize(main_script, true, true, 1);
     _tokenizer_start_line = startLine;
     parseProgram();
+    if (!Error.error)
+        shaderRelease(); // what was written for the shaders has been read
     // the script's text may not outlive this compile
     progressScript = NULL;
     parsedEnd = PROGRESS_PARSED;
@@ -1070,6 +1074,12 @@ void Parser::parseProgram()
         current_cntx=&main_context;
         if (Match(TokenUnknown))
             RETURN_ERROR(unknownToken)
+        if (Match(TokenShaderError))
+        {
+            // found while the shader was translated (shader.cpp)
+            shaderErrorDetail(error_detail, sizeof(error_detail));
+            RETURN_ERROR(shaderError)
+        }
 
         if (Match(TokenKeywordStruct))
         {
@@ -5778,6 +5788,7 @@ void Parser::clean()
 {
     asmFunctions.clear(); // a failed compile's __ASM__ bodies
     resetLoopVectorize();
+    shaderReset();
     clearNamedConstants();
     for (int i = 0; i < forInPending.size(); i++)
         delete forInPending[i];

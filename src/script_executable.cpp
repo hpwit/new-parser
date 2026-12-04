@@ -1,4 +1,5 @@
 #include "script_executable.h"
+#include "shader.h"
 #include "parser.h"
 #include "asm_parser.h"
 #include "asm_serialize.h"
@@ -425,13 +426,7 @@ static Binary compileScriptToBinary(const char *script, bool checkOnly = false)
             e.line = Error.token->line;
             e.position = Error.token->pos;
             if (Error.token->lineref != NULL)
-            {
-                size_t n = strcspn(Error.token->lineref, "\n");
-                if (n >= sizeof(e.sourceLine))
-                    n = sizeof(e.sourceLine) - 1;
-                memcpy(e.sourceLine, Error.token->lineref, n);
-                e.sourceLine[n] = 0;
-            }
+                shaderCopyLine(e.sourceLine, sizeof(e.sourceLine), Error.token->lineref);
         }
         free(buf);
         // Everything about the error is copied into g_lastCompileError above

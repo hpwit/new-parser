@@ -4,6 +4,10 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### Added
+
+- **Shaders, on the ESP32-S3**: a function run for every pixel of a picture, 8 pixels at a time in the vector unit. `shader uint16_t name(vint16 x, int y) { ... }`, then `shade(picture, w, h, name)` or `shadeRows(picture, w, y0, y1, name)`. In a shader an `int` is computed once per row, in ordinary code; a `vint16` (and a `vrgb`, three of them) for 8 pixels at a time: `+ - * >> << & | ~`, comparisons, `sel`, `vmin`, `vmax`, `clamp`, `vabs`, `vsin`, `lerp`, `lut` (a table), `rgb`, `rgb565`, `rgb565swap`. The compiler translates it into a function for the row and an `__ASM__` function in PIE instructions (`src/shader.cpp`); the errors are reported at the shader's own lines. Checked in QEMU's ESP32-S3 against the same shaders in C, pixel for pixel (`test/qemu_s3`: `shader_ops`, `shader_scene`, `shader_c.py`); **not run on a board yet**, no time measured. The README has the chapter "Shaders: a function for every pixel"; [ShaderBall](examples/matouch/ShaderBall) is a ray-traced ball in one shader, 315 instructions for 8 pixels.
+
 ### Fixed
 
 - A comment after a `#define`'s value was part of the value: `#define W 10 // cells` made `W` mean `10 // cells`, and every line using `W` lost its end to the comment, with the compile error on a line that looked right. The comment is now left out, as in C (`//`, and a `/* */` that ends on the same line). Test: `runDefineCommentTest`.

@@ -6,6 +6,7 @@
 // take down the rest of the suite -- it's reported as CRASH instead.
 //
 // Build/run with `make run` in this directory.
+#include "shader.h"
 #include "vector_builtins.h"
 #include <string>
 #include <cstdio>
@@ -1491,6 +1492,116 @@ static void runDefineCommentTest()
         printf("[CRASH] %s (signal %d)\n", name, WTERMSIG(status));
     }
     else if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    {
+        passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
+// Shaders (shader.cpp): a script with one compiles; the errors of a shader
+// say what is wrong, at its line; what is written in the shader's place
+// does not move the lines that follow, nor the lines of the shader's own
+// plain statements; `shader` and `shade` stay ordinary names elsewhere.
+static void runShaderTest()
+{
+    const char *name = "shaders: compile, errors at their own line, the script's lines unmoved";
+    printf("RUNNING: %s\n", name);
+    fflush(stdout);
+    bool ok = true;
+    const char *head =
+        "#define W 64\n"                             // 1
+        "uint16_t screen[W * 4];\n"                  // 2
+        "s_int tab[256];\n"                          // 3
+        "int k;\n"                                   // 4
+        "shader uint16_t test(vint16 x, int y)\n"    // 5
+        "{\n";                                       // 6
+    const char *tail =
+        "}\n"
+        "void main()\n"
+        "{\n"
+        "   shade(screen, W, 4, test);\n"
+        "   shadeRows(screen, W, 1, 3, test);\n"
+        "}\n";
+    struct
+    {
+        const char *body, *after, *message;
+        int line;
+    } cases[] = {
+        // a good one: ints per row, a table, a colour, a row leaving early
+        {"   int a = y * 2 + k;\n   vint16 v = lut(tab, (x + a) & 255);\n   if (y == 2)\n   {\n      return v;\n   }\n"
+         "   return rgb565(lerp(rgb(0x204060), rgb(v, a, x), x * 4));\n",
+         "", NULL, 0},
+        {"   int a = y * 2;\n   vint16 v = x + ;\n   return v;\n", "", "Shader: a value is expected here", 8},
+        {"   vint16 v = x * 2;\n   if (v > 3)\n   {\n      v = 0;\n   }\n   return v;\n", "", "Shader: if is for plain ints", 8},
+        {"   vint16 v = x ^ y;\n   return v;\n", "", "Shader: ^ is the power", 7},
+        {"   vint16 v = 100 / x;\n   return v;\n", "", "Shader: / is for plain ints", 7},
+        {"   int a = x + 1;\n   return x;\n", "", "Shader: a is a plain int", 7},
+        {"   vint16 v = x;\n", "", "Shader: the shader must end with", 8},
+        {"   return rgb(x, x, x);\n", "", "Shader: return a pixel", 7},
+        {"   vint16 v = tab[x];\n   return v;\n", "", "Shader: an array is indexed by a plain int", 7},
+        // in the shader's plain statements: the compiler's own error, at the statement's line
+        {"   int a = y * 2;\n\n   int b = nowhere + a;\n   return x + b;\n", "", "Impossible to find variable declaration", 9},
+        // after the shader: the line is the script's, whatever was written in the shader's place
+        {"   int a = y * 2;\n   return x + a;\n", "void later()\n{\n   int q = nowhere + 1;\n}\n", "Impossible to find variable declaration", 17},
+    };
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++)
+    {
+        std::string script = std::string(head) + cases[c].body + tail + cases[c].after;
+        for (int round = 0; round < 2; round++)
+        {
+            uint32_t size = 0;
+            uint8_t *bin = parseScriptToBinary(script.c_str(), &size);
+            const CompileError &e = lastCompileError();
+            if (cases[c].message == NULL)
+            {
+                if (bin == NULL || size == 0)
+                {
+                    printf("       case %u does not compile: %s (line %d)\n", c, e.message, e.line);
+                    ok = false;
+                }
+            }
+            else if (bin != NULL || !e.failed || strncmp(e.message, cases[c].message, strlen(cases[c].message)) != 0 ||
+                     e.line != cases[c].line || strchr(e.sourceLine, SHADER_LINE_MARK) != NULL)
+            {
+                printf("       case %u: \"%s\" at line %d (\"%s\"), expected \"%s\" at line %d\n", c,
+                       e.failed ? e.message : "compiled", e.line, e.sourceLine, cases[c].message, cases[c].line);
+                ok = false;
+            }
+            free(bin);
+        }
+    }
+    // the words elsewhere
+    const char *names =
+        "int shader;\n"
+        "void shade(int a, int b)\n{\n   shader = a + b;\n}\n"
+        "void main()\n{\n   shader = 4;\n   int shadeRows = shader + 1;\n   shade(shadeRows, 2);\n}\n";
+    uint32_t size = 0;
+    uint8_t *bin = parseScriptToBinary(names, &size);
+    if (bin == NULL)
+    {
+        printf("       shader and shade as ordinary names: %s (line %d)\n", lastCompileError().message, lastCompileError().line);
+        ok = false;
+    }
+    free(bin);
+    // what is written in a shader's place, on request
+    shaderKeepGenerated(true);
+    std::string good = std::string(head) + "   return rgb565(rgb(x, y * 8, (x * y) >> 4));\n" + tail;
+    bin = parseScriptToBinary(good.c_str(), &size);
+    const char *written = shaderGenerated();
+    if (bin == NULL || written == NULL || strstr(written, "ee.vmul.s16") == NULL || strstr(written, "sh_test_rows") == NULL ||
+        strchr(written, SHADER_LINE_MARK) != NULL)
+    {
+        printf("       the text written for a shader: %s\n", written == NULL ? "none" : "not as expected");
+        ok = false;
+    }
+    free(bin);
+    shaderKeepGenerated(false);
+    if (ok)
     {
         passed++;
         printf("[PASS] %s\n", name);
@@ -4499,6 +4610,7 @@ int main()
     runCharPointerArgumentsTest();
     runNamedBindingParametersTest();
     runDefineCommentTest();
+    runShaderTest();
     runVectorBuiltinsTest();
     runSwitchErrorsTest();
     runFfloatConstantTest();

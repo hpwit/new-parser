@@ -1,4 +1,5 @@
 #include "tokenize.h"
+#include "shader.h"
 #include "vect.h"
 #include "parser_define.h"
 #define EOF_TEXT 0
@@ -178,7 +179,8 @@ const char * tokenNames[] = {
     "TokenKeywordDo",
     "TokenKeywordConst",
     "TokenKeywordEnum",
-    "TokenTilde"
+    "TokenTilde",
+    "TokenShaderError"
 
 #endif
 };
@@ -1572,6 +1574,28 @@ int tokenizer(Script *script, bool update, bool increae_line,
                 }
                 if (!_for_display) // on ne remplace pas lorsque l'on display
                 {
+                    // a shader function, or a call of shade() with one: what
+                    // shader.cpp writes in their place is read next
+                    int wordLength = (int)(endchar - vchar) + 1;
+                    if (wordLength == 6 && strncmp(vchar, "shader", 6) == 0)
+                    {
+                        Token shaderError;
+                        int found = shaderDefinition(script, _token_line, &shaderError);
+                        if (found == 1)
+                            continue;
+                        if (found == 2)
+                        {
+                            _tks->push(shaderError);
+                            nbReadToken++;
+                            continue;
+                        }
+                    }
+                    else if ((wordLength == 5 && strncmp(vchar, "shade", 5) == 0) ||
+                             (wordLength == 9 && strncmp(vchar, "shadeRows", 9) == 0))
+                    {
+                        if (shaderCall(script, wordLength == 9))
+                            continue;
+                    }
 
                     if (getDefine(vchar, endchar) != NULL)
                     {
@@ -1688,6 +1712,18 @@ int tokenizer(Script *script, bool update, bool increae_line,
                 nbReadToken++;
                 continue;
             }
+        }
+        if (c == SHADER_LINE_MARK)
+        {
+            // in what shader.cpp wrote: the number of the script's line this
+            // one stands for, between two of these characters
+            int number = 0;
+            while ((c2 = script->nextChar()) >= '0' && c2 <= '9')
+                number = number * 10 + (c2 - '0');
+            if (increae_line)
+                _token_line = number;
+            pos_in_line = 0;
+            continue;
         }
         if (c == '#')
         {
@@ -2423,9 +2459,13 @@ int tokenizer(Script *script, bool update, bool increae_line,
         {
             printf("line:%3d position:%3d \"",t->line,t->pos);
             char *r = t->lineref;
+            bool mark = false; // a line number written by shader.cpp is not text
             while (*r != '\n' and *r!=0)
             {
-                printf("%c", *r);
+                if (*r == SHADER_LINE_MARK)
+                    mark = !mark;
+                else if (!mark)
+                    printf("%c", *r);
                 r++;
             }
             printf("\"\n");

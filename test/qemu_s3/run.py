@@ -7,10 +7,17 @@ the vectorizer on (ASM_VECTORIZE=1), linked into runner_s3.c -- the fuzz
 runner with the PIE coprocessor enabled -- and run bare-metal; then
 --random N more loops from random_loops.py.
 
+A program with shaders (programs/shader_*.sc) has no .c: shader_c.py
+writes it, the shader computed one pixel at a time with the arithmetic of
+the PIE instructions (and QEMU's saturation, see below).
+
   XTENSA_S3_GCC=.../xtensa-esp32s3-elf-gcc QEMU=.../qemu-system-xtensa ./run.py [--random 100] [--start 1]
 
 QEMU's esp32s3 lacks ee.vldbc without .ip and clamps the saturating adds
-one higher than the minimum: neither is used by the vectorizer.
+one higher than the minimum (-32767 for 16 bits): neither is used by the
+vectorizer; the shaders' C is compiled with QEMU_SAT to stop there too.
+
+  ./run.py shader             # only the programs whose name starts so
 """
 import argparse
 import glob
@@ -26,6 +33,7 @@ os.environ.setdefault("XTENSA_GCC", "unused")
 os.environ.setdefault("QEMU", "unused")
 import fuzz  # noqa: E402  (compile_script, trace_of)
 import random_loops  # noqa: E402
+import shader_c  # noqa: E402
 
 GCC = os.environ.get("XTENSA_S3_GCC", os.path.expanduser(
     "~/.espressif/tools/xtensa-esp-elf/esp-14.2.0_20240906/xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc"))
@@ -39,7 +47,8 @@ def run(compiler, sc_src, c_src):
     cf = os.path.join(work, "prog.c")
     open(sc, "w").write(sc_src)
     open(cf, "w").write(c_src)
-    r = subprocess.run(["cc", "-O0", "-fwrapv", "-w", "-o", os.path.join(work, "ref"), cf], capture_output=True, text=True)
+    r = subprocess.run(["cc", "-O0", "-fwrapv", "-w", "-DQEMU_SAT", "-o", os.path.join(work, "ref"), cf],
+                       capture_output=True, text=True)
     if r.returncode:
         return "harness", r.stderr
     expected = fuzz.trace_of(subprocess.run([os.path.join(work, "ref")], capture_output=True, text=True).stdout)
@@ -82,11 +91,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--random", type=int, default=0)
     ap.add_argument("--start", type=int, default=1)
+    ap.add_argument("only", nargs="*", help="the programs whose name starts with one of these")
     args = ap.parse_args()
     compiler = fuzz.build_compiler()
     failed = 0
     for sc in sorted(glob.glob(os.path.join(HERE, "programs", "*.sc"))):
-        status, detail = run(compiler, open(sc).read(), open(sc[:-3] + ".c").read())
+        if args.only and not os.path.basename(sc).startswith(tuple(args.only)):
+            continue
+        script = open(sc).read()
+        if os.path.exists(sc[:-3] + ".c"):
+            reference = open(sc[:-3] + ".c").read()
+        else:
+            reference = shader_c.to_c(script)
+        status, detail = run(compiler, script, reference)
         print("%-5s %s (%s)" % ("PASS" if status == "ok" else "FAIL", os.path.basename(sc)[:-3], detail))
         failed += status != "ok"
     for seed in range(args.start, args.start + args.random):

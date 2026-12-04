@@ -57,6 +57,7 @@ compoundIndexCall,
 expectingWhile,
 structPointerArray,
 structReturn,
+shaderError,
 };
 struct error_message_struct
 {

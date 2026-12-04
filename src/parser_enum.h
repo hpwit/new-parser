@@ -197,7 +197,9 @@ enum tokenType
   TokenKeywordDo,
   TokenKeywordConst,
   TokenKeywordEnum,
-  TokenTilde
+  TokenTilde,
+  // an error in a shader function, found while translating it (shader.cpp)
+  TokenShaderError
 
 };
 extern const char *const asmInstructionsName[];
