@@ -1449,6 +1449,59 @@ static void runNamedBindingParametersTest()
     }
 }
 
+// A comment after a #define's value is not part of it, as in C: before,
+// "#define W 10 // cells" made W "10 // cells", and a line using W lost its
+// end to the comment (a ")" missing, the error on a line that looked right).
+static void runDefineCommentTest()
+{
+    const char *name = "#define with a // or /* */ comment after its value";
+    printf("RUNNING: %s\n", name);
+    fflush(stdout);
+
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        const char *script =
+            "#define BW 10        // the board, in cells\n"
+            "#define BH 20 /* rows */\n"
+            "#define URL \"a//b\"\n"
+            "int board[200];\n"
+            "int fits(int x, int y)\n"
+            "{\n"
+            "   if (x < 0 || x >= BW || y >= BH)\n"
+            "      return 0;\n"
+            "   return board[y * BW + x] == 0;\n"
+            "}\n"
+            "void main()\n"
+            "{\n"
+            "   int k = fits(3, 4);\n"
+            "}\n";
+        const bool ok = compileForTest(script);
+        if (!ok)
+            printf("       the script does not compile\n");
+        fflush(stdout);
+        _exit(ok ? 0 : 1);
+    }
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (WIFSIGNALED(status))
+    {
+        failed++;
+        printf("[CRASH] %s (signal %d)\n", name, WTERMSIG(status));
+    }
+    else if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    {
+        passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
 // vfill16/vcopy16/vadd16/vsub16/vmax16/vmin16 (vector_builtins.cpp): the
 // functions against a reference at every alignment and length (on the host
 // this is the plain path; the S3's PIE path is test/board_s3/VectorBuiltins),
@@ -4445,6 +4498,7 @@ int main()
     runVarargsOrderTest();
     runCharPointerArgumentsTest();
     runNamedBindingParametersTest();
+    runDefineCommentTest();
     runVectorBuiltinsTest();
     runSwitchErrorsTest();
     runFfloatConstantTest();

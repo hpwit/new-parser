@@ -1521,6 +1521,37 @@ int tokenizer(Script *script, bool update, bool increae_line,
                             c2 = script->nextChar();
                            
                         }
+                        // a comment after the value is not part of it, as in C:
+                        // "#define W 10 // cells" defines W as 10 (a /* */
+                        // that ends on this line too); then no trailing blanks
+                        {
+                            bool inString = false;
+                            for (char *q = vchar; q < endchar; q++)
+                            {
+                                if (*q == '"' && (q == vchar || q[-1] != '\\'))
+                                    inString = !inString;
+                                if (inString || *q != '/')
+                                    continue;
+                                if (q[1] == '/')
+                                {
+                                    endchar = q - 1;
+                                    break;
+                                }
+                                if (q[1] == '*')
+                                {
+                                    char *close = q + 2;
+                                    while (close < endchar && !(close[0] == '*' && close[1] == '/'))
+                                        close++;
+                                    if (close < endchar)
+                                    {
+                                        endchar = q - 1;
+                                        break;
+                                    }
+                                }
+                            }
+                            while (endchar >= vchar && (*endchar == ' ' || *endchar == '\t' || *endchar == '\r'))
+                                endchar--;
+                        }
                         // printf("on push |%s|\n",newdef.content.c_str());
                         newdef.content = all_text.addText(vchar, endchar);
                         define_list.push_back(newdef);
