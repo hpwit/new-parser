@@ -830,6 +830,7 @@ void _visitbinOpNode(NodeToken *nd)
 
     // printf("bin operator\n");
     // register_numl.displaystack();
+    int result = register_numl.get(); // the register this node's value goes in
     register_numl.duplicate();
     // register_numr.duplicate();
     // if (nd->getChildPtr(0)->visitNode != NULL)
@@ -869,17 +870,16 @@ void _visitbinOpNode(NodeToken *nd)
     _visitoperatorNode(nd);
     ffIntLeft = ffIntRight = ffDivMaybeZero = false;
     register_numl.pop();
-    if (nd->type == TokenAddition || nd->type == TokenSubstraction)
-    {
-        register_numl.increase();
-    }
-    // nex
-    if (nd->type == TokenSlash || nd->type == TokenStar)
-    {
-        register_numl.pop();
-        register_numl.push(register_numr.get());
-    }
-    // end new
+    // The value is in `result` and every register under it is free again,
+    // whatever the operator: the next value goes right under it. Only
+    // + - * / used to give the right operand's register back; each & | <<
+    // >> % kept one, and a statement with a few of them walked down from
+    // a15 to a6, where an array store keeps its address:
+    // `t[1] = (((a >> 16) & 255) | ((b >> 16) & 255)) - (((a >> 16) & 255)
+    // & ((b >> 16) & 255));` computed its last term in a6 and stored
+    // through it.
+    register_numl.pop();
+    register_numl.push(result - 1);
     bufferText->sp.pop();
     bufferText->sp.pop();
     bufferText->sp.push(bufferText->get());

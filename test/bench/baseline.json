@@ -1,7 +1,7 @@
 {
  "blend565": {
-  "bytes": 408,
-  "instructions": 721023,
+  "bytes": 368,
+  "instructions": 536716,
   "vector": 0
  },
  "crc32": {
@@ -11,12 +11,12 @@
  },
  "dense8": {
   "bytes": 384,
-  "instructions": 393922,
+  "instructions": 393930,
   "vector": 0
  },
  "fft16": {
   "bytes": 704,
-  "instructions": 227939,
+  "instructions": 227934,
   "vector": 0
  },
  "fib": {
@@ -41,8 +41,8 @@
  },
  "lz77": {
   "bytes": 832,
-  "instructions": 64933,
-  "vector": 63811
+  "instructions": 64689,
+  "vector": 63567
  },
  "matmul": {
   "bytes": 328,
@@ -75,8 +75,8 @@
   "vector": 0
  },
  "sha256": {
-  "bytes": 1048,
-  "instructions": 142134,
+  "bytes": 1040,
+  "instructions": 135623,
   "vector": 0
  },
  "sieve": {

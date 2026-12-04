@@ -7,6 +7,7 @@ What changed, newest first. The [README](README.md) documents the library as it 
 ### Fixed
 
 - A comment after a `#define`'s value was part of the value: `#define W 10 // cells` made `W` mean `10 // cells`, and every line using `W` lost its end to the comment, with the compile error on a line that looked right. The comment is now left out, as in C (`//`, and a `/* */` that ends on the same line). Test: `runDefineCommentTest`.
+- `&`, `|`, `<<`, `>>` and `%` each kept a register until the end of the statement. With a few of them in one statement, the temporaries came down from `a15` to the registers used for other things: `t[1] = (((a >> 16) & 255) | ((b >> 16) & 255)) - (((a >> 16) & 255) & ((b >> 16) & 255));` computed its last term in `a6`, which holds the address of `t`, and the store hung the script; with more of them the compile stopped on `Unknown register a-1`. Each operator now gives its register back, as `+ - * /` did. Code that was short of registers gets faster: the `blend565` kernel executes 26% fewer instructions, `sha256` 5%. Of the 184 scripts of the examples and tests that compile outside a board, 136 compile to the same machine code and 47 change, about 100 bytes less in all. Test: `bit_operators_keep_registers` (test/fuzz/regressions).
 
 ## 2.3.0 (2026-12-02)
 
