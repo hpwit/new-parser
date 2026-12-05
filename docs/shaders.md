@@ -4,6 +4,18 @@ A shader is a function that ESPLiveScript runs for every pixel of a picture. You
 
 Shaders exist only on the ESP32-S3: the other chips have no PIE.
 
+### The video: without and with PIE
+
+[<img src="shaders/pie_vs_no_pie.png" width="400" alt="The video: on top one pixel at a time, below the shader, 8 pixels at a time">](shaders/pie_vs_no_pie.mp4)
+
+**[Watch the video](shaders/pie_vs_no_pie.mp4)** (1 min 11 s, 11 MB). The same picture written two ways, as an ordinary script that computes one pixel at a time and as a shader, then three animations with the two stacked: on top without PIE, below with PIE. Each runs at the speed measured on the ESP32-S3 (the time to compute a frame), and both give the same pixels:
+
+| | Without PIE | With PIE | Faster |
+|---|---:|---:|---:|
+| Chrome ball | 73.2 ms a frame | 20.7 ms | 3.5 times |
+| Neon kaleidoscope | 251.2 ms | 31.5 ms | 8 times |
+| Mandelbrot zoom (the first 15 s) | 350 to 470 ms | 52.6 ms | 7 to 9 times |
+
 ![The eight examples of this page, from one colour to a plasma](shaders/examples.png)
 
 - [How fast, on a board](#how-fast-on-a-board)
