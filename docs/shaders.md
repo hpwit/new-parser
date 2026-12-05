@@ -6,9 +6,9 @@ Shaders exist only on the ESP32-S3: the other chips have no PIE.
 
 ### The video: without and with PIE
 
-[<img src="shaders/pie_vs_no_pie.png" width="400" alt="The video: on top one pixel at a time, below the shader, 8 pixels at a time">](shaders/pie_vs_no_pie.mp4)
+[<img src="https://img.youtube.com/vi/2XiSdN4xgLg/maxresdefault.jpg" width="480" alt="The video on YouTube: on top one pixel at a time, below the shader, 8 pixels at a time">](https://www.youtube.com/shorts/2XiSdN4xgLg)
 
-**[Watch the video](shaders/pie_vs_no_pie.mp4)** (1 min 11 s, 11 MB). The same picture written two ways, as an ordinary script that computes one pixel at a time and as a shader, then three animations with the two stacked: on top without PIE, below with PIE. Each runs at the speed measured on the ESP32-S3 (the time to compute a frame), and both give the same pixels:
+**[Watch it on YouTube](https://www.youtube.com/shorts/2XiSdN4xgLg)** (1 min 11 s; also in the repository: [shaders/pie_vs_no_pie.mp4](shaders/pie_vs_no_pie.mp4)). The same picture written two ways, as an ordinary script that computes one pixel at a time and as a shader, then three animations with the two stacked: on top without PIE, below with PIE. Each runs at the speed measured on the ESP32-S3 (the time to compute a frame), and both give the same pixels:
 
 | | Without PIE | With PIE | Faster |
 |---|---:|---:|---:|
