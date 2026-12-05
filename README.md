@@ -4,13 +4,16 @@
 
 **Write C-like scripts, compile them to real Xtensa machine code _on the ESP32 itself_, and run them. No IDE, no re-flash.**
 
+**On the ESP32-S3, shaders: new types tell the compiler to compute 8 pixels at a time with the chip's PIE vector instructions.**
+
 ![ESP32](https://img.shields.io/badge/ESP32-S2%20%7C%20S3-E7352C?logo=espressif&logoColor=white)
 ![Arduino library](https://img.shields.io/badge/Arduino-library-00979D?logo=arduino&logoColor=white)
 ![Version](https://img.shields.io/badge/version-2.3.0-blue)
 ![Compiled](https://img.shields.io/badge/compiled%20to-Xtensa%20machine%20code-orange)
 ![Tested](https://img.shields.io/badge/tested-host%20%C2%B7%20QEMU%20%C2%B7%20fuzzer%20%C2%B7%20real%20board-brightgreen)
+![Shaders](https://img.shields.io/badge/ESP32--S3-shaders%20in%20PIE%20vector%20code-blueviolet)
 
-[Quick start](#first-light-) · [The language](#what-you-can-do-with-the-language) · [More than leds](#more-than-a-led-language) · [Performance](#performance) · [Examples](#examples) · [Changes](changes.md)
+[Quick start](#first-light-) · [The language](#what-you-can-do-with-the-language) · [Shaders](docs/shaders.md) · [More than leds](#more-than-a-led-language) · [Performance](#performance) · [Examples](#examples) · [Changes](changes.md)
 
 </div>
 
@@ -30,7 +33,7 @@ It worked, people used it and [StarLight](https://github.com/MoonModules/StarLig
 
 Two goals drive this compiler. The code it makes must run as fast as code compiled by gcc, since a script is turned into Xtensa machine code on the chip, not interpreted. And the compiler itself must be fast and frugal enough to compile whole programs on the board, in seconds rather than minutes. Every change toward either goal is checked the same way: the examples, the games and the fuzzer's scripts must compile to the same bytes as before (or to code that is faster and gives the same results), on a computer, in QEMU and on the board.
 
-Two programs show where this has got to.
+Two programs show where this has got to, and on the ESP32-S3 shaders go further, with the chip's vector unit.
 
 ### A Game Boy emulator at full speed
 
@@ -52,6 +55,34 @@ On the ESP32-S3 it runs **at the real Game Boy's speed: 59.7 frames a second**, 
 <img src="examples/matouch/CitySandbox/citysandbox.gif" width="400" alt="GT 32: the title, then a drive through the city">
 
 *The title, then a drive through the city (rendered by the script as C on a computer, frame for frame what the board draws).*
+
+### Shaders: 8 pixels at a time with the PIE instructions
+
+The ESP32-S3 has a vector unit, PIE: 8 registers of 128 bits and instructions that compute 8 numbers of 16 bits at once. A **shader** puts it to work without assembly. It is a function the compiler runs for every pixel of a picture, written in LiveScript with **new types** that say how often each value is computed:
+
+| Type | Computed | Compiled to |
+|---|---|---|
+| `int` | once per row | ordinary Xtensa code |
+| `vint16` | for 8 pixels at a time | PIE instructions (`ee.vadds.s16`, `ee.vmul.s16`, `ee.vcmp`...) |
+| `vrgb` | the same, three of them | red, green and blue, each a `vint16` |
+
+```c
+shader uint16_t waves(vint16 x, int y)
+{
+   int row = y * 6 - t * 4;                    // an int: once per row
+   vint16 hue = x * 3 + row;                   // a vint16: 8 pixels at a time
+   vrgb c = rgb(128 + vsin(hue), 128 + vsin(hue + 341), 128 + vsin(hue + 683));
+   return rgb565(c * (192 + (vsin(x * 8 - t * 6) >> 1)) >> 8);
+}
+...
+shade(screen, 400, 240, waves);                // every pixel of the picture
+```
+
+Inside a shader the language is adapted to what the vector unit can do: `sel(mask, a, b)` instead of an `if` per pixel, fixed point instead of `float`, tables read with `lut()` instead of divisions. Measured on the board, the same animations written as ordinary scripts that compute one pixel at a time are **3.5 to 14 times slower**, for exactly the same pixels: a ray-traced ball takes 20.7 ms a frame instead of 73.2, a neon kaleidoscope 31.5 ms instead of 251.2, a Mandelbrot zoom 52.6 ms instead of 518 to 729.
+
+<img src="docs/shaders/examples.png" width="800" alt="Eight shaders, from one colour to a plasma">
+
+*Eight shaders from [the guide](docs/shaders.md), from one colour to a plasma. See also [Shaders: a function for every pixel](#shaders-a-function-for-every-pixel).*
 
 ### The largest programs compiled
 
