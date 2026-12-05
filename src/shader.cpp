@@ -61,6 +61,7 @@
 #if defined(ESP_PLATFORM)
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #endif
 #if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 #include "sdkconfig.h"
@@ -2684,7 +2685,8 @@ struct TranslateJob
     const char *text;
     int line, lastLine;
     volatile int result;
-    void *caller;
+    void *done;              // a binary semaphore, given when the translation ends
+    volatile bool finished;  // set after the give: the semaphore can go
 };
 
 static void translateNow(TranslateJob *job)
@@ -2701,7 +2703,8 @@ static void translateTask(void *arg)
 {
     TranslateJob *job = (TranslateJob *)arg;
     translateNow(job);
-    xTaskNotifyGive((TaskHandle_t)job->caller);
+    xSemaphoreGive((SemaphoreHandle_t)job->done);
+    job->finished = true;
     vTaskDelete(NULL);
 }
 #endif
@@ -2709,13 +2712,27 @@ static void translateTask(void *arg)
 static void runTranslation(TranslateJob *job)
 {
 #if defined(ESP_PLATFORM)
-    job->caller = xTaskGetCurrentTaskHandle();
+    // Waiting is a loop: a wait can end early. SolarOS, for one, suspends
+    // and resumes the compiling task to spread the load (vTaskSuspend() /
+    // vTaskResume() end a block); a task notification would also wake on any
+    // other notification sent to the compiling task.
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
     TaskHandle_t h = NULL;
-    if (xTaskCreatePinnedToCore(translateTask, "shader", SHADER_STACK, job, uxTaskPriorityGet(NULL), &h,
-                                xPortGetCoreID()) == pdPASS)
+    if (done != NULL)
     {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        return;
+        job->done = done;
+        job->finished = false;
+        if (xTaskCreatePinnedToCore(translateTask, "shader", SHADER_STACK, job, uxTaskPriorityGet(NULL), &h,
+                                    xPortGetCoreID()) == pdPASS)
+        {
+            while (xSemaphoreTake(done, portMAX_DELAY) != pdTRUE)
+                ;
+            while (!job->finished)
+                vTaskDelay(1);
+            vSemaphoreDelete(done);
+            return;
+        }
+        vSemaphoreDelete(done);
     }
     // no room for the stack: on this one, then
 #endif
@@ -2788,7 +2805,7 @@ int shaderDefinition(Script *script, int line, Token *error)
         return 2;
     }
     memset(S, 0, sizeof(State));
-    TranslateJob job = {text.p, line, lastLine, 1, NULL};
+    TranslateJob job = {text.p, line, lastLine, 1, NULL, false};
     runTranslation(&job);
     int result = job.result;
     if (result == 2)
