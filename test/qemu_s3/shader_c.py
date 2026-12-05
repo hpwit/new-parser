@@ -380,7 +380,9 @@ class Shader:
         if k == "call":
             name, args = e[1], e[2]
             if name == "sel":
-                m = vec(rec(args[0]))
+                mv = rec(args[0])
+                # a plain int (a comparison of ints is 0 or 1): all ones when it is not 0
+                m = "((int16_t)-((%s) != 0))" % mv[1] if mv[0] == "s" else vec(mv)
                 return map2(lambda p, q: ("v", "VSEL(%s, %s, %s)" % (m, vec(p), vec(q))), rec(args[1]), rec(args[2]))
             if name in ("vmin", "vmax"):
                 return map2(lambda p, q: ("v", "%s(%s, %s)" % (name.upper(), vec(p), vec(q))), rec(args[0]), rec(args[1]))

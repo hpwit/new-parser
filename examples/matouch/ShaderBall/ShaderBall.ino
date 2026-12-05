@@ -5,11 +5,11 @@
 // seen in it, with a square root and a division per pixel read from tables.
 //
 // Every 100 frames it prints how long a frame's 96000 pixels take:
-//   BENCH shader: 12345 us a frame
+//   BENCH shader: 20733 us a frame
 //
-// NOT RUN ON A BOARD YET: written with the shaders (4 December 2026), it
-// compiles for the ESP32-S3 and the same script gives the right pixels in
-// QEMU (test/qemu_s3/programs/shader_scene.sc).
+// On a MaTouch 7" (ESP32-S3 with PSRAM): 20.7 ms a frame. The same scene
+// computed one pixel at a time by an ordinary script takes 73.2 ms, and
+// gives the same pixels (docs/shaders.md).
 //
 // Needs the modified LovyanGFX Bus_RGB driver; Matouch7.h is the panel
 // configuration. Board: ESP32S3 Dev Module, PSRAM "OPI PSRAM", Flash Size

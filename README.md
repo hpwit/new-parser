@@ -1921,9 +1921,11 @@ A sketch can bind its own function under one of these names before compiling: it
 
 ## Shaders: a function for every pixel
 
-A shader is a function the compiler runs for every pixel of a picture. You write what a pixel is worth from where it is; the compiler makes vector code of it, 8 pixels at a time. Only on the ESP32-S3.
+**A shader is LiveScript compiled to the ESP32-S3's PIE vector instructions: it computes 8 pixels at a time.** You write what one pixel is worth from where it is, and the compiler does the rest: no assembly, no vector instruction to know. For that, the language is adapted inside a shader: the same syntax and operators, with types that say what is computed once per row and what for 8 pixels at a time, and without what the vector unit can't do (an `if` per pixel, loops, divisions, floats).
 
-> **Not run on a board yet.** The shaders were written on 4 December 2026 and are checked in QEMU's ESP32-S3, pixel for pixel, against the same shaders in C (see [What is tested](#what-is-tested-and-what-is-not)). No time has been measured: the costs below are instructions.
+**The full guide, with eight examples from one colour to a plasma and how it works inside: [docs/shaders.md](docs/shaders.md).**
+
+![Eight shaders, from one colour to a plasma](docs/shaders/examples.png)
 
 ```c
 #define W 400
@@ -1931,134 +1933,45 @@ A shader is a function the compiler runs for every pixel of a picture. You write
 uint16_t screen[W * H];
 int t;                                         // the time, changed before each frame
 
-shader uint16_t dusk(vint16 x, int y)
+shader uint16_t waves(vint16 x, int y)
 {
-   int down = y * 255 / (H - 1);               // an int: computed once for the row
-   vint16 wave = vsin(x * 6 + t) >> 3;         // a vint16: for 8 pixels at a time
-   vrgb sky = lerp(rgb(0x102060), rgb(0xFF9040), down + wave);   // a vrgb: red, green, blue
-   return rgb565(sky);                         // the pixel
+   int row = y * 6 - t * 4;                    // an int: computed once per row
+   vint16 hue = x * 3 + row;                   // a vint16: 8 pixels at a time
+   vrgb c = rgb(128 + vsin(hue), 128 + vsin(hue + 341), 128 + vsin(hue + 683));   // a colour
+   vint16 light = 192 + (vsin(x * 8 - t * 6) >> 1);
+   return rgb565(c * light >> 8);              // the pixel
 }
 
 void main()
 {
    while (true)
    {
-      shade(screen, W, H, dusk);               // every pixel of the picture
+      shade(screen, W, H, waves);              // every pixel of the picture
       show(screen);                            // a function of the sketch
       t = t + 8;
    }
 }
 ```
 
-`x` goes from 0 to the width less one, `y` is the row. The type of a value says how often it is computed:
-
-| Type | Computed | What it can do |
+| Type | Computed | Compiled to |
 |---|---|---|
-| `int` | once per row | ordinary code: divisions, arrays, calls of your functions, `if` and `else` |
-| `vint16` | for 8 pixels at a time | what the vector unit does: the table below |
-| `vrgb` | the same | three `vint16`: red, green and blue |
+| `int` | once per row | ordinary code: divisions, arrays, calls, `if` |
+| `vint16` | for 8 pixels at a time | PIE instructions: `ee.vadds.s16`, `ee.vmul.s16`, `ee.vcmp`... |
+| `vrgb` | the same | three `vint16`: red, green, blue |
 
-An `int` used with a `vint16` is the same for the 8 pixels. So whatever depends only on the row is best computed in ints: it costs once per row, not once per pixel.
+In a shader: `+ - * >> << & | ~`, comparisons (masks), `sel(mask, a, b)` (the `if` of a shader), `vmin`, `vmax`, `clamp`, `vabs`, `vsin`, `lerp`, `lut(table, index)`, `rgb`, `rgb565`, `rgb565swap`; `shade(picture, w, h, name)` or `shadeRows(picture, w, y0, y1, name)` draws. The numbers are 16-bit, without fractions (`a * b >> 8` multiplies by `b / 256`), and `+` and `-` stop at the top instead of wrapping. See [the language of a shader](docs/shaders.md#the-language-of-a-shader).
 
-### What a shader computes with
+**Measured on an ESP32-S3 with PSRAM** (MaTouch 7"), 400 x 240, the time to compute a frame; the same animations as ordinary scripts that compute one pixel at a time, compiled by the same compiler. Both give exactly the same pixels (a checksum of whole frames, printed on the board):
 
-Every `vint16` is a 16-bit number, from -32768 to 32767. There are no fractions: 256 stands for 1 (or any power of two you choose), and `a * b >> 8` multiplies by `b / 256`.
-
-| | |
-|---|---|
-| `a + b`, `a - b` | stop at 32767 and at -32768 instead of wrapping |
-| `a * b` | the low 16 bits of the product |
-| `a * b >> n` | the whole product, then the shift: `x * 205 >> 8` is x times 0.8, without overflow |
-| `a >> n`, `a << n` | `n` a constant |
-| `a & b`, `a \| b`, `~a` | bits |
-| `a < b`, `a > b`, `a == b`, `a <= b`, `a >= b`, `a != b` | a mask: all ones where it is true, 0 where it is not |
-| `sel(mask, a, b)` | `a` where the mask is set, `b` elsewhere: the `if` of a shader |
-| `vmin(a, b)`, `vmax(a, b)`, `clamp(a, low, high)`, `vabs(a)` | |
-| `lerp(a, b, k)` | from `a` (`k` = 0) to `b` (`k` = 256) |
-| `vsin(a)` | a wave from -127 to 127; a turn is 1024 |
-| `lut(table, index)` | `table[index]` for each of the 8 pixels; `table` is a global `s_int` array, and the index must be inside it (`& 255`, `clamp()`) |
-| `rgb(r, g, b)`, `rgb(0xRRGGBB)` | a colour. `+`, `-`, `*`, `>>`, `sel()`, `lerp()`, `vmin()` and `vmax()` work on its three values at once |
-| `rgb565(colour)` | the pixel, each value first brought between 0 and 255 |
-| `rgb565swap(colour)` | the same with its two bytes swapped, for a picture kept the way LovyanGFX keeps them |
-
-The priorities are LiveScript's, as everywhere in a script: `&` and `|` bind like `*`, and `>>` like `+`. Put parentheses when in doubt.
-
-What there is not, because the vector unit has no instruction for it:
-
-- No `if`, `for` or `while` on a `vint16`: every statement runs for the 8 pixels. `sel()` chooses per pixel.
-- No division and no `float`. A division or a square root per pixel is a table read with `lut()`; one per row is plain `int` code.
-- No `^` (the power, in LiveScript).
-- An ordinary function can't take a `vint16`. It can be called with ints.
-- No loop at all in a shader, and its plain variables are `int`, one per line. A function called from the shader does the rest.
-
-### A row that takes a shorter way
-
-`if (condition on ints) return ...;` alone on its lines ends the shader for the whole row. The compiler writes one more loop for it, with only what comes before:
-
-```c
-   vrgb back = sel((fx & 256) == odd, rgb(tileA), rgb(tileB));   // the floor
-   if (room <= 0)
-   {
-      return rgb565(back);                     // this row misses the ball: a much shorter loop
-   }
-   // ... the ball, for the rows that cross it
-```
-
-### shade() and shadeRows()
-
-| | |
-|---|---|
-| `shade(picture, w, h, name)` | computes the `w` x `h` pixels of `picture`, a `uint16_t` array or pointer, rows one after the other |
-| `shadeRows(picture, w, y0, y1, name)` | only rows `y0` to `y1` - 1: the first pixel of row `y0` goes to `picture[0]` |
-
-The width can be anything and the picture can start anywhere. With `shadeRows()` a picture is made a few rows at a time in a small array (for a display that takes rows as they come), or sent into a larger one where the rows are further apart:
-
-```c
-for (int y = 0; y < H; y++)
-{
-   shadeRows(&panel[y * 800], W, y, y + 1, dusk);   // a row every 800 pixels
-}
-```
-
-Like any function, a shader is written above the functions that use it. A shader has its own work space: don't run the same shader from two tasks at once.
-
-### Errors
-
-A mistake in a shader is reported as any other, at its line (here by `showCompileError()`):
-
-```
-error   : Shader: if is for plain ints: use sel(mask, a, b) for vectors
-line 13 :    if (v > 3)
-             ^
-```
-
-### What the compiler writes
-
-The shader is translated before the parser reads it. Its `int` statements become an ordinary function, called once per row; the rest becomes an `__ASM__` function in vector instructions: `ee.vadds.s16` for `+`, `ee.vmul.s16` for `* ... >>`, `ee.vcmp` for the comparisons... The ints the pixels need are written by the row's function in the order the vector code reads them, one `ee.vldbc.16.ip` each. A row is computed 128 pixels at a time into a line in internal RAM, then copied to the picture by a loop that is itself [vectorized](#loops-the-compiler-vectorizes).
-
-The vector unit has 8 registers. A shader that keeps more values than that at once still works: some wait in memory. One that keeps far too many is an error asking to split it.
-
-`shaderKeepGenerated(true)` before compiling, then `shaderGenerated()` (in `shader.h`), gives what the compiler wrote in place of the shaders. It starts with their cost:
-
-| Shader | Instructions for 8 pixels |
-|---|---:|
-| `dusk`, above | 63 |
-| a plasma: six `vsin()` per pixel | 159 |
-| [ShaderBall](examples/matouch/ShaderBall), rows the ball crosses | 315 |
-| ShaderBall, the other rows | 76 |
-
-`lut()` is the one slow operation: the vector unit can't read a table at 8 places, so each `lut()` is 34 instructions.
+| | One pixel at a time | Shader (PIE) | Faster |
+|---|---:|---:|---:|
+| [ShaderBall](examples/matouch/ShaderBall): a chrome ball, ray traced | 73.2 ms | **20.7 ms** | 3.5 times |
+| [ShaderNeon](examples/matouch/ShaderNeon): a neon kaleidoscope | 251.2 ms | **31.5 ms** | 8 times |
+| [ShaderMandelbrot](examples/matouch/ShaderMandelbrot): a zoom over 500 frames | 518 to 729 ms | **52.6 ms** | 10 to 14 times |
 
 ![Four frames of ShaderBall](examples/matouch/ShaderBall/ball.png)
 
-[ShaderBall](examples/matouch/ShaderBall) is one shader: a chrome ball over a checkerboard, ray traced, with the floor and the sky seen in the ball (a square root and a division per pixel, from two tables). The picture above is that shader's, computed by its vector code in QEMU.
-
-### What is tested, and what is not
-
-- In QEMU's ESP32-S3 (`test/qemu_s3`, `./run.py shader`): `shader_ops` runs every operation, on pictures 1 to 150 pixels wide that start anywhere in memory, and checks that nothing is written around them; `shader_scene` is the ball. Both are compared with the same script in C, written by `shader_c.py`, which computes one pixel at a time and shares no code with the compiler.
-- On a computer (`test/host`): the error messages and their lines, and that the lines after a shader keep their numbers.
-- Not run on a board. QEMU and Espressif's documentation agree on every instruction used, but `ee.vmul.s16` and `ee.vldbc.16.ip` have not run on a real ESP32-S3 in this project, and QEMU stops `+` and `-` at -32767 where the chip stops at -32768.
-- Not written yet: pictures of another kind than `uint16_t` (8-bit, RGB for LED strips), reading the pixels around (blur, fire), the two cores.
+The shader is translated into an ordinary function for the rows and an `__ASM__` function in PIE instructions (`src/shader.cpp`); a mistake in it is reported at its own line. It is tested in QEMU's ESP32-S3 against the same shaders computed in C, and on the board. Only on the ESP32-S3, and only `uint16_t` pictures for now.
 
 ## Vector instructions in assembly
 
@@ -2443,7 +2356,10 @@ The compiler adds about 165KB of flash and 8.6KB of RAM to a sketch; the loader 
 | `KeyboardTest` | A USB keyboard on an ESP32-S3 driving a script. Needs the `ESP32_USB_Host_HID` library. |
 | `matouch/GameOfLifeVec` | The game of life written so that its loops are vectorized on the ESP32-S3 (800x480 panel), timed: see [ESP32-S3: vector code](#esp32-s3-vector-code). |
 | `matouch/CyclicSpirals` | A cyclic cellular automaton (noise, crystals, then turning spirals that glow), five vectorized loops per frame; run without and with the vector code, timed: 65.1 ms -> 19.4 ms of computing per frame. |
-| `matouch/ShaderBall` | A chrome ball over a checkerboard, ray traced in one [shader](#shaders-a-function-for-every-pixel), with its time per frame. Not run on a board yet. |
+| `matouch/ShaderBall` | A chrome ball over a checkerboard, ray traced in one [shader](#shaders-a-function-for-every-pixel): 20.7 ms a frame on the board, 3.5 times faster than one pixel at a time. |
+| `matouch/ShaderBalls` | Ten bouncing balls drawn by a [shader](#shaders-a-function-for-every-pixel): shaded spheres redrawn at every frame, nothing to erase. Not run on a board yet. |
+| `matouch/ShaderNeon` | A neon kaleidoscope in one [shader](#shaders-a-function-for-every-pixel): glowing rings and diamonds, mirrored, breathing and changing colour. 31.5 ms a frame, 8 times faster than one pixel at a time. |
+| `matouch/ShaderMandelbrot` | The Mandelbrot set in one [shader](#shaders-a-function-for-every-pixel), zooming 20 times closer over 500 frames: 32 steps written out, 16-bit fixed point. 52.6 ms a frame, 10 to 14 times faster than one pixel at a time. |
 | `matouch/Resolutions` | The six pixel sizes of the 800x480 panel, one after the other, with a rainbow and a bouncing picture: a SolarOS script run from a sketch, with SolarOS's names bound (`setResolution()`, `setCursor()`, on-screen `printf()`). |
 | `JsonInput` | Script variables filled from a JSON document (needs ArduinoJson). |
 | `JsonLiveSettings` | A script on its own task getting new JSON settings every 2 seconds. esp32 only. |

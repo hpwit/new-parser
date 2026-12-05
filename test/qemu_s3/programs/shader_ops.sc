@@ -76,7 +76,7 @@ shader uint16_t bits(vint16 x, int y)
    {
       return sel(lt, 111, 222) + sel(ge, x, 7) + sel(eq, 0, x) + sel(ne, x, 0);
    }
-   return sel(x < y * 20, sel(eq, x * 2, x * 3), 1000 - x);
+   return sel(x < y * 20, sel(eq, x * 2, x * 3), 1000 - x) + sel(y == 5, 7, 3) + sel(y & 4, x, 0) + vsin(y * 300);
 }
 
 shader uint16_t functions(vint16 x, int y)

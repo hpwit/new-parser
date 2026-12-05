@@ -58,6 +58,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(ESP_PLATFORM)
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
 #if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 #include "sdkconfig.h"
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -1634,7 +1638,9 @@ static SVal lo(int e)
             SVal m = lo(a0);
             if (m.t == 'c')
                 fail("sel(mask, a, b): the mask is a comparison, not a colour");
-            int mask = vec(m.v);
+            // a plain int (a comparison of ints is 0 or 1): all ones when it
+            // is not 0, as a mask
+            int mask = m.t == 's' ? bcNode(newBin('-', newNum(0), newBin(OP_NE, m.v.e, newNum(0)))) : vec(m.v);
             SVal a = lo(a1);
             SVal b = lo(a2);
             return map2(F_SEL, mask, a, b);
@@ -2668,6 +2674,54 @@ static void translate(const char *text, int line, int lastLine)
     generate(line, lastLine);
 }
 
+// The translation recurses over the shader's expressions, a few hundred
+// bytes of stack a level, and it starts deep in the parser (the tokenizer
+// meets the shader while the parser is inside an expression): on an ESP32 it
+// runs on a stack of its own, a task of a moment, so that a sketch's loop()
+// stack (8 KB) is enough.
+struct TranslateJob
+{
+    const char *text;
+    int line, lastLine;
+    volatile int result;
+    void *caller;
+};
+
+static void translateNow(TranslateJob *job)
+{
+    if (setjmp(S->jmp) == 0)
+        translate(job->text, job->line, job->lastLine);
+    else
+        job->result = 2;
+}
+
+#if defined(ESP_PLATFORM)
+#define SHADER_STACK 16384
+static void translateTask(void *arg)
+{
+    TranslateJob *job = (TranslateJob *)arg;
+    translateNow(job);
+    xTaskNotifyGive((TaskHandle_t)job->caller);
+    vTaskDelete(NULL);
+}
+#endif
+
+static void runTranslation(TranslateJob *job)
+{
+#if defined(ESP_PLATFORM)
+    job->caller = xTaskGetCurrentTaskHandle();
+    TaskHandle_t h = NULL;
+    if (xTaskCreatePinnedToCore(translateTask, "shader", SHADER_STACK, job, uxTaskPriorityGet(NULL), &h,
+                                xPortGetCoreID()) == pdPASS)
+    {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        return;
+    }
+    // no room for the stack: on this one, then
+#endif
+    translateNow(job);
+}
+
 static void releaseState()
 {
     S->tok.drop();
@@ -2734,11 +2788,9 @@ int shaderDefinition(Script *script, int line, Token *error)
         return 2;
     }
     memset(S, 0, sizeof(State));
-    int result = 1;
-    if (setjmp(S->jmp) == 0)
-        translate(text.p, line, lastLine);
-    else
-        result = 2;
+    TranslateJob job = {text.p, line, lastLine, 1, NULL};
+    runTranslation(&job);
+    int result = job.result;
     if (result == 2)
     {
         snprintf(lastError, sizeof(lastError), "%s", S->msg);
