@@ -32,10 +32,12 @@ for sketch in "$@"; do
     arduino-cli compile --fqbn "$FQBN" --output-dir "$out" "$SCRIPT_DIR/$sketch" > "$out/build.log" 2>&1 ||
         { cat "$out/build.log"; echo "$sketch: BUILD FAILED"; failed=1; continue; }
 
-    # QEMU's esp32 sometimes panics while booting ("Cache disabled but
-    # cached memory region accessed", before setup() runs): a run that
-    # never got to the sketch's START line is tried again, up to 3 times
-    for attempt in 1 2 3; do
+    # QEMU's esp32 on a loaded machine (GitHub's runners) panics now and
+    # then with "Cache disabled but cached memory region accessed", while
+    # booting or later, in a different sketch each time; never on a
+    # desktop. A run that panicked so, or never reached the sketch's
+    # START line, is tried again, up to 5 times. Any other failure stands.
+    for attempt in 1 2 3 4 5; do
         [ "$attempt" -gt 1 ] && note=" (attempt $attempt)" || note=""
         echo "== $sketch: running under QEMU$note"
         "$QEMU" -machine esp32 -nographic \
@@ -48,8 +50,13 @@ for sketch in "$@"; do
         done
         kill -9 "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
-        grep -q "^START" "$out/output.log" && break
-        echo "   no START line: QEMU did not boot the sketch"
+        if ! grep -q "^START" "$out/output.log"; then
+            echo "   no START line: QEMU did not boot the sketch"
+        elif grep -q "Cache disabled but cached memory region accessed" "$out/output.log"; then
+            echo "   QEMU's cache panic"
+        else
+            break
+        fi
     done
 
     sed -n '/^START/,/^RESULT/p' "$out/output.log"
