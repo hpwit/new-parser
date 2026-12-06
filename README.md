@@ -50,7 +50,7 @@ On the ESP32-S3 it runs **at the real Game Boy's speed: 59.7 frames a second**, 
 
 ### GT 32: a city in 3D
 
-[matouch/CitySandbox](examples/matouch/CitySandbox) is GT 32, a city of 16 by 16 blocks to drive and walk through, in 3900 lines of script: traffic and traffic lights, people, shops, the police, missions, day and night. Everything is drawn by the script at 400x240: perspective projection in fixed point, polygons drawn nearest first with a coverage mask so that no pixel is drawn twice, straight into the panel's frame buffer. On the ESP32-S3 it runs at **24.4 frames a second** (27 by day). It compiles on the board in 82 seconds, or loads in a fraction of a second from a saved binary.
+[matouch/CitySandbox](examples/matouch/CitySandbox) is GT 32, a city of 16 by 16 blocks to drive and walk through, in 3900 lines of script: traffic and traffic lights, people, shops, the police, missions, day and night. Everything is drawn by the script at 400x240: perspective projection in fixed point, polygons drawn nearest first with a coverage mask so that no pixel is drawn twice, straight into the panel's frame buffer. On the ESP32-S3 it runs at **24.4 frames a second** (27 by day). It compiles on the board in 34 seconds, or loads in a fraction of a second from a saved binary.
 
 <img src="examples/matouch/CitySandbox/citysandbox.gif" width="400" alt="GT 32: the title, then a drive through the city">
 
@@ -90,17 +90,17 @@ The largest scripts compiled so far, on the ESP32-S3 (240 MHz, with the compiler
 
 |Script|Lines|Source|Machine code|Saved binary|Compiled on the board in|
 |:----|----:|----:|----:|----:|----:|
-|[Wickwire](README_GAMES.md#wickwire-a-3d-platform-game-rendered-by-the-script) (3D platform game)|5164|127 KB|77.9 KB|104 KB|131 s|
-|[GT 32](README_GAMES.md#gt-32-a-city-to-drive-and-walk-through) (3D city)|3900|102 KB|46.3 KB|61 KB|82 s|
-|[Lumenfall](README_GAMES.md#lumenfall-a-platform-game-with-parallax-scrolling) (parallax platformer)|3441|80 KB|38.8 KB|48 KB|61 s|
-|[Driftwing](README_GAMES.md#driftwing-a-flying-game-over-a-voxel-world) (voxel flight)|2761|72 KB|31.2 KB|40 KB|52 s|
-|[Game Boy](examples/matouch/GameBoy) (emulator)|1342|30 KB|14.0 KB|19 KB|15 s|
+|[Wickwire](README_GAMES.md#wickwire-a-3d-platform-game-rendered-by-the-script) (3D platform game)|5164|127 KB|77.9 KB|104 KB|52.7 s|
+|[GT 32](README_GAMES.md#gt-32-a-city-to-drive-and-walk-through) (3D city)|3900|102 KB|46.3 KB|61 KB|33.8 s|
+|[Lumenfall](README_GAMES.md#lumenfall-a-platform-game-with-parallax-scrolling) (parallax platformer)|3441|80 KB|38.8 KB|48 KB|25.9 s|
+|[Driftwing](README_GAMES.md#driftwing-a-flying-game-over-a-voxel-world) (voxel flight)|2761|72 KB|31.2 KB|40 KB|21.9 s|
+|[Game Boy](examples/matouch/GameBoy) (emulator)|1342|30 KB|14.0 KB|19 KB|6.9 s|
 
 The largest source is Wickwire's, 127 KB and 5164 lines, which gives the largest code, 77.9 KB, and the largest binary, 104 KB. The most data belongs to Driftwing: 2.2 MB of global arrays (a 1024x1024 height map and colour map), placed in PSRAM.
 
 ### How fast the compiler has become
 
-The compiler runs on the chip, where memory is slow and scarce, so it is written for that. Its line store is a hash rather than lists it scanned for every line, which made it 2 to 3 times faster; and it no longer empties its lists one item at a time from the front, which in PSRAM moved gigabytes of memory for a large script and halved the compile time on the ESP32-S3 (GT 32 185 s to 82 s, Wickwire 332 s to 131 s). The details and measurements are in [changes.md](changes.md). A compile gives back all of its memory except the compiled script, so a board can compile one program after another.
+The compiler runs on the chip, where memory is slow and scarce, so it is written for that. Its line store is a hash rather than lists it scanned for every line, which made it 2 to 3 times faster; and it no longer empties its lists one item at a time from the front, which in PSRAM moved gigabytes of memory for a large script and halved the compile time on the ESP32-S3 (GT 32 185 s to 82 s, Wickwire 332 s to 131 s). Then the optimizer stopped re-reading its text: each line is decoded once into numbers (which registers it reads and writes, whether it is a label or a call) and kept for the passes that ask again, labels are found through an index instead of a scan of the whole program per branch, and splitting a line no longer allocates every piece. The same machine code, 2.5 times sooner (GT 32 82 s to 34 s, Wickwire 131 s to 53 s). The details and measurements are in [changes.md](changes.md). A compile gives back all of its memory except the compiled script, so a board can compile one program after another.
 
 For the speed of the code itself, see [Performance](#performance).
 
