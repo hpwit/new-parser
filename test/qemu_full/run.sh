@@ -32,17 +32,25 @@ for sketch in "$@"; do
     arduino-cli compile --fqbn "$FQBN" --output-dir "$out" "$SCRIPT_DIR/$sketch" > "$out/build.log" 2>&1 ||
         { cat "$out/build.log"; echo "$sketch: BUILD FAILED"; failed=1; continue; }
 
-    echo "== $sketch: running under QEMU"
-    "$QEMU" -machine esp32 -nographic \
-        -drive file="$out/$sketch.ino.merged.bin",if=mtd,format=raw > "$out/output.log" 2>&1 &
-    pid=$!
-    i=0
-    while [ $i -lt "$TIMEOUT" ] && ! grep -q "RESULT" "$out/output.log"; do
-        sleep 1
-        i=$((i + 1))
+    # QEMU's esp32 sometimes panics while booting ("Cache disabled but
+    # cached memory region accessed", before setup() runs): a run that
+    # never got to the sketch's START line is tried again, up to 3 times
+    for attempt in 1 2 3; do
+        [ "$attempt" -gt 1 ] && note=" (attempt $attempt)" || note=""
+        echo "== $sketch: running under QEMU$note"
+        "$QEMU" -machine esp32 -nographic \
+            -drive file="$out/$sketch.ino.merged.bin",if=mtd,format=raw > "$out/output.log" 2>&1 &
+        pid=$!
+        i=0
+        while [ $i -lt "$TIMEOUT" ] && ! grep -q "RESULT" "$out/output.log"; do
+            sleep 1
+            i=$((i + 1))
+        done
+        kill -9 "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        grep -q "^START" "$out/output.log" && break
+        echo "   no START line: QEMU did not boot the sketch"
     done
-    kill -9 "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
 
     sed -n '/^START/,/^RESULT/p' "$out/output.log"
     if grep -q "RESULT PASS" "$out/output.log"; then

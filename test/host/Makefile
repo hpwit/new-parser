@@ -78,8 +78,7 @@ LARGE_BUILD_DIR := build-large
 LARGE_SRCS := $(wildcard $(SRC_DIR)/*.cpp) test_large_script.cpp alloc_tracker.cpp
 # The compiler's own allocations go through alloc_tracker.cpp (built
 # without these) so the test can measure its heap use.
-TRACK_FLAGS := -Dmalloc=trk_malloc -Dcalloc=trk_calloc -Drealloc=trk_realloc -Dfree=trk_free \
-               -Dstrdup=trk_strdup -Dstrndup=trk_strndup
+TRACK_FLAGS := -include track_alloc.h
 LARGE_OBJS := $(addprefix $(LARGE_BUILD_DIR)/,$(notdir $(LARGE_SRCS:.cpp=.o)))
 
 run-large: $(LARGE_BUILD_DIR)/test_large_script
