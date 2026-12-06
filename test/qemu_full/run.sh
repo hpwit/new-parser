@@ -32,23 +32,39 @@ for sketch in "$@"; do
     arduino-cli compile --fqbn "$FQBN" --output-dir "$out" "$SCRIPT_DIR/$sketch" > "$out/build.log" 2>&1 ||
         { cat "$out/build.log"; echo "$sketch: BUILD FAILED"; failed=1; continue; }
 
-    echo "== $sketch: running under QEMU"
-    "$QEMU" -machine esp32 -nographic \
-        -drive file="$out/$sketch.ino.merged.bin",if=mtd,format=raw > "$out/output.log" 2>&1 &
-    pid=$!
-    i=0
-    while [ $i -lt "$TIMEOUT" ] && ! grep -q "RESULT" "$out/output.log"; do
-        sleep 1
-        i=$((i + 1))
+    # QEMU's esp32 on a loaded machine (GitHub's runners) panics now and
+    # then with "Cache disabled but cached memory region accessed", while
+    # booting or later, in a different sketch each time; never on a
+    # desktop. A run that panicked so, or never reached the sketch's
+    # START line, is tried again, up to 5 times. Any other failure stands.
+    for attempt in 1 2 3 4 5; do
+        [ "$attempt" -gt 1 ] && note=" (attempt $attempt)" || note=""
+        echo "== $sketch: running under QEMU$note"
+        "$QEMU" -machine esp32 -nographic \
+            -drive file="$out/$sketch.ino.merged.bin",if=mtd,format=raw > "$out/output.log" 2>&1 &
+        pid=$!
+        i=0
+        while [ $i -lt "$TIMEOUT" ] && ! grep -q "RESULT" "$out/output.log"; do
+            sleep 1
+            i=$((i + 1))
+        done
+        kill -9 "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+        if ! grep -q "^START" "$out/output.log"; then
+            echo "   no START line: QEMU did not boot the sketch"
+        elif grep -q "Cache disabled but cached memory region accessed" "$out/output.log"; then
+            echo "   QEMU's cache panic"
+        else
+            break
+        fi
     done
-    kill -9 "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
 
     sed -n '/^START/,/^RESULT/p' "$out/output.log"
     if grep -q "RESULT PASS" "$out/output.log"; then
         echo "$sketch: PASS"
     else
-        echo "$sketch: FAIL (see $out/output.log)"
+        echo "$sketch: FAIL (see $out/output.log), its last lines:"
+        tail -n 40 "$out/output.log"
         failed=1
     fi
 done

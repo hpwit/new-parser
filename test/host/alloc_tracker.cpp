@@ -10,6 +10,7 @@
 // the ESP32. Each block also remembers its caller, so the live heap can be
 // broken down by allocation site.
 #include "alloc_tracker.h"
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

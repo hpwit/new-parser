@@ -47,7 +47,7 @@ def run(compiler, sc_src, c_src):
     cf = os.path.join(work, "prog.c")
     open(sc, "w").write(sc_src)
     open(cf, "w").write(c_src)
-    r = subprocess.run(["cc", "-O0", "-fwrapv", "-w", "-DQEMU_SAT", "-o", os.path.join(work, "ref"), cf],
+    r = subprocess.run([os.environ.get("CC", "cc"), "-O0", "-fwrapv", "-w", "-DQEMU_SAT", "-o", os.path.join(work, "ref"), cf],
                        capture_output=True, text=True)
     if r.returncode:
         return "harness", r.stderr

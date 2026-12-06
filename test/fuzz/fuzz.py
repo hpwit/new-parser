@@ -453,7 +453,7 @@ def run_program(script_src, c_src, compiler, gcc, qemu, timeout=20):
 
         # Reference: host C.
         ref_exe = os.path.join(work, "ref")
-        r = subprocess.run(["cc", "-O0", "-fwrapv", "-w", "-o", ref_exe, cf], capture_output=True, text=True)
+        r = subprocess.run([os.environ.get("CC", "cc"), "-O0", "-fwrapv", "-w", "-o", ref_exe, cf], capture_output=True, text=True)
         if r.returncode != 0:
             return "harness", "C reference did not compile:\n" + r.stderr
         ref = subprocess.run([ref_exe], capture_output=True, text=True, timeout=10).stdout
