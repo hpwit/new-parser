@@ -21,6 +21,10 @@ on:
   workflow_dispatch:
 
 env:
+  # the fuzzer's and the effects' C references use a few things only
+  # Clang accepts in C (const ints as array sizes and case values), as
+  # on a Mac
+  CC: clang
   TOOLCHAIN: esp-14.2.0_20240906
   QEMU_RELEASE: esp-develop-9.0.0-20240606
   QEMU_VERSION: esp_develop_9.0.0_20240606
@@ -32,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: v1's sc_examples, next to this repository as on a desk
-        run: git clone --depth 1 https://github.com/hpwit/ASMParser.git ../asmparser
+        run: git clone --depth 1 -b vjson2 https://github.com/hpwit/ASMParser.git ../asmparser
       - name: unit tests
         working-directory: test/host
         run: make -s run

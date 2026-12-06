@@ -48,7 +48,8 @@ for sketch in "$@"; do
     if grep -q "RESULT PASS" "$out/output.log"; then
         echo "$sketch: PASS"
     else
-        echo "$sketch: FAIL (see $out/output.log)"
+        echo "$sketch: FAIL (see $out/output.log), its last lines:"
+        tail -n 40 "$out/output.log"
         failed=1
     fi
 done

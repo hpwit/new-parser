@@ -91,7 +91,7 @@ def check(name, compiler, gcc, qemu):
     try:
         defs = ["-DMS_PER_FRAME=%d" % ms, "-DDUMP_EVERY=%d" % every]
         ref_exe = os.path.join(work, "ref")
-        subprocess.run(["cc", "-O0", "-w"] + defs + ["-I" + HERE, "-o", ref_exe,
+        subprocess.run([os.environ.get("CC", "cc"), "-O0", "-w"] + defs + ["-I" + HERE, "-o", ref_exe,
                         os.path.join(HERE, "reference.c"), "-lm"], check=True)
         expected = frames(subprocess.run([ref_exe, name], capture_output=True, text=True).stdout)
 
