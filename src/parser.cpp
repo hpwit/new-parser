@@ -3900,7 +3900,14 @@ void Parser::parseStatement()
             _is_variable_as_register.set(true);
         }
 
-        nodeTokenList.push_back(createNodeLocalVariableForCreation(nodeTokenList.pop_back(), nodeTokenList.pop_back()));
+        {
+            // one pop at a time: the order a call's arguments are evaluated
+            // in is the compiler's choice (GCC for x86-64 goes right to
+            // left, and swapped the variable and its type)
+            NodeToken var = nodeTokenList.pop_back();
+            NodeToken type = nodeTokenList.pop_back();
+            nodeTokenList.push_back(createNodeLocalVariableForCreation(var, type));
+        }
 
         _is_variable_as_register.set(false);
 
@@ -3921,7 +3928,9 @@ void Parser::parseStatement()
 
                     return;
                 }
-                nodeTokenList.push_back(createNodeLocalVariableForCreation(nodeTokenList.pop_back(), nodeTokenList.pop_back()));
+                NodeToken var = nodeTokenList.pop_back(); // one at a time, see above
+                NodeToken type = nodeTokenList.pop_back();
+                nodeTokenList.push_back(createNodeLocalVariableForCreation(var, type));
                 current_cntx->addChildClear(nodeTokenList.back());
             }
             if (!Match(TokenSemicolon))
