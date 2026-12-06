@@ -30,6 +30,35 @@ the encoders (`bin_*`) take the same values array the struct holds. Text is
 kept only as a *printer* (debugging, `display()`, inline asm input), never
 as the working form.
 
+## Done first: where the time went (stage 0)
+
+A profile of GT 32's compile on a computer (CitySandbox, 3900 lines)
+showed the time in a few analyses, not in the text as such: the
+optimizer's register questions (`liveAcrossCall()` parsed every line once
+per register it looked for, `buildFlow()` re-parsed a function after each
+round of `allocateLoopRegisters()`), searches for a label through the
+whole text once per branch (`relaxBranches()`, `findLoopHeads()`,
+`buildFlow()`: quadratic), and allocations (`str_split()` one per token,
+`snprintf("%s")` as a copy). So the struct came in where it is read,
+before the emitter writes it:
+
+- `src/ir.h`: `IRLine`, a line decoded once (kind, the registers named
+  first and later, read and written, a call's argument count), and
+  `IRCache`, the decoded lines of one function kept by address, forgotten
+  when `Text` frees a line. `regRole()` and `registerUseDef()` answer from
+  it; built with `-DIR_VERIFY` they also ask the text and stop at the first
+  difference (none over every script of the repository).
+- `src/name_index.h`: a name -> line table for the label searches.
+- `src/split_result.h`: one split, cut in place, no allocation per token.
+
+Measured on a computer: GT 32 604 ms -> 208 ms a compile; every script of
+the repository 43-47% faster, and compiled to the same machine code
+(`test/corpus/compare.py`). The compile's heap peak is unchanged (the
+memory budget test: 260264 B, was 260744 B).
+
+The stages below still stand: the text is still what the emitter writes
+and the assembler reads, and the memory it costs is still there.
+
 ## Staged migration (each stage compiles, tests green, committed)
 
 1. **The emitter API.** `emit(op, a, b, c)` / `emitLabel(nameref)` on a new

@@ -5,6 +5,8 @@
 #include "parser.h"
 #include "compile_progress.h"
 #include "asm_pie.h"
+#include "name_index.h"
+#include "split_result.h"
 #if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 #include "sdkconfig.h"
 #define ASM_PIE_ON_TARGET 1
@@ -31,18 +33,6 @@ static uint32_t _data_size = 0; // globals can pass 64KB
 static uint32_t tmp_data_size = 0;
 static uint32_t binary_header_size = 0;
 static parsedLines _asm_parsed;
-
-// RAII wrapper around a space/comma split -- see optimize.cpp for the same
-// pattern and why (str_split mallocs every token; this frees them
-// automatically on scope exit instead of at every call site by hand).
-struct SplitResult
-{
-    vect<char *> parts;
-    SplitResult(char *str, const char *delim) { str_split(&parts, str, (char *)delim); }
-    ~SplitResult() { parts.empty(); }
-    int size() { return parts.size(); }
-    char *get(int i) { return parts.get(i); }
-};
 
 // Truncates `s` at the first "//" and strips leading/trailing whitespace,
 // in place. Returns a pointer into `s` (possibly offset past leading
@@ -563,12 +553,19 @@ static asm_line splitOpcodeOperande(char *s)
 // Filled by parseASM() before assembling.
 static vect<char *> _loopHeads;
 
+// A plain scan: an index of them would be alive while the assembler holds
+// the most memory, for a lookup that costs little.
 static bool isLoopHead(const char *name)
 {
     for (int i = 0; i < _loopHeads.size(); i++)
         if (strcmp(_loopHeads.get(i), name) == 0)
             return true;
     return false;
+}
+
+static void addLoopHead(const char *name)
+{
+    _loopHeads.push_back(strdup(name));
 }
 
 // The label a branch or jump line goes to, or NULL: the last operand of
@@ -607,14 +604,19 @@ static void freeLoopHeads()
 static void findLoopHeads(Text *t)
 {
     char name[96], target[96];
-    vect<char *> jumpTargets;
+    // the labels some `j` goes to, and for every label branched or jumped
+    // to, the last line that does
+    NameIndex jumpTargets, lastBranch;
     for (int i = 0; i < t->size(); i++)
     {
         const char *str = t->getText(i);
         while (*str == ' ')
             str++;
-        if (strncmp(str, "j ", 2) == 0 && branchTarget(str, target, sizeof(target)) != NULL)
-            jumpTargets.push_back(strdup(target));
+        if (branchTarget(str, target, sizeof(target)) == NULL)
+            continue;
+        if (strncmp(str, "j ", 2) == 0)
+            jumpTargets.put(target, 1);
+        lastBranch.put(target, i);
     }
     for (int i = 0; i < t->size(); i++)
     {
@@ -626,12 +628,9 @@ static void findLoopHeads(Text *t)
             continue;
         memcpy(name, str, colon - str);
         name[colon - str] = 0;
-        bool jumpTarget = false;
-        for (int k = 0; k < jumpTargets.size() && !jumpTarget; k++)
-            jumpTarget = strcmp(jumpTargets.get(k), name) == 0;
-        if (jumpTarget)
+        if (jumpTargets.get(name) >= 0)
         {
-            _loopHeads.push_back(strdup(name));
+            addLoopHead(name);
             continue;
         }
         // the instruction before the label, past the other labels there
@@ -642,18 +641,12 @@ static void findLoopHeads(Text *t)
         while (*before == ' ')
             before++;
         bool unreachable = strncmp(before, "j ", 2) == 0 || strncmp(before, "ret", 3) == 0;
-        for (int j = unreachable ? 0 : i + 1; j < t->size(); j++)
-        {
-            const char *tg = branchTarget(t->getText(j), target, sizeof(target));
-            if (tg != NULL && strcmp(tg, name) == 0)
-            {
-                _loopHeads.push_back(strdup(name));
-                break;
-            }
-        }
+        // a branch to it from below (from anywhere when the label can only
+        // be reached by a branch)
+        int last = lastBranch.get(name);
+        if (last >= 0 && (unreachable || last > i))
+            addLoopHead(name);
     }
-    for (int k = 0; k < jumpTargets.size(); k++)
-        free(jumpTargets.get(k));
 }
 
 // An ee.* line: the ESP32-S3's PIE (see asm_pie.h). Refused when built for
@@ -1815,6 +1808,18 @@ static void relaxBranches(Text *t)
                 compileProgressStep(i, n);
             offset[i + 1] = offset[i] + maxLineBytes(t->getText(i));
         }
+        // where each label is now (the first line of that name), kept up
+        // to date as relaxations insert lines
+        NameIndex labels;
+        for (int i = 0; i < n; i++)
+        {
+            const char *l = t->getText(i);
+            while (*l == ' ')
+                l++;
+            const char *colon = strchr(l, ':');
+            if (colon != NULL)
+                labels.put(l, (size_t)(colon - l), i, true);
+        }
         for (int i = n - 1; i >= 0; i--)
         {
             const char *line = t->getText(i);
@@ -1826,23 +1831,52 @@ static void relaxBranches(Text *t)
                 continue;
             target++;
             size_t len = strlen(target);
-            for (int k = 0; k < n; k++)
+            // the first of the first n lines that is `target:` (a target
+            // with a colon in it, never written, is looked for line by line)
+            int found = -1;
+            if (strchr(target, ':') == NULL)
             {
-                const char *l = t->getText(k);
-                while (*l == ' ')
-                    l++;
-                if (strncmp(l, target, len) != 0 || l[len] != ':')
-                    continue;
+                found = labels.get(target, len);
+                if (found >= n)
+                    found = -1;
+            }
+            else
+                for (int k = 0; k < n && found < 0; k++)
+                {
+                    const char *l = t->getText(k);
+                    while (*l == ' ')
+                        l++;
+                    if (strncmp(l, target, len) == 0 && l[len] == ':')
+                        found = k;
+                }
+            if (found >= 0)
+            {
+                int k = found;
                 // the label's own padding and the branch's pc + 4 base
                 int distance = offset[k] - offset[i];
                 if (distance < 0)
                     distance = -distance;
                 if (distance + 12 >= (1 << (form->bits - 1)))
                 {
+                    int before = t->size();
                     relaxBranch(t, i, form);
                     changed = true;
+                    if (t->size() == before + 2)
+                    {
+                        // `j target` and `__relax_N:` after line i
+                        labels.shiftAbove(i, 2);
+                        const char *l = t->getText(i + 2);
+                        while (*l == ' ')
+                            l++;
+                        const char *colon = strchr(l, ':');
+                        if (colon != NULL)
+                        {
+                            int was = labels.get(l, (size_t)(colon - l));
+                            if (was < 0 || was > i + 2)
+                                labels.put(l, (size_t)(colon - l), i + 2);
+                        }
+                    }
                 }
-                break;
             }
         }
         free(offset);

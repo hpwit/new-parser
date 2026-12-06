@@ -1,6 +1,7 @@
 #include "stackfunctions.h"
 #include "parser_define.h"
 #include "string_constants.h"
+#include "ir.h"
 #include <stdio.h>
 
 #include "string.h"
@@ -109,6 +110,7 @@
         if (e == NULL || *e != p)
         {
             // not a pooled copy (addText(str, si)'s raw append): its own
+            irLineFreed(p);
             free(p);
             return;
         }
@@ -116,6 +118,7 @@
         {
             *e = (char *)1;
             _poolLive--;
+            irLineFreed(p); // a decoded copy of it is no longer it
             free(p - 8);
         }
     }
@@ -460,6 +463,7 @@
                 *_texts.getptr(i) = NULL;
             }
         }
+        irLinesFreed();
         // every pooled string still alive, once, whatever its use count
         for (uint32_t i = 0; i < _poolCap; i++)
             if (_pool[i] != NULL && _pool[i] != (char *)1)

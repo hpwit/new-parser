@@ -3,30 +3,26 @@
 #include "parser_define.h"
 #include "string_functions.h"
 #include "vect.h"
+#include "name_index.h"
+#include "ir.h"
+#include "split_result.h"
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// RAII wrapper around a space/comma split of an assembly-line fragment.
-// str_split() mallocs a fresh copy of every token; wrapping it like this
-// means we never have to remember to free the pieces by hand at every one
-// of the many call sites below.
-struct SplitResult
+// `src` into `dst`, cut to n - 1 characters: snprintf(dst, n, "%s", src)
+// without the formatting machinery (a fifth of the loop-register pass's
+// time went to it).
+static inline void copyLine(char *dst, size_t n, const char *src)
 {
-    vect<char *> parts;
-    SplitResult(char *str, const char *delim)
-    {
-        str_split(&parts, str, (char *)delim);
-    }
-    ~SplitResult()
-    {
-        parts.empty();
-    }
-    int size() { return parts.size(); }
-    char *get(int i) { return parts.get(i); }
-};
+    size_t len = strlen(src);
+    if (len >= n)
+        len = n - 1;
+    memcpy(dst, src, len);
+    dst[len] = 0;
+}
 
 static char *ownedCopy(const char *s)
 {
@@ -1034,16 +1030,7 @@ static bool isFunctionLabel(const char *line)
 // that wasn't strictly needed.
 static bool writesFirstOperandOnly(const char *op)
 {
-    static const char *ops[] = {
-        "movi", "mov", "movr", "fill", "pop", "mov.s", "l32i", "l16i", "l16ui", "l16si", "l8ui", "l8si", "lsi", "l32r", "movExt",
-        "add", "addi", "sub", "mull", "quos", "quou", "remu", "rems", "and", "or", "xor", "extui", "sext",
-        "slli", "srli", "srai", "sll", "srl", "sra", "addx2", "addx4", "addx8", "subx8", "neg", "neg.s", "abs.s", "abs", "mulsh", "src",
-        "float.s", "ufloat.s", "trunc.s", "wfr", "rfr", "add.s", "sub.s", "mul.s", "const.s",
-        "nexp01.s", "div0.s"};
-    for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++)
-        if (strcmp(op, ops[i]) == 0)
-            return true;
-    return false;
+    return irWritesFirstOperandOnly(op, strlen(op)); // the list is in ir.cpp
 }
 
 // The register `line` writes, if any, into `out`. Every instruction this
@@ -1122,7 +1109,7 @@ static int callArgumentCount(const char *line, bool allVarargs = false)
     return n > 6 ? 6 : n;
 }
 
-static RegRole regRole(const char *line, const char *reg, bool allVarargs)
+static RegRole regRoleText(const char *line, const char *reg, bool allVarargs)
 {
     if (line[0] == 0 || strchr(line, ':') != NULL)
         return REG_UNTOUCHED;
@@ -1181,6 +1168,30 @@ static RegRole regRole(const char *line, const char *reg, bool allVarargs)
     return REG_UNTOUCHED;
 }
 
+// regRole() from the decoded line (ir.h): the same answer, which a build
+// with IR_VERIFY checks against the text's for every line it asks about.
+static RegRole regRole(const IRLine &d, const char *line, const char *reg, bool allVarargs = false)
+{
+    uint32_t bit = irRegisterBit(reg);
+    RegRole role = bit != 0 ? (RegRole)irRole(d, bit, allVarargs) : regRoleText(line, reg, allVarargs);
+#ifdef IR_VERIFY
+    if (role != regRoleText(line, reg, allVarargs))
+    {
+        fprintf(stderr, "IR_VERIFY: regRole(\"%s\", %s, %d) %d, the text says %d\n", line, reg, allVarargs, role,
+                regRoleText(line, reg, allVarargs));
+        abort();
+    }
+#endif
+    return role;
+}
+
+static RegRole regRole(const char *line, const char *reg, bool allVarargs)
+{
+    IRLine d;
+    irDecode(line, &d);
+    return regRole(d, line, reg, allVarargs);
+}
+
 // a8 is the callExt scratch register and a10 carries the return value, so
 // neither can hold anything across a call to begin with. f0 (the float
 // division helper) and f2 (script functions) carry float return values,
@@ -1198,29 +1209,48 @@ static const char *const kCallClobbered[] = {
 // forward path reads.
 static int liveAcrossCall(Text *text, int callPos, int end, const char *live[])
 {
-    int n = 0;
-    char line[160];
+    // each line read once, for every register still undecided: one is
+    // live at its first read, dead at its first write
+    uint32_t bits[NUM_CALL_CLOBBERED], open = 0, read = 0;
     for (int r = 0; r < NUM_CALL_CLOBBERED; r++)
     {
-        for (int j = callPos + 1; j < end; j++)
+        bits[r] = irRegisterBit(kCallClobbered[r]);
+        open |= bits[r];
+    }
+    char line[160];
+    for (int j = callPos + 1; j < end && open != 0; j++)
+    {
+        const char *l = *text->getChildAtPos(j);
+        IRLine scratch;
+        IRLine d = irDecodeCached(l, scratch);
+        // Nothing after an unconditional return is reached by falling
+        // through from this call, so a later read is some other
+        // path's business (a bounds check's `callExt ...; retw.n`
+        // would otherwise have every temporary used after it saved).
+        if (d.flags & IR_RETW_N)
+            break;
+        if (d.kind != IR_CALL && d.kind != IR_INSTR)
+            continue;
+#ifdef IR_VERIFY
+        trimmedLine(l, line, sizeof(line));
+#else
+        line[0] = 0;
+#endif
+        for (int r = 0; r < NUM_CALL_CLOBBERED; r++)
         {
-            trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
-            // Nothing after an unconditional return is reached by falling
-            // through from this call, so a later read is some other
-            // path's business (a bounds check's `callExt ...; retw.n`
-            // would otherwise have every temporary used after it saved).
-            if (strcmp(line, "retw.n") == 0)
-                break;
-            RegRole role = regRole(line, kCallClobbered[r]);
+            if (!(open & bits[r]))
+                continue;
+            RegRole role = regRole(d, line, kCallClobbered[r]);
             if (role == REG_READ)
-            {
-                live[n++] = kCallClobbered[r];
-                break;
-            }
-            if (role == REG_WRITTEN)
-                break;
+                read |= bits[r];
+            if (role != REG_UNTOUCHED)
+                open &= ~bits[r];
         }
     }
+    int n = 0;
+    for (int r = 0; r < NUM_CALL_CLOBBERED; r++)
+        if (read & bits[r])
+            live[n++] = kCallClobbered[r];
     return n;
 }
 
@@ -1428,6 +1458,8 @@ static int foldCopies(Text *text, int start, int end)
     for (int j = start; j < end; j++)
     {
         trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
+        if (strncmp(line, "mov", 3) != 0) // only mov/movr pass the test below
+            continue;
         if (sscanf(line, "%15s %15[^,],%15s", op, t, src) != 3 ||
             (strcmp(op, "mov") != 0 && strcmp(op, "movr") != 0) || t[0] != 'a' || src[0] != 'a' ||
             strcmp(t, src) == 0 || strcmp(t, "a1") == 0 || strcmp(src, "a1") == 0)
@@ -1517,6 +1549,7 @@ void preserveAcrossCalls(Text *text)
         // offset 1020.
         // The first live values of each call go to unused window
         // registers, the rest to frame slots.
+        IRCache decoded; // this function's lines, decoded once
         const char *spare[5];
         int nSpare = unusedWindowRegisters(text, entryPos + 1, end, spare);
         const char *live[NUM_CALL_CLOBBERED];
@@ -2121,7 +2154,7 @@ static void freeFlow(LineFlow *f)
 // ___div) and is not counted as writing anything; retw reads a2 and the
 // float return registers f0/f2. An instruction not known to write its
 // first operand only (see writesFirstOperandOnly()) is taken to read it.
-static void registerUseDef(const char *line, uint32_t *use, uint32_t *def)
+static void registerUseDefText(const char *line, uint32_t *use, uint32_t *def)
 {
     *use = 0;
     *def = 0;
@@ -2176,6 +2209,28 @@ static void registerUseDef(const char *line, uint32_t *use, uint32_t *def)
     }
 }
 
+static void registerUseDef(const IRLine &d, const char *line, uint32_t *use, uint32_t *def)
+{
+    *use = d.use;
+    *def = d.def;
+#ifdef IR_VERIFY
+    uint32_t u, w;
+    registerUseDefText(line, &u, &w);
+    if (u != *use || w != *def)
+    {
+        fprintf(stderr, "IR_VERIFY: registerUseDef(\"%s\") %x/%x, the text says %x/%x\n", line, *use, *def, u, w);
+        abort();
+    }
+#endif
+}
+
+static void registerUseDef(const char *line, uint32_t *use, uint32_t *def)
+{
+    IRLine d;
+    irDecode(line, &d);
+    registerUseDef(d, line, use, def);
+}
+
 static const char *branchTarget(const char *line)
 {
     if (strncmp(line, "j ", 2) == 0)
@@ -2207,13 +2262,14 @@ static bool buildFlow(Text *text, int start, int end, LineFlow *f)
     f->liveOut = f->liveIn + n;
     for (int i = 0; i < n; i++)
     {
-        const char *l = *text->getChildAtPos(start + i);
-        if (l == NULL)
-            l = "";
+        const char *raw = *text->getChildAtPos(start + i);
+        const char *l = raw != NULL ? raw : "";
         while (*l == ' ')
             l++;
         f->line[i] = l;
-        registerUseDef(l, &f->use[i], &f->def[i]);
+        IRLine scratch;
+        const IRLine &d = irDecodeCached(raw, scratch); // keyed by the line's own address
+        registerUseDef(d, l, &f->use[i], &f->def[i]);
         f->liveIn[i] = f->liveOut[i] = 0;
         f->falls[i] = strncmp(l, "j ", 2) != 0 && strncmp(l, "retw", 4) != 0;
         f->target[i] = -1;
@@ -2223,15 +2279,26 @@ static bool buildFlow(Text *text, int start, int end, LineFlow *f)
             return false;
         }
     }
+    // the first line of each label name
+    NameIndex labels;
+    for (int k = 0; k < n; k++)
+    {
+        const char *colon = strchr(f->line[k], ':');
+        if (colon != NULL)
+            labels.put(f->line[k], (size_t)(colon - f->line[k]), k, true);
+    }
     for (int i = 0; i < n; i++)
     {
         const char *name = branchTarget(f->line[i]);
         if (name == NULL)
             continue;
         size_t len = strcspn(name, " ");
-        for (int k = 0; k < n && f->target[i] < 0; k++)
-            if (strncmp(f->line[k], name, len) == 0 && f->line[k][len] == ':')
-                f->target[i] = k;
+        if (memchr(name, ':', len) == NULL)
+            f->target[i] = labels.get(name, len);
+        else
+            for (int k = 0; k < n && f->target[i] < 0; k++)
+                if (strncmp(f->line[k], name, len) == 0 && f->line[k][len] == ':')
+                    f->target[i] = k;
         if (f->target[i] < 0)
         {
             freeFlow(f);
@@ -2312,7 +2379,7 @@ static bool collectSlots(LineFlow *f, int frame, long *weight, LoopCandidate *ca
     {
         if (((f->use[i] | f->def[i]) & 2) == 0)
             continue;
-        snprintf(buf, sizeof(buf), "%s", f->line[i]);
+        copyLine(buf, sizeof(buf), f->line[i]);
         int n = splitInstruction(buf, &op, ops);
         int width = strcmp(op, "l32i") == 0 || strcmp(op, "s32i") == 0 || strcmp(op, "lsi") == 0 || strcmp(op, "ssi") == 0
                         ? 4
@@ -2696,7 +2763,7 @@ static int allocateFunction(Text *text, int start, int end)
         int from = x->hoist ? x->loopStart : 0;
         for (int i = from; i <= x->hi; i++)
         {
-            snprintf(buf, sizeof(buf), "%s", f.line[i]);
+            copyLine(buf, sizeof(buf), f.line[i]);
             int m = splitInstruction(buf, &op, ops);
             out[0] = 0;
             if (x->hoist)
@@ -2826,7 +2893,7 @@ static int pruneCallSaves(Text *text, int start, LineFlow *f)
             r1++;
         for (int sv = s0; sv < c; sv++)
         {
-            snprintf(buf, sizeof(buf), "%s", f->line[sv]);
+            copyLine(buf, sizeof(buf), f->line[sv]);
             if (splitInstruction(buf, &op, ops) != 3 || strcmp(op, "ssi") != 0 || strcmp(ops[1], "a1") != 0)
                 continue;
             // Paired by slot, not register: the copy folds may have the
@@ -2836,7 +2903,7 @@ static int pruneCallSaves(Text *text, int start, LineFlow *f)
             int match = -1;
             for (int rs = c + 1; rs <= r1 && match < 0; rs++)
             {
-                snprintf(buf2, sizeof(buf2), "%s", f->line[rs]);
+                copyLine(buf2, sizeof(buf2), f->line[rs]);
                 if (splitInstruction(buf2, &op2, ops2) == 3 && strcmp(op2, "lsi") == 0 && strcmp(ops2[1], "a1") == 0 &&
                     strcmp(ops2[2], ops[2]) == 0)
                 {
@@ -2872,9 +2939,9 @@ static int tidyFunction(Text *text, int start, int end)
     {
         if (f.line[i][0] == 0 || f.line[i - 1][0] == 0)
             continue;
-        snprintf(buf, sizeof(buf), "%s", f.line[i]);
+        copyLine(buf, sizeof(buf), f.line[i]);
         int m = splitInstruction(buf, &op, ops);
-        snprintf(buf2, sizeof(buf2), "%s", f.line[i - 1]);
+        copyLine(buf2, sizeof(buf2), f.line[i - 1]);
         int m2 = splitInstruction(buf2, &op2, ops2);
         char *rewritten = NULL;
         bool blankThis = false;
@@ -2972,7 +3039,7 @@ static int tidyFunction(Text *text, int start, int end)
         return 0;
     for (int i = 0; i + 1 < f.n; i++)
     {
-        snprintf(buf, sizeof(buf), "%s", f.line[i]);
+        copyLine(buf, sizeof(buf), f.line[i]);
         int m = splitInstruction(buf, &op, ops);
         if (!isRegisterCopy(op, ops, m))
             continue;
@@ -3000,7 +3067,7 @@ static int tidyFunction(Text *text, int start, int end)
                     break;
                 // as a first operand it is only surely a read for a store
                 // or a branch (anything else may write it too)
-                snprintf(buf2, sizeof(buf2), "%s", q);
+                copyLine(buf2, sizeof(buf2), q);
                 int m2 = splitInstruction(buf2, &op2, ops2);
                 if (m2 >= 1 && strcmp(ops2[0], ops[0]) == 0 && (f.def[k] & t) == 0 && q[0] != 'b' &&
                     strcmp(op2, "s8i") != 0 && strcmp(op2, "s16i") != 0 && strcmp(op2, "s32i") != 0 &&
@@ -3050,7 +3117,7 @@ static int tidyFunction(Text *text, int start, int end)
     }
     for (int i = 0; i < f.n; i++)
     {
-        snprintf(buf, sizeof(buf), "%s", f.line[i]);
+        copyLine(buf, sizeof(buf), f.line[i]);
         int m = splitInstruction(buf, &op, ops);
         // a load from the frame is as pure as an add (a float restored
         // after a call nothing reads again)
@@ -3078,7 +3145,7 @@ static int tidyFunction(Text *text, int start, int end)
     {
         if (((f.use[i] | f.def[i]) & 2) == 0 || f.line[i][0] == 0)
             continue;
-        snprintf(buf, sizeof(buf), "%s", f.line[i]);
+        copyLine(buf, sizeof(buf), f.line[i]);
         int m = splitInstruction(buf, &op, ops);
         if (m != 3 || strcmp(ops[1], "a1") != 0 || strcmp(ops[0], "a1") == 0 || (op[0] != 'l' && op[0] != 's'))
             frameOk = false;
@@ -3094,7 +3161,7 @@ static int tidyFunction(Text *text, int start, int end)
     {
         if (strncmp(f.line[i], "ssi ", 4) != 0)
             continue;
-        snprintf(buf, sizeof(buf), "%s", f.line[i]);
+        copyLine(buf, sizeof(buf), f.line[i]);
         int m = splitInstruction(buf, &op, ops);
         if (m != 3 || strcmp(ops[1], "a1") != 0)
             continue;
@@ -3322,6 +3389,7 @@ void allocateLoopRegisters(Text *text)
         }
         if (!handWritten)
         {
+            IRCache decoded; // this function's lines, decoded once
             // Twice: a float.s of a constant only becomes loop-invariant
             // once the first round has moved its movi out of the loop.
             for (int pass = 0; pass < 2; pass++)
@@ -3703,7 +3771,7 @@ static int bodyLineBytes(const char *l)
     if (strchr(l, ':') != NULL)
         return 2;
     char buf[160];
-    snprintf(buf, sizeof(buf), "%s", l);
+    copyLine(buf, sizeof(buf), l);
     char *op, *ops[4];
     int m = splitInstruction(buf, &op, ops);
     if (strcmp(op, "add") == 0 || strcmp(op, "mov") == 0 || strcmp(op, "movr") == 0)
@@ -3861,7 +3929,7 @@ static int zeroOverheadLoop(Text *text, int start, int end)
             continue;
         int k = z.k, c = z.c;
         char tl[160];
-        snprintf(tl, sizeof(tl), "%s", f.line[z.test]);
+        copyLine(tl, sizeof(tl), f.line[z.test]);
         char *ops[4];
         char *op;
         if (splitInstruction(tl, &op, ops) != 3)
