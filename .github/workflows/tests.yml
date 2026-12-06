@@ -1,0 +1,128 @@
+# The test suites of test/, on every push and pull request.
+#
+#   host      the compiler built as a program and tested on the computer
+#             (test/host): the unit tests, v1's sc_examples, the large
+#             script's memory budget, an -Os build and AddressSanitizer
+#   qemu      the compiled machine code run on Espressif's QEMU: the
+#             execution checks (test/qemu), the effects against their C
+#             (test/effects), the fuzzer's regressions and a short random
+#             run (test/fuzz), the ESP32-S3 vector code and shaders
+#             (test/qemu_s3)
+#   arduino   whole sketches built with the Arduino core for the ESP32 and
+#             run on QEMU (test/qemu_full)
+#
+# The board tests (test/board_s3) and the benchmarks need real hardware
+# and stay manual.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  TOOLCHAIN: esp-14.2.0_20240906
+  QEMU_RELEASE: esp-develop-9.0.0-20240606
+  QEMU_VERSION: esp_develop_9.0.0_20240606
+  ESP32_CORE: 3.3.11
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: v1's sc_examples, next to this repository as on a desk
+        run: git clone --depth 1 https://github.com/hpwit/ASMParser.git ../asmparser
+      - name: unit tests
+        working-directory: test/host
+        run: make -s run
+      - name: sc_examples
+        working-directory: test/host
+        run: make -s run-sc
+      - name: large script within the memory budget
+        working-directory: test/host
+        run: make -s run-large
+      - name: -Os build
+        working-directory: test/host
+        run: make -s check-optimized
+      - name: AddressSanitizer
+        working-directory: test/host
+        run: make -s check-asan
+
+  qemu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: QEMU's libraries
+        run: sudo apt-get update && sudo apt-get install -y libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+      - name: cached toolchain and QEMU
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/espressif
+          key: espressif-${{ env.TOOLCHAIN }}-${{ env.QEMU_VERSION }}
+      - name: Espressif's toolchain and QEMU
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/espressif && cd ~/espressif
+          curl -sSfL https://github.com/espressif/crosstool-NG/releases/download/$TOOLCHAIN/xtensa-esp-elf-${TOOLCHAIN#esp-}-x86_64-linux-gnu.tar.xz | tar xJ
+          curl -sSfL https://github.com/espressif/qemu/releases/download/$QEMU_RELEASE/qemu-xtensa-softmmu-${QEMU_VERSION}-x86_64-linux-gnu.tar.xz | tar xJ
+      - name: tool paths
+        run: |
+          echo "XTENSA_GCC=$HOME/espressif/xtensa-esp-elf/bin/xtensa-esp32-elf-gcc" >> $GITHUB_ENV
+          echo "XTENSA_S3_GCC=$HOME/espressif/xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc" >> $GITHUB_ENV
+          echo "QEMU=$HOME/espressif/qemu/bin/qemu-system-xtensa" >> $GITHUB_ENV
+      - name: execution checks
+        working-directory: test/qemu
+        run: ./run.sh
+      - name: effects against their C
+        working-directory: test/effects
+        run: ./run.py
+      - name: fuzzer regressions
+        working-directory: test/fuzz
+        run: ./fuzz.py --regressions
+      # always the same seeds, so a red run means this commit; looking for
+      # new bugs with other seeds stays a manual job
+      - name: fuzzer, 200 random programs
+        working-directory: test/fuzz
+        run: ./fuzz.py --count 200
+      - name: ESP32-S3 vector code and shaders
+        working-directory: test/qemu_s3
+        run: ./run.py
+      - name: failing fuzz programs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failures
+          path: test/fuzz/failures
+          if-no-files-found: ignore
+
+  arduino:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: sketchbook/libraries/asmparser2
+      - name: QEMU's libraries
+        run: sudo apt-get update && sudo apt-get install -y libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+      - uses: arduino/setup-arduino-cli@v2.1.0
+      - name: cached Arduino core and QEMU
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/espressif/qemu
+          key: arduino-esp32-${{ env.ESP32_CORE }}-${{ env.QEMU_VERSION }}
+      - name: the ESP32 core and QEMU
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@$ESP32_CORE --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          mkdir -p ~/espressif && cd ~/espressif
+          curl -sSfL https://github.com/espressif/qemu/releases/download/$QEMU_RELEASE/qemu-xtensa-softmmu-${QEMU_VERSION}-x86_64-linux-gnu.tar.xz | tar xJ
+      - name: sketches on QEMU
+        working-directory: sketchbook/libraries/asmparser2/test/qemu_full
+        env:
+          ARDUINO_DIRECTORIES_USER: ${{ github.workspace }}/sketchbook
+        run: QEMU=$HOME/espressif/qemu/bin/qemu-system-xtensa ./run.sh
