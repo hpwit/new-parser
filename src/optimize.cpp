@@ -1254,6 +1254,66 @@ static int liveAcrossCall(Text *text, int callPos, int end, const char *live[])
     return n;
 }
 
+// liveAcrossCall() for every call between start and end at once, in one
+// backward sweep instead of a scan to the end of the function per call:
+// going up, a register is live from its read to the write above it, nothing
+// past a retw.n counts, and at a call the live set is the call's answer.
+// out[k] is the k-th call's (bit r: kCallClobbered[r]); returns how many.
+static int liveAfterCalls(Text *text, int start, int end, uint32_t **out)
+{
+    char line[160];
+    int calls = 0;
+    for (int j = start; j < end; j++)
+    {
+        trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
+        if (isCallLine(line))
+            calls++;
+    }
+    *out = (uint32_t *)malloc(sizeof(uint32_t) * (calls > 0 ? calls : 1));
+    if (*out == NULL)
+        return -1;
+    uint32_t live = 0; // bit r: kCallClobbered[r]
+    int k = calls;
+    for (int j = end - 1; j >= start; j--)
+    {
+        const char *l = *text->getChildAtPos(j);
+        trimmedLine(l, line, sizeof(line));
+        if (isCallLine(line))
+            (*out)[--k] = live;
+        IRLine scratch;
+        IRLine d = irDecodeCached(l, scratch);
+        if (d.flags & IR_RETW_N)
+        {
+            live = 0;
+            continue;
+        }
+        if (d.kind != IR_CALL && d.kind != IR_INSTR)
+            continue;
+#ifndef IR_VERIFY
+        line[0] = 0;
+#endif
+        for (int r = 0; r < NUM_CALL_CLOBBERED; r++)
+        {
+            RegRole role = regRole(d, line, kCallClobbered[r]);
+            if (role == REG_READ)
+                live |= 1u << r;
+            else if (role == REG_WRITTEN)
+                live &= ~(1u << r);
+        }
+    }
+    return calls;
+}
+
+// liveAfterCalls()'s set as liveAcrossCall() lists it.
+static int liveList(uint32_t set, const char *live[])
+{
+    int n = 0;
+    for (int r = 0; r < NUM_CALL_CLOBBERED; r++)
+        if (set & (1u << r))
+            live[n++] = kCallClobbered[r];
+    return n;
+}
+
 // Registers from a3..a7 that no line of the function between `start` and
 // `end` names. The callee never sees the caller's a0..a7, so one of these
 // keeps a value across a call without a frame slot. A register the
@@ -1554,15 +1614,15 @@ void preserveAcrossCalls(Text *text)
         int nSpare = unusedWindowRegisters(text, entryPos + 1, end, spare);
         const char *live[NUM_CALL_CLOBBERED];
         int maxSlots = 0;
-        for (int c = entryPos + 1; c < end; c++)
+        uint32_t *liveSets = NULL;
+        int nCalls = liveAfterCalls(text, entryPos + 1, end, &liveSets);
+        for (int k = 0; k < nCalls; k++)
         {
-            trimmedLine(*text->getChildAtPos(c), line, sizeof(line));
-            if (!isCallLine(line))
-                continue;
-            int n = liveAcrossCall(text, c, end, live) - nSpare;
+            int n = __builtin_popcount(liveSets[k]) - nSpare;
             if (n > maxSlots && frame - _FRAME_RESERVED + 4 * (n - 1) <= 1020)
                 maxSlots = n;
         }
+        free(liveSets);
         // spill/fill (temporaries saved around a call whose argument
         // registers overlap them) and push/pop (call arguments parked
         // while the others are evaluated) from the code generator nest
@@ -1628,12 +1688,27 @@ void preserveAcrossCalls(Text *text)
                 spillDepth++;
         }
 
+        // Each call's live registers, from one sweep: the saves inserted
+        // below sit before the next call, and a rename (renameAcrossCall())
+        // never reaches past it, so what follows a call stays as swept.
+        nCalls = liveAfterCalls(text, entryPos + 1, end, &liveSets);
+        int callNo = 0;
         for (int c = entryPos + 1; c < end; c++)
         {
             trimmedLine(*text->getChildAtPos(c), line, sizeof(line));
             if (!isCallLine(line))
                 continue;
-            int n = liveAcrossCall(text, c, end, live);
+            int n = callNo < nCalls ? liveList(liveSets[callNo], live) : liveAcrossCall(text, c, end, live);
+            callNo++;
+#ifdef IR_VERIFY
+            {
+                const char *check[NUM_CALL_CLOBBERED];
+                int m = liveAcrossCall(text, c, end, check);
+                assert(m == n);
+                for (int q = 0; q < n; q++)
+                    assert(strcmp(check[q], live[q]) == 0);
+            }
+#endif
             if (n == 0 || n > maxSlots + nSpare)
                 continue;
             // Integer values that fit in a spare register for their whole
@@ -1676,6 +1751,7 @@ void preserveAcrossCalls(Text *text)
             c += 2 * n;
             end += 2 * n;
         }
+        free(liveSets);
         end -= removeUnreadWrites(text, entryPos + 1, end);
         end -= foldCopies(text, entryPos + 1, end);
         i = end;
