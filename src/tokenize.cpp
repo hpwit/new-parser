@@ -1402,7 +1402,13 @@ int tokenizer(Script *script, bool update, bool increae_line,
             t.line = _token_line;
             t.pos = pos_in_line;
             t.lineref = line_ref;
-            if (isKeyword(vchar, endchar) > -1)
+            // `define` is a keyword after a # only: elsewhere a name, as in
+            // C (`int define = 3;` was "Impossible to find token")
+            int keyword = isKeyword(vchar, endchar);
+            if (keyword > -1 && __keywordTypes[keyword] == TokenKeywordDefine && !_for_display &&
+                (_tks->size() == 0 || (_tks->back()).getType() != TokenDiese))
+                keyword = -1;
+            if (keyword > -1)
             {
                 // printf("keyword;%s\n",v.c_str());
                 // t.type = TokenKeyword;
@@ -2116,6 +2122,16 @@ int tokenizer(Script *script, bool update, bool increae_line,
             pos_in_line++;
             while (c != '"' && c != EOF_TEXT)
             {
+                // a backslash takes the next character with it: `\"` does
+                // not end the string
+                if (c == '\\')
+                {
+                    endchar++;
+                    c = script->nextChar();
+                    pos_in_line++;
+                    if (c == EOF_TEXT)
+                        break;
+                }
                 endchar++;
                 c = script->nextChar();
                 pos_in_line++;
@@ -2142,20 +2158,33 @@ int tokenizer(Script *script, bool update, bool increae_line,
                 // never longer than the raw span (each "\n" pair
                 // collapses to 2 real bytes -- the same count), so
                 // endchar-vchar+2 bytes always fits it plus the NUL.
+                // The other escapes as in C and as in a character
+                // literal: \" \\ \t \r \e; one that is not known stays
+                // as it is written (both characters). The quotes around
+                // the text (vchar and endchar) are kept.
                 char *decoded = (char *)malloc((endchar - vchar) + 2);
                 int di = 0;
                 for (char *p = vchar; p <= endchar; p++)
                 {
-                    if (*p == '\\' && p + 1 <= endchar && p[1] == 'n')
+                    if (*p == '\\' && p + 1 < endchar)
                     {
-                        decoded[di++] = '\x0d';
-                        decoded[di++] = '\x0a';
-                        p++;
+                        char e = p[1];
+                        if (e == 'n')
+                        {
+                            decoded[di++] = '\x0d';
+                            decoded[di++] = '\x0a';
+                            p++;
+                            continue;
+                        }
+                        char v = e == '"' ? '"' : e == '\\' ? '\\' : e == 't' ? '\t' : e == 'r' ? '\r' : e == 'e' ? 27 : 0;
+                        if (v != 0)
+                        {
+                            decoded[di++] = v;
+                            p++;
+                            continue;
+                        }
                     }
-                    else
-                    {
-                        decoded[di++] = *p;
-                    }
+                    decoded[di++] = *p;
                 }
                 decoded[di] = 0;
                 t.addText(decoded);

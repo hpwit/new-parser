@@ -59,6 +59,7 @@ structPointerArray,
 structReturn,
 shaderError,
 expressionTooDeep,
+tooManyStructs,
 };
 struct error_message_struct
 {

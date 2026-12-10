@@ -4,6 +4,11 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### Added
+
+- **Escapes in strings as in C:** `\"` (it ended the compile with "invalid character |92|"), `\\`, `\t`, `\r` and `\e` (Escape) -- only `\n` was decoded. `\n` stays `\r\n`; a backslash before any other character stays as it is written, as before. Test: `string_escapes` (test/fuzz/regressions).
+- **`define` is a name** except right after a `#`, as in C: `int define = 3;` stopped on "Impossible to find token".
+
 ### Faster
 
 - **The optimizer finds the registers live across each call in one sweep** of the function, from the bottom, instead of a scan from each call to the end of the function (calls times lines). GT 32 compiles 7% faster on a computer, for the same machine code: the 187 scripts of the repository (test/corpus/compare.py), and every call of the repository's, the games' and SolarOS's scripts checked against the old scan with `-DIR_VERIFY`.
@@ -12,6 +17,7 @@ What changed, newest first. The [README](README.md) documents the library as it 
 ### Fixed
 
 - An expression nested deeply on the right (`a - (b * (c + (d ...))))`) ran the registers out without a word: each level takes the next register down from `a15`, and past the registers in use the value went over one of them. From 10 levels, a store to an array element (`t[k] = ...`, whose address waits in `a6`) went somewhere else; from 14, a local kept in `a2` read a wrong value afterwards; from 15 the script crashed (`a1`, the stack); from 17 the compile stopped on `Unknown register a-1`. The compile now stops with *Expression too deep for the registers: put part of it in a variable first*, at the statement's line, one level before each of these (and above the registers a function's locals and parameters are kept in). Every script that compiled and ran right before still compiles to the same machine code (the 187 scripts of the repository, the 52 of the games and SolarOS). Tests: `runDeepExpressionTest` (the errors and their lines), `deepest_expressions` (test/fuzz/regressions: the deepest expressions that fit, against C in QEMU).
+- The 257th structure type (the host's ones included) took the first one's place: its variables kept a wrapped index (a byte), and their members were looked up in another structure -- an error when the names differed, the wrong offsets when they matched. It is now an error at its definition: *Too many structures: 256 at most, the host's included*.
 - Every store to a global variable read the entry before its type's table of sizes (`v->sizes[-1]`, in `_visitstoreGlobalVariableNode()`), a value it then did not use: harmless so far, but out of bounds, as UBSan reported.
 
 ## 2.4.0 (2026-12-10)

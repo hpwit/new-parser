@@ -1546,6 +1546,71 @@ static void runDeepExpressionTest()
     }
 }
 
+// `define` as a name (a keyword only after #), and the 257th structure
+// refused at its definition (its index is a byte: it wrapped to the first).
+static void runNamesAndStructLimitTest()
+{
+    const char *name = "define is a name outside #define; the 257th structure is an error";
+    printf("RUNNING: %s\n", name);
+    fflush(stdout);
+
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        bool ok = true;
+        if (!compileForTest("#define W 4\nint define = 3;\nint f(int define)\n{\n   return define + W;\n}\n"
+                            "void main()\n{\n   int x = define + f(2);\n}\n"))
+        {
+            printf("       define as a name refused\n");
+            ok = false;
+        }
+        for (int n = 256; n <= 257; n++)
+        {
+            size_t cap = 64 * (size_t)n + 256;
+            char *script = (char *)malloc(cap);
+            size_t w = 0;
+            for (int i = 0; i < n; i++)
+                w += snprintf(script + w, cap - w, "struct S%d\n{\n   int a;\n};\n", i);
+            snprintf(script + w, cap - w, "S0 first;\nvoid main()\n{\n   first.a = 1;\n}\n");
+            ScriptExecutable exe = parseScript(script);
+            const CompileError &e = lastCompileError();
+            bool compiled = exe.isExeExists();
+            if (n == 256 && !compiled)
+            {
+                printf("       256 structures refused: %s\n", e.message);
+                ok = false;
+            }
+            if (n == 257 && (compiled || strncmp(e.message, "Too many structures", 19) != 0))
+            {
+                printf("       257 structures: %s\n", compiled ? "compiled" : e.message);
+                ok = false;
+            }
+            exe.free();
+            free(script);
+        }
+        fflush(stdout);
+        _exit(ok ? 0 : 1);
+    }
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (WIFSIGNALED(status))
+    {
+        failed++;
+        printf("[CRASH] %s (signal %d)\n", name, WTERMSIG(status));
+    }
+    else if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    {
+        passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
 static void runDefineCommentTest()
 {
     const char *name = "#define with a // or /* */ comment after its value";
@@ -4704,6 +4769,7 @@ int main()
     runNamedBindingParametersTest();
     runDefineCommentTest();
     runDeepExpressionTest();
+    runNamesAndStructLimitTest();
     runShaderTest();
     runVectorBuiltinsTest();
     runSwitchErrorsTest();

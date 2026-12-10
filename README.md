@@ -1397,6 +1397,7 @@ Remember `bindStruct(key_event_definition);` before compiling.
 | *\* needs a pointer variable* | Use `x` itself, or declare it `T *x`. |
 | *Structure already defined differently (bindStruct)* | Remove the script's definition, or make it identical. |
 | *Too many fields in the structure* | Split it into two structures. |
+| *Too many structures: 256 at most, the host's included* | A structure's index is kept in a byte: merge some, or keep the host's to those the script uses. |
 | *Expression too deep for the registers: put part of it in a variable first* | Each level nested on the right (`a - (b * (c + ...))`) takes a register: up to 13 levels fit (9 in a store to an array element, `t[k] = ...`). Compute the innermost part into a local first. |
 
 A function can't return a structure yet: return a field, or write into a structure passed by pointer.
@@ -1584,7 +1585,7 @@ It is `""` after a load that worked. The bound functions and variables are not s
 - characters: `'a'` is its code, an `int` (`'\n'`, `'\t'`, `'\\'`, `'\''`, `'\0'`); numbers in hex `0x1F` and binary `0b101`
 - `uint8_t`, `uint16_t`, `int8_t` and `s_int` wrap around when a value is stored in them, variables in registers and parameters included
 - pointers
-- strings as `char *`: functions returning one, `char *` parameters, `%s` in `printfln` (see [StringFunctions](examples/StringFunctions)):
+- strings as `char *`: functions returning one, `char *` parameters, `%s` in `printfln` (see [StringFunctions](examples/StringFunctions)). In a string, `\"`, `\\`, `\t`, `\r` and `\e` (Escape, 27) are as in C; `\n` is a new line, carriage return and line feed (`\r\n`); any other backslash stays as it is written:
 
   ```c
   char *dayName(int d)

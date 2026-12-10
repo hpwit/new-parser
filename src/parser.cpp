@@ -1251,7 +1251,14 @@ void Parser::parseProgram()
                         RETURN_ERROR(structRedefined)
                 }
                 else
+                {
+                    // a variable of a structure keeps its index in a
+                    // uint8_t (NodeToken::_vartype): the 257th wrapped to
+                    // the first, and its members were looked up there
+                    if (_userDefinedTypes.size() >= 256)
+                        RETURN_ERROR(tooManyStructs)
                     _userDefinedTypes.push_back(usded);
+                }
                 next(); // }
                 if (!Match(TokenSemicolon))
                     RETURN_ERROR(expectingSemicolon)
