@@ -8,7 +8,7 @@
 
 ![ESP32](https://img.shields.io/badge/ESP32-S2%20%7C%20S3-E7352C?logo=espressif&logoColor=white)
 ![Arduino library](https://img.shields.io/badge/Arduino-library-00979D?logo=arduino&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.3.0-blue)
+![Version](https://img.shields.io/badge/version-2.4.0-blue)
 ![Compiled](https://img.shields.io/badge/compiled%20to-Xtensa%20machine%20code-orange)
 ![Tested](https://img.shields.io/badge/tested-host%20%C2%B7%20QEMU%20%C2%B7%20fuzzer%20%C2%B7%20real%20board-brightgreen)
 ![Shaders](https://img.shields.io/badge/ESP32--S3-shaders%20in%20PIE%20vector%20code-blueviolet)
@@ -121,7 +121,7 @@ For the speed of the code itself, see [Performance](#performance).
 
 ## 🆕 What's new
 
-2.3.0: more of C (`a[i]++`, `+=` on anything, `do`/`while`, `const`, `enum`, `int8_t`, `'a'`, values for local arrays), wrong results fixed (methods' return values, floats with shifts, parameters past the sixth...), benchmark kernels comparing scripts with the same C++, and a BASIC and a Forth written as scripts. The latest changes and their measurements are in **[changes.md](changes.md)**.
+2.4.0: shaders on the ESP32-S3 (LiveScript compiled to PIE vector instructions, 8 pixels at a time: 3.5 to 14 times faster than the same pictures one pixel at a time), a compiler 2.5 times faster on the board for the same machine code, and CI on every push. The latest changes and their measurements are in **[changes.md](changes.md)**.
 
 ---
 

@@ -2,7 +2,9 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
-## Unreleased
+## 2.4.0 (2026-12-10)
+
+Shaders on the ESP32-S3, a compiler 2.5 times faster on the board for the same machine code, tests on every push, and four fixes.
 
 ### Added
 
