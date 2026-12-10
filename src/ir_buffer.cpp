@@ -100,6 +100,83 @@ static bool number(const char *s, int n, int32_t *out)
     return true;
 }
 
+// Operand k of l: the n characters at p, a register, a number or a name.
+void IRBuffer::operand(const char *p, int n, IRInstr *l, int k)
+{
+    int32_t v;
+    int r = (p[0] == 'a' || p[0] == 'f') ? registerNumber(p, n) : -1;
+    if (r >= 0)
+    {
+        l->v[k] = r;
+        l->flags |= (p[0] == 'a' ? IR_REG_A : IR_REG_F) << (1 + 2 * k);
+    }
+    else if (number(p, n, &v))
+    {
+        l->v[k] = v;
+        l->flags |= IR_NUMBER << (1 + 2 * k);
+    }
+    else
+    {
+        l->v[k] = addName(p, n);
+        l->flags |= IR_NAME << (1 + 2 * k);
+    }
+}
+
+// emit()'s record, from op's format: `movi a%d,%d` is movi, a register and
+// a number taken from args; a fixed operand (the a1 of `entry a1,%d`, the
+// b0 of a float compare) is kept as it is. False when the format is not
+// one mnemonic and up to three such operands.
+bool IRBuffer::fromFormat(const char *f, const int *args, int nargs, IRInstr *l)
+{
+    const char *sp = strchr(f, ' ');
+    int m = sp ? (int)(sp - f) : (int)strlen(f);
+    int op = mnemonicIndex(f, m);
+    if (op < 0)
+        return false;
+    l->op = (uint16_t)op;
+    l->nops = 0;
+    l->flags = 0;
+    l->v[0] = l->v[1] = l->v[2] = 0;
+    int used = 0, names = _nnames;
+    const char *p = sp ? sp + 1 : NULL;
+    while (p != NULL)
+    {
+        const char *e = strchr(p, ',');
+        int n = e ? (int)(e - p) : (int)strlen(p);
+        int k = l->nops;
+        if (k == 3 || n == 0)
+            break;
+        if (n == 3 && p[0] == 'a' && p[1] == '%' && p[2] == 'd' && used < nargs)
+        {
+            l->v[k] = args[used++];
+            l->flags |= IR_REG_A << (1 + 2 * k);
+        }
+        else if (n == 3 && p[0] == 'f' && p[1] == '%' && p[2] == 'd' && used < nargs)
+        {
+            l->v[k] = args[used++];
+            l->flags |= IR_REG_F << (1 + 2 * k);
+        }
+        else if (n == 2 && p[0] == '%' && p[1] == 'd' && used < nargs)
+        {
+            l->v[k] = args[used++];
+            l->flags |= IR_NUMBER << (1 + 2 * k);
+        }
+        else if (memchr(p, '%', n) == NULL && memchr(p, ' ', n) == NULL)
+            operand(p, n, l, k);
+        else
+            break;
+        l->nops++;
+        p = e ? e + 1 : NULL;
+    }
+    if (p != NULL || used != nargs)
+    {
+        while (_nnames > names)
+            _dest->release(_names[--_nnames]);
+        return false;
+    }
+    return true;
+}
+
 // The record of a line, when it has one: a label, or a known mnemonic and
 // at most three operands. Whether it prints back the same is textLine()'s
 // to check.
@@ -157,22 +234,7 @@ bool IRBuffer::decode(const char *s, IRInstr *l)
             l->nops = 4;
             return true;
         }
-        int r = (p[0] == 'a' || p[0] == 'f') ? registerNumber(p, n) : -1;
-        if (r >= 0)
-        {
-            l->v[k] = r;
-            l->flags |= (p[0] == 'a' ? IR_REG_A : IR_REG_F) << (1 + 2 * k);
-        }
-        else if (number(p, n, &v))
-        {
-            l->v[k] = v;
-            l->flags |= IR_NUMBER << (1 + 2 * k);
-        }
-        else
-        {
-            l->v[k] = addName(p, n);
-            l->flags |= IR_NAME << (1 + 2 * k);
-        }
+        operand(p, n, l, k);
         l->nops++;
         if (e == NULL)
             return true;
@@ -334,6 +396,12 @@ void IRBuffer::emitN(int op, int nops, int a, int b, int c)
 {
     checkFormat(op, nops);
     IRInstr l;
+    const int args[3] = {a, b, c};
+    if (fromFormat(asmInstructionsName[op], args, nops, &l))
+    {
+        addLine(l);
+        return;
+    }
     l.op = (uint16_t)op;
     l.nops = (uint8_t)nops;
     l.flags = IR_FORMAT;
@@ -438,6 +506,21 @@ void IRBuffer::blankCurrent()
     _lines[i].op = IR_OP_BLANK;
     _lines[i].nops = 0;
     _lines[i].flags = 0;
+}
+
+bool IRBuffer::currentMovi(int reg, int32_t *value)
+{
+    static int moviOp = -2;
+    if (moviOp == -2)
+        moviOp = mnemonicIndex("movi", 4);
+    if (_it >= _size)
+        return false;
+    const IRInstr &l = _lines[_it];
+    if (l.op != moviOp || (l.flags & IR_FORMAT) || l.nops != 2 || irKind(l.flags, 0) != IR_REG_A ||
+        irKind(l.flags, 1) != IR_NUMBER || l.v[0] != reg)
+        return false;
+    *value = l.v[1];
+    return true;
 }
 
 char *IRBuffer::current()

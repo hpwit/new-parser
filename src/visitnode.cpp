@@ -1035,17 +1035,14 @@ static void emitScaleByConstant(int dst, int src, int k, int scratch);
 // reg *= k, folded into the movi that just loaded a constant
 static void scalePointerOffset(int reg, int k, int scratch)
 {
-    char *last = bufferText->current();
-    char *tocmp = string_format("movi a%d,", reg);
-    int a, b;
-    if (strncmp(last, tocmp, strlen(tocmp)) == 0 && sscanf(last, "movi a%d,%d", &a, &b) == 2)
+    int32_t b;
+    if (bufferText->currentMovi(reg, &b))
     {
         bufferText->blankCurrent();
         bufferText->emit(movi, reg, b * k);
     }
     else
         emitScaleByConstant(reg, reg, k, scratch);
-    free(tocmp);
 }
 
 // p + n, n + p, p - n move by n elements, as in C; p - q counts the
@@ -1237,34 +1234,18 @@ void _visitoperatorNode(NodeToken *nd)
         }
         char *new_line = string_format(asmInstr, register_numl.get(), register_numl.get(), register_numr.get());
 
-        char *_last = bufferText->current();
-        ; // bufferText->back();
-        char *tocmp = string_format("movi a%d,", register_numr.get());
-        // printf("to found %s\r\n",_last,tocmp);
-        // if (_last.compare(0, tocmp.size(), tocmp) == 0)
-        if (strncmp(_last, tocmp, strlen(tocmp)) == 0)
+        // a constant operand in addi's range: the movi folded into it
+        int32_t b;
+        if (bufferText->currentMovi(register_numr.get(), &b) && b >= -128 && b <= 127)
         {
-            //   printf("to found %s\r\n",_last,tocmp);
-            int a, b;
-            sscanf(_last, "movi a%d,%d", &a, &b);
-            if (b >= -128 and b <= 127)
-            {
-                // bufferText->pop();
-                bufferText->blankCurrent();
-                bufferText->emit(addi, register_numl.get(), register_numl.get(), b);
-                free(new_line);
-            }
-            else
-            {
-                bufferText->addAfter(new_line);
-            }
+            bufferText->blankCurrent();
+            bufferText->emit(addi, register_numl.get(), register_numl.get(), b);
+            free(new_line);
         }
         else
         {
             bufferText->addAfter(new_line);
         }
-        free(tocmp);
-        // return;
     }
     break;
     case TokenShiftLeft:
@@ -1281,16 +1262,9 @@ void _visitoperatorNode(NodeToken *nd)
         // replaced by the shift's immediate form -- one instruction instead
         // of movi, wsr/ssl and the shift (these are the inner loops of
         // anything drawn pixel by pixel). srli only takes 0..15.
-        char *_last = bufferText->current();
-        char *tocmp = string_format("movi a%d,", register_numr.get());
-        int k = -1;
-        if (strncmp(_last, tocmp, strlen(tocmp)) == 0)
-        {
-            int a;
-            if (sscanf(_last, "movi a%d,%d", &a, &k) != 2 || k < 0 || k > 31 || (logical && k > 15))
-                k = -1;
-        }
-        free(tocmp);
+        int32_t k = -1;
+        if (!bufferText->currentMovi(register_numr.get(), &k) || k < 0 || k > 31 || (logical && k > 15))
+            k = -1;
         if (k >= 0)
         {
             bufferText->blankCurrent();
@@ -1322,35 +1296,18 @@ void _visitoperatorNode(NodeToken *nd)
         }
         char *new_line = string_format(asmInstr, register_numl.get(), register_numl.get(), register_numr.get());
 
-        char *_last = bufferText->current();
-        char *tocmp = string_format("movi a%d,", register_numr.get());
-        //  printf("to found %s %s\r\n", bufferText->current().c_str(), tocmp.c_str());
-        // if (_last.compare(0, tocmp.size(), tocmp) == 0)
-        if (strncmp(_last, tocmp, strlen(tocmp)) == 0)
+        // a constant operand in addi's range: the movi folded into it
+        int32_t b;
+        if (bufferText->currentMovi(register_numr.get(), &b) && b >= -128 && b <= 127)
         {
-            //   printf("to found %s\r\n",_last,tocmp);
-            int a, b;
-            sscanf(_last, "movi a%d,%d", &a, &b);
-            if (b >= -128 and b <= 127)
-            {
-                // bufferText->pop();
-                bufferText->blankCurrent();
-                bufferText->emit(addi, register_numl.get(), register_numl.get(), 0 - b);
-                free(new_line);
-            }
-            else
-            {
-                bufferText->addAfter(new_line);
-            }
+            bufferText->blankCurrent();
+            bufferText->emit(addi, register_numl.get(), register_numl.get(), 0 - b);
+            free(new_line);
         }
         else
         {
             bufferText->addAfter(new_line);
         }
-        // bufferText->addAfter(string_format("sub a%d,a%d,a%d", register_numl.get(), register_numl.get(), register_numr.get()));
-        // return;
-       
-        free(tocmp);
     }
     break;
     case TokenSlash:
@@ -1380,12 +1337,10 @@ void _visitoperatorNode(NodeToken *nd)
             // instructions, through the divisor's register, free once its
             // movi is blanked.
             {
-                char *_last = bufferText->current();
-                char *tocmp = string_format("movi a%d,", register_numr.get());
-                if (strncmp(_last, tocmp, strlen(tocmp)) == 0)
+                int32_t b;
+                if (bufferText->currentMovi(register_numr.get(), &b))
                 {
-                    int a, b;
-                    if (sscanf(_last, "movi a%d,%d", &a, &b) == 2 && b > 0 && (b & (b - 1)) == 0)
+                    if (b > 0 && (b & (b - 1)) == 0)
                     {
                         int shift = 0;
                         while ((1 << shift) < b)
@@ -1396,7 +1351,6 @@ void _visitoperatorNode(NodeToken *nd)
                         {
                             // the correction mask would need a 17+-bit
                             // extract: the divider keeps those rare ones
-                            free(tocmp);
                             bufferText->addAfter(string_format(asmInstr, register_numl.get(), register_numl.get(),
                                                                register_numr.get()));
                             break;
@@ -1418,11 +1372,9 @@ void _visitoperatorNode(NodeToken *nd)
                             bufferText->emit(add, rl, rl, rr);
                             bufferText->addAfter(string_format("srai a%d,a%d,%d", rl, rl, shift));
                         }
-                        free(tocmp);
                         break;
                     }
                 }
-                free(tocmp);
             }
             bufferText->addAfter(string_format(asmInstr, register_numl.get(), register_numl.get(), register_numr.get()));
         }
@@ -1449,12 +1401,9 @@ void _visitoperatorNode(NodeToken *nd)
         // Other powers of two become slli; anything else stays mull.
         if (!ff)
         {
-            char *_last = bufferText->current();
-            char *tocmp = string_format("movi a%d,", register_numr.get());
-            if (strncmp(_last, tocmp, strlen(tocmp)) == 0)
+            int32_t b;
+            if (bufferText->currentMovi(register_numr.get(), &b))
             {
-                int a, b;
-                sscanf(_last, "movi a%d,%d", &a, &b);
                 asmInstruction strengthReduced;
                 bool found = true;
                 switch (b)
@@ -1473,18 +1422,15 @@ void _visitoperatorNode(NodeToken *nd)
                         shift++;
                     bufferText->blankCurrent();
                     bufferText->addAfter(string_format("slli a%d,a%d,%d", register_numl.get(), register_numl.get(), shift));
-                    free(tocmp);
                     break;
                 }
                 if (found)
                 {
                     bufferText->blankCurrent();
                     bufferText->addAfter(string_format(strengthReduced, register_numl.get(), register_numl.get(), register_numl.get()));
-                    free(tocmp);
                     break;
                 }
             }
-            free(tocmp);
         }
         bufferText->addAfter(string_format(asmInstr, register_numl.get(), register_numl.get(), register_numr.get()));
         break;
@@ -1524,13 +1470,11 @@ void _visitoperatorNode(NodeToken *nd)
         // extui keeps the low bits in one cycle (width up to 16 bits).
         if (l == __uint32_t__ || r == __uint32_t__)
         {
-            char *_last = bufferText->current();
-            char *tocmp = string_format("movi a%d,", register_numr.get());
             bool done = false;
-            if (strncmp(_last, tocmp, strlen(tocmp)) == 0)
+            int32_t b;
+            if (bufferText->currentMovi(register_numr.get(), &b))
             {
-                int a, b;
-                if (sscanf(_last, "movi a%d,%d", &a, &b) == 2 && b > 0 && (b & (b - 1)) == 0 && b <= 65536)
+                if (b > 0 && (b & (b - 1)) == 0 && b <= 65536)
                 {
                     int shift = 0;
                     while ((1 << shift) < b)
@@ -1544,7 +1488,6 @@ void _visitoperatorNode(NodeToken *nd)
                     done = true;
                 }
             }
-            free(tocmp);
             if (done)
                 break;
         }

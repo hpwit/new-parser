@@ -86,6 +86,9 @@ public:
     // The line under the cursor / the last line, as text. An instruction
     // is printed into a buffer of this object's: valid until the next call.
     char *current();
+    // Whether the line under the cursor is `movi a<reg>,<number>`, and
+    // the number: what the generator's folds look for (a constant operand).
+    bool currentMovi(int reg, int32_t *value);
     char *back();
     void putIteratorAtPos(int pos);
     int currentPos();
@@ -118,6 +121,8 @@ private:
 
     IRInstr textLine(char *s); // s owned: a record when it prints back the same, else pooled in _dest
     bool decode(const char *s, IRInstr *l);
+    void operand(const char *p, int n, IRInstr *l, int k);
+    bool fromFormat(const char *f, const int *args, int nargs, IRInstr *l);
     void emitN(int op, int nops, int a, int b, int c);
     void addLine(const IRInstr &l);
     int insertAt(int at, const IRInstr &l); // returns at
