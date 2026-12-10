@@ -180,6 +180,11 @@ int addTextNoDelete(char* str);
     Stack<int> sp;
     vect<char *> _texts;
 
+    // Raised by every change to the lines (their text, number or order):
+    // equal values mean the same lines, so what was worked out from them
+    // still holds (the optimizer's flow, buildFlow()). Never goes back.
+    uint32_t version = 0;
+
     // For IRBuffer (ir_buffer.h), whose text lines live in this pool until
     // it flushes them here: a string pooled (m owned, as with addAfter()),
     // a use given back, and a pooled line appended as addAfter() at the
@@ -188,6 +193,7 @@ int addTextNoDelete(char* str);
     void release(char *p) { poolRelease(p); }
     void appendPooled(char *p)
     {
+        version++;
         _beforeFirst = false;
         _texts.push_back(p);
         _it = _texts.end();

@@ -634,6 +634,7 @@ static void optimizeFunction(bool front, bool back)
         removeBlankLines(t);
     }
     compileProgressQuiet(false);
+    releaseFlowCache();
     content.end();
     for (int i = 0; i < t->size(); i++)
         content.addAfter(strdup(t->getText(i)));
