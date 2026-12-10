@@ -58,6 +58,7 @@ expectingWhile,
 structPointerArray,
 structReturn,
 shaderError,
+expressionTooDeep,
 };
 struct error_message_struct
 {

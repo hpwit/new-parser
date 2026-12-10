@@ -786,6 +786,50 @@ static bool isIntegerExpr(NodeToken *nd)
     }
 }
 
+#include "compiler_error.h"
+extern error_message_struct Error; // parser.cpp
+
+// Temporaries are taken from a15 downward, one per level of an expression
+// nested on the right (`a - (b * (c + ...))`). Under registerFloor they
+// would overwrite a register in use: a1 (the stack) and a0 (the return
+// address) in any statement -- 15 levels crashed the script, 17 gave
+// "Unknown register a-1" -- and a6, the address of an indexed store
+// (`t[k] = ...`, computed before the value), from 10 levels: the store went
+// elsewhere. The same for a local or a parameter kept in a register (from
+// a2, up to a4 for loop counters; a2 holds `this` in a method): x0 in a2,
+// read after `int r = <14 levels>;`, was the operand loaded over it. The
+// compile stops with an error at the statement's line instead
+// (statementLine: _visitstatementNode()).
+static int functionFloor = 2; // above the function's register locals
+static int registerFloor = 2;
+static int statementLine = 0;
+
+// The highest register a local or parameter of the function under nd lives in.
+static void highestRegisterLocal(NodeToken *nd, int *top)
+{
+    if ((nd->_nodetype == localVariableNodeAsRegister || nd->_nodetype == storeLocalVariableNodeAsRegister ||
+         nd->_nodetype == defLocalVariableNodeAsRegister) &&
+        nd->target < 16 && (int)nd->target > *top)
+        *top = nd->target;
+    for (int i = 0; i < nd->children_size(); i++)
+        highestRegisterLocal(nd->getChildPtr(i), top);
+}
+// The script's tokens are gone by now (read and dropped by the parser): the
+// error carries a token of its own, with the line but not its text.
+static Token lineToken;
+
+static void registersTooFew()
+{
+    if (Error.error != 0)
+        return;
+    Error.error = expressionTooDeep;
+    lineToken = Token();
+    lineToken.line = statementLine;
+    lineToken.lineref = NULL;
+    lineToken.pos = 0;
+    Error.token = statementLine != 0 ? &lineToken : NULL;
+}
+
 void _visitbinOpNode(NodeToken *nd)
 {
     // `%` between integers in an expression computed as a float: there is
@@ -831,6 +875,8 @@ void _visitbinOpNode(NodeToken *nd)
     // printf("bin operator\n");
     // register_numl.displaystack();
     int result = register_numl.get(); // the register this node's value goes in
+    if (result - 1 < registerFloor) // the right operand's register
+        registersTooFew();
     register_numl.duplicate();
     // register_numr.duplicate();
     // if (nd->getChildPtr(0)->visitNode != NULL)
@@ -2167,6 +2213,12 @@ void _visitdefFunctionNode(NodeToken *nd)
     isStructFunction = false;
     if (nd->type == TokenUserDefinedVariableMemberFunction)
         isStructFunction = true;
+    {
+        int top = isStructFunction ? 2 : 1; // a method's `this`: a2
+        highestRegisterLocal(nd, &top);
+        functionFloor = top + 1;
+        registerFloor = functionFloor;
+    }
     header.addAfter(string_format(".global @_%s", nd->getText()));
    //remove this becuase not needed anymore
     // if (!isStructFunction)
@@ -2310,6 +2362,9 @@ void _visitdefFunctionNode(NodeToken *nd)
 void _visitstatementNode(NodeToken *nd)
 {
     point_regnum = 5;
+    registerFloor = functionFloor;
+    if (nd->children_size() == 0 && nd->stack_pos != 0)
+        statementLine = nd->stack_pos; // see parseStatement()
     // printf("visit statement\n");
     register_numr.clear();
     register_numl.clear();
@@ -2334,6 +2389,8 @@ void _visitprogramNode(NodeToken *nd)
     //
     // printf("visit program\n");
     point_regnum = 5;
+    functionFloor = registerFloor = 2; // a new compile
+    statementLine = 0;
 
     // content.clear();
     // header.clear();
@@ -2414,9 +2471,14 @@ void _visitassignementNode(NodeToken *nd)
 
     if (nd->children_size() > 1)
     {
+        // an indexed destination's address is in a6 while the value is
+        // computed (see below): the value's temporaries stay above it
+        if (nd->getChildPtr(0)->children_size() > 0 && registerFloor < 7)
+            registerFloor = 7;
         register_numl.duplicate();
         nd->getChildPtr(1)->visitNode();
         register_numl.pop();
+        registerFloor = functionFloor;
 
         if (nd->getChildPtr(1)->getVarTypeObj() != NULL && !pointerValue)
         {
@@ -4416,7 +4478,8 @@ void _visitstoreGlobalVariableNode(NodeToken *nd)
         {
             bufferText->addAfter(bufferText->sp.pop(), string_format(v->store[i], register_numl.get(), point_regnum, start));
 
-            start -= v->sizes[i - 1];
+            if (i > 0) // sizes[-1] would be read before the array
+                start -= v->sizes[i - 1];
         }
     }
 

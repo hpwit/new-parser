@@ -1453,6 +1453,99 @@ static void runNamedBindingParametersTest()
 // A comment after a #define's value is not part of it, as in C: before,
 // "#define W 10 // cells" made W "10 // cells", and a line using W lost its
 // end to the comment (a ")" missing, the error on a line that looked right).
+// An expression nested too deep on the right for the registers: a clear
+// error at its line, where it used to give a wrong value or crash the
+// script (a store through a6, the address of `t[k] = `, from 10 levels;
+// x0, kept in a2, overwritten from 14; a1 and a0 from 15) or stop on
+// "Unknown register a-1" (17). One level less still compiles.
+static void runDeepExpressionTest()
+{
+    const char *name = "an expression too deep for the registers: an error at its line";
+    printf("RUNNING: %s\n", name);
+    fflush(stdout);
+
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        bool ok = true;
+        struct
+        {
+            const char *script;
+            bool compiles;
+        } cases[] = {
+            {"int t[4];\n"
+            "void main()\n"
+            "{\n"
+            "   int x0 = 3; int x1 = 7; int x2 = 11; int x3 = 13; int x4 = 17; int x5 = 19;\n"
+            "   int k = 1;\n"
+            "   t[k] = (x0 + (x1 * (x2 - (x3 + (x4 - (x5 & (x0 | (x1 + (x2 + x3)))))))));\n"
+            "}\n", false},
+            {"int t[4];\n"
+            "void main()\n"
+            "{\n"
+            "   int x0 = 3; int x1 = 7; int x2 = 11; int x3 = 13; int x4 = 17; int x5 = 19;\n"
+            "   int k = 1;\n"
+            "   t[k] = (x0 * (x1 - (x2 + (x3 - (x4 & (x5 | (x0 + (x1 + x2))))))));\n"
+            "}\n", true},
+            {"int t[4];\n"
+            "void main()\n"
+            "{\n"
+            "   int x0 = 3; int x1 = 7; int x2 = 11; int x3 = 13; int x4 = 17; int x5 = 19;\n"
+            "   int k = 1;\n"
+            "   int r = (x0 - (x1 & (x2 | (x3 + (x4 + (x5 * (x0 - (x1 + (x2 - (x3 & (x4 | (x5 + (x0 + x1)))))))))))));\n"
+            "}\n", false},
+            {"int t[4];\n"
+            "void main()\n"
+            "{\n"
+            "   int x0 = 3; int x1 = 7; int x2 = 11; int x3 = 13; int x4 = 17; int x5 = 19;\n"
+            "   int k = 1;\n"
+            "   int r = (x0 & (x1 | (x2 + (x3 + (x4 * (x5 - (x0 + (x1 - (x2 & (x3 | (x4 + (x5 + x0))))))))))));\n"
+            "}\n", true},
+        };
+        for (int i = 0; i < 4; i++)
+        {
+            ScriptExecutable exe = parseScript(cases[i].script);
+            const CompileError &e = lastCompileError();
+            if (cases[i].compiles)
+            {
+                if (!exe.isExeExists())
+                {
+                    printf("       case %d does not compile: %s\n", i, e.message);
+                    ok = false;
+                }
+            }
+            else if (exe.isExeExists() || !e.failed || e.line != 6 ||
+                     strncmp(e.message, "Expression too deep", 19) != 0)
+            {
+                printf("       case %d: %s, line %d (expected the error at line 6)\n", i,
+                       e.failed ? e.message : "compiled", e.failed ? e.line : -1);
+                ok = false;
+            }
+            exe.free();
+        }
+        fflush(stdout);
+        _exit(ok ? 0 : 1);
+    }
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (WIFSIGNALED(status))
+    {
+        failed++;
+        printf("[CRASH] %s (signal %d)\n", name, WTERMSIG(status));
+    }
+    else if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    {
+        passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
 static void runDefineCommentTest()
 {
     const char *name = "#define with a // or /* */ comment after its value";
@@ -4610,6 +4703,7 @@ int main()
     runCharPointerArgumentsTest();
     runNamedBindingParametersTest();
     runDefineCommentTest();
+    runDeepExpressionTest();
     runShaderTest();
     runVectorBuiltinsTest();
     runSwitchErrorsTest();

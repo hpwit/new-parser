@@ -2,6 +2,13 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
+## Unreleased
+
+### Fixed
+
+- An expression nested deeply on the right (`a - (b * (c + (d ...))))`) ran the registers out without a word: each level takes the next register down from `a15`, and past the registers in use the value went over one of them. From 10 levels, a store to an array element (`t[k] = ...`, whose address waits in `a6`) went somewhere else; from 14, a local kept in `a2` read a wrong value afterwards; from 15 the script crashed (`a1`, the stack); from 17 the compile stopped on `Unknown register a-1`. The compile now stops with *Expression too deep for the registers: put part of it in a variable first*, at the statement's line, one level before each of these (and above the registers a function's locals and parameters are kept in). Every script that compiled and ran right before still compiles to the same machine code (the 187 scripts of the repository, the 52 of the games and SolarOS). Tests: `runDeepExpressionTest` (the errors and their lines), `deepest_expressions` (test/fuzz/regressions: the deepest expressions that fit, against C in QEMU).
+- Every store to a global variable read the entry before its type's table of sizes (`v->sizes[-1]`, in `_visitstoreGlobalVariableNode()`), a value it then did not use: harmless so far, but out of bounds, as UBSan reported.
+
 ## 2.4.0 (2026-12-10)
 
 Shaders on the ESP32-S3, a compiler 2.5 times faster on the board for the same machine code, tests on every push, and three fixes.

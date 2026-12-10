@@ -1397,6 +1397,7 @@ Remember `bindStruct(key_event_definition);` before compiling.
 | *\* needs a pointer variable* | Use `x` itself, or declare it `T *x`. |
 | *Structure already defined differently (bindStruct)* | Remove the script's definition, or make it identical. |
 | *Too many fields in the structure* | Split it into two structures. |
+| *Expression too deep for the registers: put part of it in a variable first* | Each level nested on the right (`a - (b * (c + ...))`) takes a register: up to 13 levels fit (9 in a store to an array element, `t[k] = ...`). Compute the innermost part into a local first. |
 
 A function can't return a structure yet: return a field, or write into a structure passed by pointer.
 

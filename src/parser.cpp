@@ -666,6 +666,8 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
         nodeTokenList[i].clear();
     nodeTokenList.clear();
     nodePoolRelease();
+    if (Error.error) // found while generating the code: registersTooFew()
+        return;
     PARSER_PHASE("code generated")
     compileProgress(PROGRESS_GENERATED, "optimizing");
     PARSER_LOG("promote frame slots")
@@ -3212,7 +3214,11 @@ void Parser::parseStatement()
     isPointer = false;
     sav_token.clear();
     Error.error = 0;
-    current_node->addChild(NodeToken(statementNode));
+    // the statement's line, for an error found while generating its code
+    // (an expression too deep for the registers: visitnode.cpp)
+    NodeToken marker(statementNode);
+    marker.stack_pos = current()->line;
+    current_node->addChild(marker);
     //  updateMem();
     if (Match(TokenString))
     {

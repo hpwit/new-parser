@@ -57,7 +57,8 @@ const char *error_messages[]=
     "Expecting while",
     "No arrays of pointers to structures: use an array of structures",
     "A function can't return a structure: give it a pointer to fill",
-    "Shader"
+    "Shader",
+    "Expression too deep for the registers: put part of it in a variable first"
 
 };
 char error_detail[240] = "";
@@ -67,6 +68,8 @@ void display_error(error_message_struct *err){
         printf("%s: %s \n", error_messages[err->error], error_detail);
     else
         printf("%s \n",error_messages[err->error]);
-    if(err->token!=NULL)
+    if (err->token != NULL && err->token->lineref == NULL && err->token->line != 0)
+        printf("line:%3d\n", err->token->line); // found while generating the code
+    else if(err->token!=NULL)
        displayLine (err->token);
 }
