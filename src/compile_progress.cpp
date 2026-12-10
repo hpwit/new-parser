@@ -38,8 +38,17 @@ void compileProgressRange(int from, int to, const char *stage)
     compileProgress(from, stage);
 }
 
+static bool stepsQuiet = false;
+
+void compileProgressQuiet(bool quiet)
+{
+    stepsQuiet = quiet;
+}
+
 void compileProgressStep(uint32_t done, uint32_t total)
 {
+    if (stepsQuiet)
+        return;
     compileProgressPart(rangeFrom, rangeTo, done, total, rangeStage);
 }
 

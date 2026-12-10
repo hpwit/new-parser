@@ -49,3 +49,6 @@ void compileProgressPart(int from, int to, uint32_t done, uint32_t total, const 
 // stands in the whole compile: the caller sets the range, the pass steps.
 void compileProgressRange(int from, int to, const char *stage);
 void compileProgressStep(uint32_t done, uint32_t total);
+// Steps are not reported while on (the optimizer's passes run on each
+// function as the parser reads it: the parse reports its own progress).
+void compileProgressQuiet(bool quiet);

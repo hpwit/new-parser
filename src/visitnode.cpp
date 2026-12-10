@@ -196,6 +196,9 @@ static void emitSafeBoundsCheck(NodeToken *nd, int sizeReg)
 }
 
 Text content, header, footer;
+// One function's code while the optimizer works on it (Parser::optimizeFunction()),
+// then appended to content.
+Text functionText;
 IRBuffer *bufferText; // irContent, irFooter or irAsmFunctions while code is generated
 // __ASM__ functions, kept out of the optimizer: its passes read the code's
 // text and know neither the q registers of the S3's ee.* instructions nor
@@ -2387,14 +2390,14 @@ void _visitprogramNode(NodeToken *nd)
         header.addAfter(" .global @___div(d|d)");
        // header.addAfter("@_stack___div(d|d):");
        // header.addAfter(".bytes 12");
-        content.end();
+        irContent.end();
         for (int i = 0; i < _div_size; i++)
         {
             // Use the const char* overload -- it mallocs its own copy
             // before storing it, unlike addAfter(char*), which takes
             // ownership of (and may later free()) whatever pointer it's
             // given. _div[i] points into static, non-heap storage.
-            content.addAfter(_div[i]);
+            irContent.addAfter(_div[i]);
         }
     }
 }

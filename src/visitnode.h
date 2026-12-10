@@ -60,7 +60,7 @@ void translateType(varTypeEnum to, varTypeEnum from, int regnum);
 char * _numToBytes(uint32_t __num);
 extern Stack<int> register_numr ;
 extern Stack<int> register_numl;
-extern Text content,header,footer;
+extern Text content,header,footer,functionText;
 extern IRBuffer *bufferText;
 extern Text asmFunctions;
 void appendAsmFunctions(Text *text);

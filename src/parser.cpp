@@ -593,8 +593,56 @@ static Script *progressScript = NULL;
 // 100 for a check (checkScript()), which stops there
 static int parsedEnd = PROGRESS_PARSED;
 
+// The optimizer, on one function's code (functionText, irContent's lines):
+// its passes are the same and in the same order as when they ran once over
+// the whole program, and give the same code -- none looks beyond a function
+// (test/corpus/compare.py). `front`: the passes before the float division's
+// code is added (it is optimized by the others only); then the lines go to
+// the end of content. A function is optimized as soon as it is generated,
+// while its records are alive: what lets the passes read them (the struct
+// IR's stage 3, docs/struct_ir_plan.md).
+static bool checkingOnly = false; // checkScript(): no code is kept
+
+static void optimizeFunction(bool front, bool back)
+{
+    if (checkingOnly)
+    {
+        irContent.clear();
+        functionText.clear();
+        return;
+    }
+    irContent.flush();
+    Text *t = &functionText;
+    compileProgressQuiet(true);
+    if (front)
+    {
+        promoteFrameSlots(t);
+        optimize(t);
+        removeBlankLines(t);
+        optimizeSpeed(t);
+        removeBlankLines(t);
+    }
+    if (back)
+    {
+        preserveAcrossCalls(t);
+        allocateLoopRegisters(t);
+        foldAddressScales(t);
+        removeBlankLines(t);
+        lowerSignedByteLoads(t);
+        scheduleLoadUse(t);
+        zeroOverheadLoops(t);
+        removeBlankLines(t);
+    }
+    compileProgressQuiet(false);
+    content.end();
+    for (int i = 0; i < t->size(); i++)
+        content.addAfter(strdup(t->getText(i)));
+    t->clear();
+}
+
 void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
 {
+    checkingOnly = checkOnly;
     // Always-available built-ins (printf/printfln -- see
     // runtime_functions.h) need to be registered before parseProgram()
     // below has any chance of resolving a call to one of them.
@@ -652,7 +700,7 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     buildParents(&program);
     PARSER_LOG("visit parents")
     program.visitNode();
-    irContent.flush();
+    optimizeFunction(true, true); // ___div's, when a script divides floats
     irFooter.flush();
     irAsmFunctions.flush();
     // The syntax tree is not read again once the code is generated, and on
@@ -673,46 +721,13 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
         return;
     PARSER_PHASE("code generated")
     compileProgress(PROGRESS_GENERATED, "optimizing");
-    PARSER_LOG("promote frame slots")
-    promoteFrameSlots(&content);
+    // the functions are optimized already: optimizeFunction()
     compileProgressRange(PROGRESS_GENERATED, PROGRESS_OPTIMIZE1, "optimizing");
-    PARSER_LOG("optimize")
-    optimize(&content);
-    removeBlankLines(&content);
-    // A second optimize() invocation used to run here, on the theory that
-    // blanked-out lines from the first pass being physically gone could
-    // unlock further folds Pass 1's "is the immediately preceding
-    // instruction a reload of this same register"-style checks had no way
-    // to see yet. Dropped: Pass 4's register-copy-propagation running a
-    // second time, on this already-compacted buffer, is what let it blank
-    // a register's only defining line as soon as it folded one later read
-    // into a different instruction, without checking whether the
-    // register was read again further down (confirmed against a real
-    // script: alloc()'s return value stored in a2, silently dropped after
-    // printfln() folded the first of several later reads, corrupting
-    // every subsequent one). A single optimize() pass never reaches this
-    // state, at the cost of leaving a few extra peephole wins on the
-    // table that only the second pass could see.
     compileProgressRange(PROGRESS_OPTIMIZE1, PROGRESS_OPTIMIZE2, "optimizing");
-    PARSER_LOG("optimize speed")
-    optimizeSpeed(&content);
-    removeBlankLines(&content);
-    appendFfloatDivision(&content); // hand-written: after the optimizer
+    appendFfloatDivision(&functionText); // hand-written: after the first passes
+    optimizeFunction(false, true);
     compileProgressRange(PROGRESS_OPTIMIZE2, PROGRESS_OPTIMIZE3, "optimizing");
-    PARSER_LOG("preserve across calls")
-    preserveAcrossCalls(&content);
     compileProgressRange(PROGRESS_OPTIMIZE3, PROGRESS_OPTIMIZED, "optimizing");
-    PARSER_LOG("loop registers")
-    allocateLoopRegisters(&content);
-    PARSER_LOG("fold address scales")
-    foldAddressScales(&content);
-    removeBlankLines(&content);
-    lowerSignedByteLoads(&content);
-    PARSER_LOG("schedule loads")
-    scheduleLoadUse(&content);
-    PARSER_LOG("zero-overhead loops")
-    zeroOverheadLoops(&content);
-    removeBlankLines(&content);
     appendAsmFunctions(&content); // hand-written: never optimized
     // Global initializers run as one more function, @__footer.
     compileProgressRange(PROGRESS_OPTIMIZED, PROGRESS_OPTIMIZED, "optimizing");
@@ -4323,7 +4338,7 @@ if (!isStructFunction and !isExtra)
             buildParents(current_node);
 
             current_node->visitNode();
-            irContent.flush(); // the function's code, into content
+            optimizeFunction(true, true); // the function's code, into content
             current_node->clear();
             current_cntx->clear();
             _node_token_stack.clear();
@@ -5809,6 +5824,7 @@ void Parser::clean()
     irContent.clear();
     irFooter.clear();
     irAsmFunctions.clear();
+    functionText.clear();
     asmFunctions.clear(); // a failed compile's __ASM__ bodies
     resetLoopVectorize();
     shaderReset();

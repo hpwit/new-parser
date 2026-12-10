@@ -635,5 +635,5 @@ void IRBuffer::flush()
     releaseNames();
 }
 
-extern Text content, footer, asmFunctions; // visitnode.cpp
-IRBuffer irContent(&content), irFooter(&footer), irAsmFunctions(&asmFunctions);
+extern Text functionText, footer, asmFunctions; // visitnode.cpp
+IRBuffer irContent(&functionText), irFooter(&footer), irAsmFunctions(&asmFunctions);

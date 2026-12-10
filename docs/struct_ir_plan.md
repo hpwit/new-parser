@@ -87,9 +87,19 @@ shares the third's slot. Over the repository's scripts: 29102 lines from
 (`call8  @___div(d|d)`, two spaces), of 89605. Same bytes, same heap peak;
 compile +3-9% on a computer (a decode and a print more per line, until
 stages 3-4 drop the optimizer's and the assembler's reading of the text).
-Still to do in stage 2: the generator's own peepholes that read the last
-line back as text (`scalePointerOffset()`, the `movi` folded into an
-`addi`...) can compare the record's fields instead.
+The generator's own folds (a constant's `movi` folded into an `addi`, a
+shift, a multiply, a division) ask `currentMovi()` instead of reading the
+last line as text; `emit()` builds the same record a decoded line has.
+
+Stage 3 started: the optimizer runs on each function as soon as it is
+generated (`optimizeFunction()` in parser.cpp: irContent flushes into
+`functionText`, the passes run on it in the same order, the lines go to
+the end of content), instead of once over the whole program. Same bytes
+for every script: no pass looks beyond a function. The heap peak of the
+memory budget test drops from 260192 to 243808 B (the passes' tables are
+a function's size). For now each line is pooled twice (functionText, then
+content): +15-24% compile time on a computer, until the passes read the
+records and the buffer flushes straight into content.
 
 1. **The emitter API.** `emit(op, a, b, c)` / `emitLabel(nameref)` on a new
    `IRBuffer`, plus `emitText(line)` which parses one line with the current
