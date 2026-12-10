@@ -180,6 +180,11 @@ int addTextNoDelete(char* str);
     Stack<int> sp;
     vect<char *> _texts;
 
+    // Raised by every change to the lines (their text, number or order):
+    // equal values mean the same lines, so what was worked out from them
+    // still holds (the optimizer's flow, buildFlow()). Never goes back.
+    uint32_t version = 0;
+
 private:
     // The line pool: every string a slot of _texts points at is owned by
     // this open-addressing hash (content -> one canonical copy), with a

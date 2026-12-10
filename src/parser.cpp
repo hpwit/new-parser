@@ -710,6 +710,7 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     PARSER_LOG("zero-overhead loops")
     zeroOverheadLoops(&content);
     removeBlankLines(&content);
+    releaseFlowCache();
     appendAsmFunctions(&content); // hand-written: never optimized
     // Global initializers run as one more function, @__footer.
     compileProgressRange(PROGRESS_OPTIMIZED, PROGRESS_OPTIMIZED, "optimizing");

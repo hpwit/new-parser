@@ -7,6 +7,7 @@ What changed, newest first. The [README](README.md) documents the library as it 
 ### Faster
 
 - **The optimizer finds the registers live across each call in one sweep** of the function, from the bottom, instead of a scan from each call to the end of the function (calls times lines). GT 32 compiles 7% faster on a computer, for the same machine code: the 187 scripts of the repository (test/corpus/compare.py), and every call of the repository's, the games' and SolarOS's scripts checked against the old scan with `-DIR_VERIFY`.
+- **A function's flow is built again only when its lines changed.** The optimizer's passes asked for it 3673 times for GT 32 (661105 lines walked: decoded, labels indexed, liveness to a fixed point), mostly of lines nothing had changed since; `Text::version` now tells, and the last flow is reused: 1602 built. GT 32 compiles 5% faster again on a computer, for the same machine code (`-DIR_VERIFY` rebuilds every reused flow and compares it).
 
 ### Fixed
 

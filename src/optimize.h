@@ -12,6 +12,8 @@
 // eight times per loop level. A function whose frame address is used any
 // other way (a local array or struct) is left as it is.
 void promoteFrameSlots(Text *text);
+// Frees the optimizer's kept flow (buildFlow()): at the end of each function.
+void releaseFlowCache();
 // On by default. Test harnesses that read a local's result straight from
 // its frame slot turn it off, since a promoted local is never stored there.
 extern bool promoteFrameSlotsEnabled;

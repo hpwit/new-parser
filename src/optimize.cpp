@@ -2320,7 +2320,7 @@ static const char *branchTarget(const char *line)
 // Fills `f` for the lines start..end-1. False (nothing allocated) when a
 // branch leaves the function or the function jumps or calls through a
 // register: its control flow is then not all in view.
-static bool buildFlow(Text *text, int start, int end, LineFlow *f)
+static bool buildFlowFresh(Text *text, int start, int end, LineFlow *f)
 {
     int n = end - start;
     f->n = n;
@@ -2402,6 +2402,90 @@ static bool buildFlow(Text *text, int start, int end, LineFlow *f)
         }
     }
     return true;
+}
+
+// The last flow built, kept while its lines are unchanged: the passes ask
+// for a function's flow again and again (GT 32: 3673 times for its 15343
+// lines), most often of lines nothing changed since -- a tidy round that
+// found nothing, then the hoisting's first look. Text::version says whether
+// they changed. Each caller gets its own copy: some mark lines in theirs.
+static struct
+{
+    Text *text = NULL;
+    uint32_t version = 0;
+    int start = 0, end = 0;
+    bool ok = false;
+    LineFlow f = {NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+} flowCache;
+
+static bool copyFlow(const LineFlow *from, LineFlow *to)
+{
+    int n = from->n;
+    int m = n > 0 ? n : 1;
+    to->n = n;
+    to->line = (const char **)malloc(sizeof(char *) * m);
+    to->target = (int *)malloc(sizeof(int) * m);
+    to->falls = (bool *)malloc(sizeof(bool) * m);
+    to->use = (uint32_t *)malloc(sizeof(uint32_t) * 4 * m);
+    if (to->line == NULL || to->target == NULL || to->falls == NULL || to->use == NULL)
+    {
+        freeFlow(to);
+        return false;
+    }
+    to->def = to->use + n;
+    to->liveIn = to->def + n;
+    to->liveOut = to->liveIn + n;
+    memcpy(to->line, from->line, sizeof(char *) * n);
+    memcpy(to->target, from->target, sizeof(int) * n);
+    memcpy(to->falls, from->falls, sizeof(bool) * n);
+    memcpy(to->use, from->use, sizeof(uint32_t) * 4 * n);
+    return true;
+}
+
+void releaseFlowCache()
+{
+    if (flowCache.ok)
+        freeFlow(&flowCache.f);
+    flowCache.text = NULL;
+    flowCache.ok = false;
+}
+
+static bool buildFlow(Text *text, int start, int end, LineFlow *f)
+{
+    if (flowCache.text == text && flowCache.version == text->version && flowCache.start == start &&
+        flowCache.end == end)
+    {
+        if (!flowCache.ok)
+            return false;
+#ifdef IR_VERIFY
+        LineFlow g;
+        bool fresh = buildFlowFresh(text, start, end, &g);
+        bool same = fresh && g.n == flowCache.f.n;
+        for (int i = 0; same && i < g.n; i++)
+            same = g.line[i] == flowCache.f.line[i] && g.target[i] == flowCache.f.target[i] &&
+                   g.falls[i] == flowCache.f.falls[i] && g.use[i] == flowCache.f.use[i] &&
+                   g.def[i] == flowCache.f.def[i] && g.liveIn[i] == flowCache.f.liveIn[i] &&
+                   g.liveOut[i] == flowCache.f.liveOut[i];
+        if (fresh)
+            freeFlow(&g);
+        if (!same)
+        {
+            fprintf(stderr, "IR_VERIFY: a kept flow differs from a fresh one\n");
+            abort();
+        }
+#endif
+        return copyFlow(&flowCache.f, f);
+    }
+    releaseFlowCache();
+    bool ok = buildFlowFresh(text, start, end, f);
+    flowCache.text = text;
+    flowCache.version = text->version;
+    flowCache.start = start;
+    flowCache.end = end;
+    flowCache.ok = ok && copyFlow(f, &flowCache.f);
+    if (ok && !flowCache.ok)
+        flowCache.text = NULL; // no copy kept: built again next time
+    return ok;
 }
 
 // Whether `reg` (a3..a15) can hold a value of ours over lines lo..hi:

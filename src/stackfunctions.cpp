@@ -152,6 +152,7 @@
     }
     int Text::addText(char *str, uint16_t si)
     {
+        version++; // see Text::version
         // NOT pooled: si bytes may be binary (.bytes payloads hold NULs),
         // and the pool hashes and compares as C strings. poolRelease()
         // recognises such a raw copy (no entry holds its pointer) and
@@ -182,12 +183,14 @@
     }
     int Text::addTextNoDelete(char *str)
     {
+        version++; // see Text::version
         return addText(str);
     }
     // the line itself deduplicated: the slot its content first got (the
     // tokenizer's string table), a new one otherwise
     int Text::addText(char *str)
     {
+        version++; // see Text::version
         char *p = poolAcquire(str);
         // the slot recorded for this content, when it still holds it --
         // pop() (the tokenizer's #define path) can have taken it away
@@ -205,6 +208,7 @@
     }
     void Text::addAfter(int pos, char * s)
     {
+        version++; // see Text::version
         _beforeFirst = false;
         // "After line -1" is the very start of the buffer -- what a saved
         // position means when it was taken while the buffer was still
@@ -235,6 +239,7 @@
 
     void Text::addBefore(int pos, char * s)
     {
+        version++; // see Text::version
         _beforeFirst = false;
         _it = getChildAtPos(pos-1);
         // printf(" on recupere %d:%s\n",pos,(*__it).c_str());
@@ -255,6 +260,7 @@
    }
     void Text::addAfter(char *str)
     {
+        version++; // see Text::version
         char *m = poolAcquire(str);
         if (_beforeFirst)
         {
@@ -288,6 +294,7 @@
     }
     void Text::blankCurrent()
     {
+        version++; // see Text::version
         int idx2 = currentPos();
         if (idx2 < 0 || idx2 >= _texts.size())
             return;
@@ -316,6 +323,7 @@
     }
     void Text::pop_front()
     {
+        version++; // see Text::version
         if (_texts.size() > 0)
         {
             poolRelease(_texts.front());
@@ -344,6 +352,7 @@
     }
     void Text::addBefore(char *s)
     {
+        version++; // see Text::version
         _it = _texts.insertBefore(_it, poolAcquire(s));
         _it++;
         position++;
@@ -358,6 +367,7 @@
 
     void Text::replaceText(int pos, char * str)
     {
+        version++; // see Text::version
         if (pos >= 0 and pos < size())
         {
             // Look up a pooled duplicate and check reuse before freeing
@@ -378,6 +388,7 @@
     }
     void Text::eraseLine(int pos)
     {
+        version++; // see Text::version
         if (pos < 0 || pos >= size())
             return;
         poolRelease(_texts.get(pos));
@@ -385,6 +396,7 @@
     }
     void Text::releaseLine(int pos)
     {
+        version++; // see Text::version
         if (pos < 0 || pos >= size())
             return;
         poolRelease(_texts.get(pos));
@@ -392,6 +404,7 @@
     }
     int Text::compactLines(int from, int to)
     {
+        version++; // see Text::version
         if (from < 0)
             from = 0;
         if (to > size())
@@ -443,6 +456,7 @@
     }
     void Text::clear()
     {
+        version++; // see Text::version
         _beforeFirst = false;
         // the raw slots first (addText(str, si)'s binary payloads: no
         // pool entry holds their pointer), while the pooled strings are
@@ -500,6 +514,7 @@
     }
     void Text::pop()
     {
+        version++; // see Text::version
         if (size() > 0)
         {
             poolRelease(_texts.back());
