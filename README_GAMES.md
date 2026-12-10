@@ -20,6 +20,7 @@ The games written with ESPLiveScript 2 to show what its compiler can do with who
 * [Wickwire: a 3D platform game, rendered by the script](#wickwire-a-3d-platform-game-rendered-by-the-script)
 * [Driftwing: a flying game over a voxel world](#driftwing-a-flying-game-over-a-voxel-world)
 * [GT 32: a city to drive and walk through](#gt-32-a-city-to-drive-and-walk-through)
+* [Tramway: Old Town, a city of trams and gabled houses](#tramway-old-town-a-city-of-trams-and-gabled-houses)
 * [Game Boy: an emulator of the first Game Boy](#game-boy-an-emulator-of-the-first-game-boy)
 
 ## On the ESP32-S3-Touch-LCD-7
@@ -568,6 +569,22 @@ Ram a car at speed or run someone over (it pays $50, but it is noticed) and you 
 ### Day and night
 
 A day lasts twelve minutes, from four in the afternoon. The sky turns orange and pink at dusk, then dark: the stars come out, windows light up, the street lamps throw pools of light on the road, and your headlights show the way.
+
+## Tramway: Old Town, a city of trams and gabled houses
+
+[matouch/Tramway](examples/matouch/Tramway) is a city sandbox in the manner of GT 32, for the MaTouch 7" board, in one script of 4,600 lines. The town is the old centre of a northern European city in autumn: rows of gabled houses with shop fronts, cobbled streets, trams on their rails, a market, and a belfry over the great square. Drive a hot hatch or walk, among city cars, vans, scooters, four two-car trams and people; the police and a wanted level, missions, day and night, and a round minimap with the tramway on it.
+
+<img src="examples/matouch/Tramway/tramway.gif" width="400" alt="Tramway: a drive through the old town, from the afternoon into the night">
+
+| | |
+| --- | --- |
+| <img src="examples/matouch/Tramway/tramway_title.png" width="400" alt="The title screen"> | <img src="examples/matouch/Tramway/tramway_drive.png" width="400" alt="Driving up a street of shops"> |
+| <img src="examples/matouch/Tramway/tramway_tram.png" width="400" alt="Behind a tram on the tramway"> | <img src="examples/matouch/Tramway/tramway_belfry.png" width="400" alt="The great square, the cloth hall and its belfry"> |
+| <img src="examples/matouch/Tramway/tramway_square.png" width="400" alt="On foot at the market"> | <img src="examples/matouch/Tramway/tramway_night.png" width="400" alt="Night"> |
+
+What changes against GT 32 is what is drawn: polygon meshes instead of boxes (the hatch has 220 faces, a person about 100), each model's faces drawn in an order stored in the art file for 96 directions of the camera, so nothing is sorted while the game runs; streets of houses each with its floors, windows, shop front and gable; cobbles cast on the road near the camera. The sketch is GT 32's, with the same seven bindings and keys; the board settings and libraries are the same too (PSRAM, the modified `Bus_RGB`, a USB keyboard). Keys: up and down then Enter on the title, the arrows (or Z Q S D) drive or walk, Space brakes, Enter gets in or out, V changes the view, T moves the clock three hours on.
+
+The pictures come from the script compiled as C on a computer (its `tools/check_ref.py`), and the library's compiler compiles the script (54,808 bytes of code, 475,116 of data), but **it has not run on a board yet**: the frame rate and the time to compile there are not known. Its [README](examples/matouch/Tramway/README.md) has the checksums a board built with `RUN_TOUR=1` must print, and the constants that trade detail for speed.
 
 ## Game Boy: an emulator of the first Game Boy
 

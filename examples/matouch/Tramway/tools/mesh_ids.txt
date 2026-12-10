@@ -1,0 +1,20 @@
+#define M_HATCH 0
+#define M_VAN 3
+#define M_TRAM 6
+#define M_SCOOTER 9
+#define M_MAN 12
+#define M_WOMAN 15
+#define M_TREE 18
+#define M_LAMP 21
+#define M_TLIGHT 24
+#define M_STALL 25
+#define M_TABLE 28
+#define M_BENCH 31
+#define M_FOUNTAIN 33
+#define M_STOP 35
+#define M_BUNTING 38
+#define M_POLES 40
+#define M_BELFRY 41
+#define M_MARKER 44
+#define M_COUNT 45
+// vertices in all: 4163 (largest model 540), faces in all: 2179
