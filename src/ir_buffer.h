@@ -19,14 +19,38 @@
 #include <stdint.h>
 #include "stackfunctions.h"
 
-// op of a line of text (not an asmInstruction)
+// A line is one of:
+// - emit()'s: op an asmInstruction, its format filled with nops numbers
+//   (flags IR_FORMAT);
+// - an instruction decoded from its text (flags 0): op an index in
+//   irMnemonics (ir_mnemonics.h), nops operands, each an `a` or `f`
+//   register, a number, or a name (an index in the buffer's names), its
+//   kind in two bits of flags (irKind());
+//   With four operands (extui's), the last two are numbers from 0 to
+//   65535, both in v[2] (nops 4);
+// - a label (IR_OP_LABEL): v[0] its name;
+// - a blanked line (IR_OP_BLANK), printed " ";
+// - a line of text (IR_OP_TEXT): anything else, or a line that would not
+//   print back the same (spaces, a comment, a fourth operand...).
 #define IR_OP_TEXT 0xFFFF
+#define IR_OP_LABEL 0xFFFE
+#define IR_OP_BLANK 0xFFFD
+
+#define IR_FORMAT 1
+enum IROperandKind
+{
+    IR_REG_A,
+    IR_REG_F,
+    IR_NUMBER,
+    IR_NAME,
+};
+inline int irKind(uint8_t flags, int i) { return (flags >> (1 + 2 * i)) & 3; }
 
 struct IRInstr
 {
-    uint16_t op;   // an asmInstruction, or IR_OP_TEXT
-    uint8_t nops;  // the numbers its format takes (emit())
-    uint8_t flags; // none yet
+    uint16_t op;
+    uint8_t nops;
+    uint8_t flags;
     union
     {
         int32_t v[3];
@@ -86,7 +110,14 @@ private:
     Text *_dest;
     char _print[160];
 
-    IRInstr textLine(char *s); // s owned, pooled in _dest
+    // the names of the lines: pooled in _dest, given back by flush()/clear()
+    char **_names = nullptr;
+    int _nnames = 0, _capNames = 0;
+    int addName(const char *s, int n);
+    void releaseNames();
+
+    IRInstr textLine(char *s); // s owned: a record when it prints back the same, else pooled in _dest
+    bool decode(const char *s, IRInstr *l);
     void emitN(int op, int nops, int a, int b, int c);
     void addLine(const IRInstr &l);
     int insertAt(int at, const IRInstr &l); // returns at

@@ -5,6 +5,7 @@
 #include <assert.h>
 #include "parser_enum.h"
 #include "string_constants.h"
+#include "ir_mnemonics.h"
 
 // Each method is Text's (stackfunctions.cpp) with an index for its
 // iterator: _it == _size where Text's points at end().
@@ -17,9 +18,184 @@ IRBuffer::~IRBuffer()
     ::free(_lines);
 }
 
+static int mnemonicIndex(const char *s, int n)
+{
+    int lo = 0, hi = IR_MNEMONICS - 1;
+    while (lo <= hi)
+    {
+        int mid = (lo + hi) / 2;
+        int c = strncmp(irMnemonics[mid], s, n);
+        if (c == 0 && irMnemonics[mid][n] != 0)
+            c = 1; // longer than s
+        if (c == 0)
+            return mid;
+        if (c < 0)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return -1;
+}
+
+int IRBuffer::addName(const char *s, int n)
+{
+    if (_nnames == _capNames)
+    {
+        int cap = _capNames ? _capNames * 2 : 32;
+        char **m = (char **)realloc(_names, sizeof(char *) * cap);
+        assert(m != NULL);
+        _names = m;
+        _capNames = cap;
+    }
+    char *c = (char *)malloc(n + 1);
+    assert(c != NULL);
+    memcpy(c, s, n);
+    c[n] = 0;
+    _names[_nnames] = _dest->acquire(c);
+    return _nnames++;
+}
+
+void IRBuffer::releaseNames()
+{
+    for (int i = 0; i < _nnames; i++)
+        _dest->release(_names[i]);
+    ::free(_names);
+    _names = nullptr;
+    _nnames = _capNames = 0;
+}
+
+// a0..a15 / f0..f15 spelled as printed; -1 otherwise
+static int registerNumber(const char *s, int n)
+{
+    if (n < 2 || n > 3)
+        return -1;
+    int v = 0;
+    for (int i = 1; i < n; i++)
+    {
+        if (s[i] < '0' || s[i] > '9')
+            return -1;
+        v = v * 10 + (s[i] - '0');
+    }
+    return v <= 15 ? v : -1;
+}
+
+// a number as %d prints it; false otherwise
+static bool number(const char *s, int n, int32_t *out)
+{
+    int i = s[0] == '-' ? 1 : 0;
+    if (i == n || n - i > 10)
+        return false;
+    int64_t v = 0;
+    for (int k = i; k < n; k++)
+    {
+        if (s[k] < '0' || s[k] > '9')
+            return false;
+        v = v * 10 + (s[k] - '0');
+    }
+    if (i)
+        v = -v;
+    if (v < INT32_MIN || v > INT32_MAX)
+        return false;
+    *out = (int32_t)v;
+    return true;
+}
+
+// The record of a line, when it has one: a label, or a known mnemonic and
+// at most three operands. Whether it prints back the same is textLine()'s
+// to check.
+bool IRBuffer::decode(const char *s, IRInstr *l)
+{
+    int len = (int)strlen(s);
+    if (strcmp(s, " ") == 0)
+    {
+        l->op = IR_OP_BLANK;
+        l->nops = 0;
+        l->flags = 0;
+        return true;
+    }
+    if (len == 0 || len > 150 || s[0] == ' ')
+        return false;
+    for (int i = 0; i < len; i++)
+        if (s[i] == '\n' || s[i] == '\t')
+            return false;
+    l->flags = 0;
+    l->nops = 0;
+    l->v[0] = l->v[1] = l->v[2] = 0;
+    if (s[len - 1] == ':')
+    {
+        for (int i = 0; i < len; i++)
+            if (s[i] == ' ' || s[i] == ',')
+                return false;
+        l->op = IR_OP_LABEL;
+        l->v[0] = addName(s, len - 1);
+        return true;
+    }
+    const char *sp = strchr(s, ' ');
+    int m = sp ? (int)(sp - s) : len;
+    int op = mnemonicIndex(s, m);
+    if (op < 0)
+        return false;
+    l->op = (uint16_t)op;
+    if (sp == NULL)
+        return true;
+    const char *p = sp + 1;
+    while (true)
+    {
+        const char *e = strchr(p, ',');
+        int n = e ? (int)(e - p) : (int)(s + len - p);
+        if (n == 0 || memchr(p, ' ', n) != NULL)
+            return false;
+        int k = l->nops;
+        int32_t v;
+        if (k == 3)
+        {
+            // a fourth, the last: a number, packed with the third
+            if (e != NULL || !number(p, n, &v) || v < 0 || v > 0xFFFF || irKind(l->flags, 2) != IR_NUMBER ||
+                l->v[2] < 0 || l->v[2] > 0xFFFF)
+                return false;
+            l->v[2] = (l->v[2] << 16) | v;
+            l->nops = 4;
+            return true;
+        }
+        int r = (p[0] == 'a' || p[0] == 'f') ? registerNumber(p, n) : -1;
+        if (r >= 0)
+        {
+            l->v[k] = r;
+            l->flags |= (p[0] == 'a' ? IR_REG_A : IR_REG_F) << (1 + 2 * k);
+        }
+        else if (number(p, n, &v))
+        {
+            l->v[k] = v;
+            l->flags |= IR_NUMBER << (1 + 2 * k);
+        }
+        else
+        {
+            l->v[k] = addName(p, n);
+            l->flags |= IR_NAME << (1 + 2 * k);
+        }
+        l->nops++;
+        if (e == NULL)
+            return true;
+        p = e + 1;
+    }
+}
+
 IRInstr IRBuffer::textLine(char *s)
 {
     IRInstr l;
+    int names = _nnames;
+    if (decode(s, &l))
+    {
+        char buf[160];
+        if (strcmp(printed(l, buf, sizeof(buf)), s) == 0)
+        {
+            free(s);
+            return l;
+        }
+    }
+    // not one: the names it took given back
+    while (_nnames > names)
+        _dest->release(_names[--_nnames]);
     l.op = IR_OP_TEXT;
     l.nops = 0;
     l.flags = 0;
@@ -60,6 +236,43 @@ char *IRBuffer::printed(const IRInstr &l, char *out, size_t n)
 {
     if (l.op == IR_OP_TEXT)
         return l.text;
+    if (l.op == IR_OP_LABEL)
+    {
+        snprintf(out, n, "%s:", _names[l.v[0]]);
+        return out;
+    }
+    if (l.op == IR_OP_BLANK)
+    {
+        snprintf(out, n, " ");
+        return out;
+    }
+    if (!(l.flags & IR_FORMAT))
+    {
+        int w = snprintf(out, n, "%s", irMnemonics[l.op]);
+        for (int k = 0; k < l.nops && k < 3 && w < (int)n; k++)
+        {
+            const char *sep = k == 0 ? " " : ",";
+            switch (irKind(l.flags, k))
+            {
+            case IR_REG_A:
+                w += snprintf(out + w, n - w, "%sa%d", sep, (int)l.v[k]);
+                break;
+            case IR_REG_F:
+                w += snprintf(out + w, n - w, "%sf%d", sep, (int)l.v[k]);
+                break;
+            case IR_NUMBER:
+                if (k == 2 && l.nops == 4)
+                    w += snprintf(out + w, n - w, ",%d,%d", (int)(l.v[2] >> 16), (int)(l.v[2] & 0xFFFF));
+                else
+                    w += snprintf(out + w, n - w, "%s%d", sep, (int)l.v[k]);
+                break;
+            default:
+                w += snprintf(out + w, n - w, "%s%s", sep, _names[l.v[k]]);
+                break;
+            }
+        }
+        return out;
+    }
     const char *f = asmInstructionsName[l.op];
     switch (l.nops)
     {
@@ -123,7 +336,7 @@ void IRBuffer::emitN(int op, int nops, int a, int b, int c)
     IRInstr l;
     l.op = (uint16_t)op;
     l.nops = (uint8_t)nops;
-    l.flags = 0;
+    l.flags = IR_FORMAT;
     l.v[0] = a;
     l.v[1] = b;
     l.v[2] = c;
@@ -219,9 +432,12 @@ void IRBuffer::blankCurrent()
     int i = currentPos();
     if (i < 0 || i >= _size)
         return;
-    if (_lines[i].op == IR_OP_TEXT && strcmp(_lines[i].text, " ") == 0)
+    if (_lines[i].op == IR_OP_BLANK)
         return;
-    replaceText(i, " ");
+    release(_lines[i]);
+    _lines[i].op = IR_OP_BLANK;
+    _lines[i].nops = 0;
+    _lines[i].flags = 0;
 }
 
 char *IRBuffer::current()
@@ -298,7 +514,13 @@ void IRBuffer::clear()
     position = 0;
     _beforeFirst = false;
     sp.clear();
+    releaseNames();
 }
+
+#ifdef IR_STATS
+// -DIR_STATS: how many lines were records, by shape, and the text ones
+long irStats[4];
+#endif
 
 void IRBuffer::flush()
 {
@@ -306,6 +528,11 @@ void IRBuffer::flush()
     for (int i = 0; i < _size; i++)
     {
         IRInstr &l = _lines[i];
+#ifdef IR_STATS
+        irStats[l.op == IR_OP_TEXT ? 3 : (l.op == IR_OP_LABEL || l.op == IR_OP_BLANK) ? 2 : (l.flags & IR_FORMAT) ? 0 : 1]++;
+        if (l.op == IR_OP_TEXT && getenv("IR_STATS_TEXT"))
+            fprintf(stderr, "TEXT|%s|\n", l.text);
+#endif
         if (l.op == IR_OP_TEXT)
             _dest->appendPooled(l.text); // the use moves to the Text
         else
@@ -322,6 +549,7 @@ void IRBuffer::flush()
     position = 0;
     _beforeFirst = false;
     sp.clear();
+    releaseNames();
 }
 
 extern Text content, footer, asmFunctions; // visitnode.cpp

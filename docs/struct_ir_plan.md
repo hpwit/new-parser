@@ -76,6 +76,21 @@ from the start, so flushing them moves a pointer. 169 of visitnode's
 others (labels, names, `%s`, four operands) are still text. Same bytes for
 every script, same heap peak (260192 B), same compile time.
 
+Stage 2, the named lines: a line written as text is decoded into a record
+when it can be -- a mnemonic of `src/ir_mnemonics.h` (127, every one the
+compiler writes) and up to three operands, each an `a`/`f` register, a
+number or a name (an index in the buffer's names, pooled in its Text); a
+label; a blanked line -- and kept only when the record prints back the
+same characters, so the bytes cannot change. `extui`'s fourth operand
+shares the third's slot. Over the repository's scripts: 29102 lines from
+`emit()`, 49055 decoded, 11422 labels and blanks, 26 left as text
+(`call8  @___div(d|d)`, two spaces), of 89605. Same bytes, same heap peak;
+compile +3-9% on a computer (a decode and a print more per line, until
+stages 3-4 drop the optimizer's and the assembler's reading of the text).
+Still to do in stage 2: the generator's own peepholes that read the last
+line back as text (`scalePointerOffset()`, the `movi` folded into an
+`addi`...) can compare the record's fields instead.
+
 1. **The emitter API.** `emit(op, a, b, c)` / `emitLabel(nameref)` on a new
    `IRBuffer`, plus `emitText(line)` which parses one line with the current
    `parseline()` (inline assembly, the few hand-written blocks like
