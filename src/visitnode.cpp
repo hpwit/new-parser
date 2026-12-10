@@ -5318,10 +5318,73 @@ void _visitbreakNode(NodeToken *nd)
     bufferText->addAfter(string_format("j %s_end", nd->getTargetText()));
 }
 
+// A case's value: the parser stores it as decimal text.
+static int caseValue(NodeToken *c)
+{
+    return (int)strtol(c->getChildPtr(0)->getText(), NULL, 10);
+}
+
+// `value == K` jumps to the case's label: one beqi when K is in the
+// B4CONST table, otherwise K loaded into the next temporary and a beq.
+static void switchCompareEqual(int value, NodeToken *c)
+{
+    int k = caseValue(c);
+    if (isBranchImmediate(k, false))
+    {
+        bufferText->addAfter(string_format(beqi, value, valBranchImmediate(k), c->getTargetText(), ""));
+        return;
+    }
+    register_numl.duplicate();
+    c->getChildPtr(0)->visitNode();
+    register_numl.pop();
+    bufferText->addAfter(string_format(beq, "", value, register_numl.get(), c->getTargetText(), ""));
+}
+
+// From this many cases a switch finds its case by halving the sorted
+// values instead of comparing them one after the other: about
+// 2*log2(n) branches taken in the worst case instead of n.
+#define SWITCH_SEARCH_MIN 8
+
+// The cases sorted[lo..hi], their values increasing: jumps to the one
+// equal to `value`, else to `miss`. A range of 3 or fewer is compared in
+// order; a longer one is split at its middle case K, loaded once for
+// `value < K` (to the lower half, emitted after the upper one) and
+// `value == K`.
+static void switchSearch(int value, NodeToken **sorted, int lo, int hi, const char *miss, const char *name, int *labels)
+{
+    if (hi - lo < 3)
+    {
+        for (int i = lo; i <= hi; i++)
+            switchCompareEqual(value, sorted[i]);
+        bufferText->addAfter(string_format("j %s", miss));
+        return;
+    }
+    int mid = (lo + hi) / 2;
+    NodeToken *c = sorted[mid];
+    int k = caseValue(c);
+    const char *lower = string_format("%s_lt%d", name, (*labels)++);
+    if (isBranchImmediate(k, false))
+    {
+        bufferText->addAfter(string_format(blti, value, valBranchImmediate(k), lower, ""));
+        bufferText->addAfter(string_format(beqi, value, valBranchImmediate(k), c->getTargetText(), ""));
+    }
+    else
+    {
+        register_numl.duplicate();
+        c->getChildPtr(0)->visitNode();
+        register_numl.pop();
+        bufferText->addAfter(string_format(blt, "", value, register_numl.get(), lower, ""));
+        bufferText->addAfter(string_format(beq, "", value, register_numl.get(), c->getTargetText(), ""));
+    }
+    switchSearch(value, sorted, mid + 1, hi, miss, name, labels);
+    bufferText->addAfter(string_format("%s:", lower));
+    switchSearch(value, sorted, lo, mid - 1, miss, name, labels);
+}
+
 // switch (value) { case K: ... }: the value is evaluated once, compared
-// with each case in order -- one beqi when K is in the B4CONST table,
-// otherwise K loaded into the next temporary and a beq -- and execution
-// jumps to the first match's label, else to default's, else past the end.
+// with each case in order (switchCompareEqual()), or from 8 cases by
+// halving the sorted values (switchSearch()), and execution jumps to the
+// matching case's label, else to default's, else past the end.
 // The body then runs from there like any block: the case labels are just
 // labels in it (_visitcaseNode()), so cases fall through until a break,
 // which jumps to <label>_end (parser.cpp's findForWhile(true)).
@@ -5339,36 +5402,55 @@ void _visitswitchNode(NodeToken *nd)
     int value = register_numl.get();
 
     const char *otherwise = NULL;
-    register_numl.decrease();
+    int cases = 0;
     for (int i = 0; i < body->children_size(); i++)
     {
         NodeToken *c = body->getChildPtr(i);
         if (c->_nodetype != caseNode)
             continue;
         if (c->children_size() == 0)
-        {
             otherwise = c->getTargetText();
-            continue;
-        }
-        const char *label = c->getChildPtr(0)->getText();
-        int k = label == NULL ? 0 : (int)strtol(label, NULL, strchr(label, 'x') || strchr(label, 'X') ? 16 : 10);
-        if (isBranchImmediate(k, false))
-        {
-            bufferText->addAfter(string_format(beqi, value, valBranchImmediate(k), c->getTargetText(), ""));
-        }
         else
+            cases++;
+    }
+    const char *miss = otherwise != NULL ? otherwise : string_format("%s_end", nd->getTargetText());
+
+    register_numl.decrease();
+    if (cases < SWITCH_SEARCH_MIN)
+    {
+        for (int i = 0; i < body->children_size(); i++)
         {
-            register_numl.duplicate();
-            c->getChildPtr(0)->visitNode();
-            register_numl.pop();
-            bufferText->addAfter(string_format(beq, "", value, register_numl.get(), c->getTargetText(), ""));
+            NodeToken *c = body->getChildPtr(i);
+            if (c->_nodetype == caseNode && c->children_size() > 0)
+                switchCompareEqual(value, c);
         }
     }
-    register_numl.increase();
-    if (otherwise != NULL)
-        bufferText->addAfter(string_format("j %s", otherwise));
     else
-        bufferText->addAfter(string_format("j %s_end", nd->getTargetText()));
+    {
+        // sorted by value (the parser rejects duplicates)
+        NodeToken **sorted = (NodeToken **)malloc(cases * sizeof(NodeToken *));
+        int n = 0;
+        for (int i = 0; i < body->children_size(); i++)
+        {
+            NodeToken *c = body->getChildPtr(i);
+            if (c->_nodetype != caseNode || c->children_size() == 0)
+                continue;
+            int k = caseValue(c);
+            int j = n++;
+            while (j > 0 && caseValue(sorted[j - 1]) > k)
+            {
+                sorted[j] = sorted[j - 1];
+                j--;
+            }
+            sorted[j] = c;
+        }
+        int labels = 0;
+        switchSearch(value, sorted, 0, n - 1, miss, nd->getTargetText(), &labels);
+        free(sorted);
+    }
+    register_numl.increase();
+    if (cases < SWITCH_SEARCH_MIN)
+        bufferText->addAfter(string_format("j %s", miss));
 
     body->visitNode();
     bufferText->addAfter(string_format("%s_end:", nd->getTargetText()));
