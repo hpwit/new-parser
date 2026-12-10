@@ -61,6 +61,21 @@ and the assembler reads, and the memory it costs is still there.
 
 ## Staged migration (each stage compiles, tests green, committed)
 
+**Progress (branch `struct-ir-2`):** stage 1 done, stage 2 started.
+`src/ir_buffer.h`: `IRInstr` (16 bytes: `op`, `nops`, three numbers, or a
+pooled line of text) and `IRBuffer`, Text's cursor API copied method by
+method onto an array of them, plus `emit(op, a, b, c)`. visitnode.cpp
+writes into `irContent` / `irFooter` / `irAsmFunctions`; `flush()` prints
+them into `content` / `footer` / `asmFunctions` for the optimizer --
+`irContent` after each function, as the parser generates each function as
+soon as it is read, so only one function's records are alive at a time
+(the memory budget test has ~2 KB of room: a whole script's records next
+to its text would not fit). Text lines are pooled in the destination Text
+from the start, so flushing them moves a pointer. 169 of visitnode's
+`addAfter(string_format(op, ...))` with numbers only are `emit()`; the 228
+others (labels, names, `%s`, four operands) are still text. Same bytes for
+every script, same heap peak (260192 B), same compile time.
+
 1. **The emitter API.** `emit(op, a, b, c)` / `emitLabel(nameref)` on a new
    `IRBuffer`, plus `emitText(line)` which parses one line with the current
    `parseline()` (inline assembly, the few hand-written blocks like

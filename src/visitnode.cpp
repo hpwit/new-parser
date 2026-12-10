@@ -180,22 +180,23 @@ static void emitSafeBoundsCheck(NodeToken *nd, int sizeReg)
 
     int indexReg = register_numl.get();
     bufferText->addAfter(string_format("l32r a%d,@_size_%s", sizeReg, nd->getText()));
-    bufferText->addAfter(string_format(l32i, sizeReg, sizeReg, 0));
+    bufferText->emit(l32i, sizeReg, sizeReg, 0);
     bufferText->addAfter(string_format("bltu a%d,a%d,__test_safe_%d", indexReg, sizeReg, for_if_num2));
     bufferText->addAfter(string_format("l32r a10,@_name_%s", nd->getText()));
-    bufferText->addAfter(string_format(mov, 11, sizeReg));
-    bufferText->addAfter(string_format(mov, 12, indexReg));
+    bufferText->emit(mov, 11, sizeReg);
+    bufferText->emit(mov, 12, indexReg);
     // _handle_ is declared for every script (with or without the
     // prelude), first in the data region; fillHandleWord() fills it.
     bufferText->addAfter("l32r a13,@__handle_");
-    bufferText->addAfter(string_format(l32i, 13, 13, 0));
+    bufferText->emit(l32i, 13, 13, 0);
     bufferText->addAfter(string_format("callExt a8,%s", _safe_error_label));
     bufferText->addAfter("retw.n");
     bufferText->addAfter(string_format("__test_safe_%d:", for_if_num2));
     for_if_num2++;
 }
 
-Text content, header, footer, *bufferText;
+Text content, header, footer;
+IRBuffer *bufferText; // irContent, irFooter or irAsmFunctions while code is generated
 // __ASM__ functions, kept out of the optimizer: its passes read the code's
 // text and know neither the q registers of the S3's ee.* instructions nor
 // that ee.vld.128.ip q0,a2,16 advances a2. Appended after the last pass
@@ -307,19 +308,19 @@ static void emitAddImmediate(int dst, int src, int value)
 {
     if (value >= -128 && value <= 127)
     {
-        bufferText->addAfter(string_format(addi, dst, src, value));
+        bufferText->emit(addi, dst, src, value);
         return;
     }
     if (dst != src && value >= -2048 && value <= 2047)
     {
-        bufferText->addAfter(string_format(movi, dst, value));
+        bufferText->emit(movi, dst, value);
         bufferText->addAfter(string_format("add a%d,a%d,a%d", dst, src, dst));
         return;
     }
-    bufferText->addAfter(string_format(addi, dst, src, value > 0 ? 127 : -128));
+    bufferText->emit(addi, dst, src, value > 0 ? 127 : -128);
     for (value -= value > 0 ? 127 : -128; value > 127 || value < -128; value -= value > 0 ? 127 : -128)
-        bufferText->addAfter(string_format(addi, dst, dst, value > 0 ? 127 : -128));
-    bufferText->addAfter(string_format(addi, dst, dst, value));
+        bufferText->emit(addi, dst, dst, value > 0 ? 127 : -128);
+    bufferText->emit(addi, dst, dst, value);
 }
 
 // Loads v into register_numl.get() the way _visitnumberNode() loads an
@@ -331,13 +332,13 @@ static void emitIntConstant(int32_t v)
         shift++;
     if (v >= -2048 && v <= 2047)
     {
-        bufferText->addAfter(string_format(movi, register_numl.get(), v));
+        bufferText->emit(movi, register_numl.get(), v);
     }
     else if ((v >> shift) >= -2048 && (v >> shift) <= 2047)
     {
         // m << s with m in movi's range (4.0, 0.5, -1.5...): two
         // instructions and no memory access, instead of l32r + l32i.
-        bufferText->addAfter(string_format(movi, register_numl.get(), v >> shift));
+        bufferText->emit(movi, register_numl.get(), v >> shift);
         bufferText->addAfter(string_format("slli a%d,a%d,%d", register_numl.get(), register_numl.get(), shift));
     }
     else
@@ -345,7 +346,7 @@ static void emitIntConstant(int32_t v)
         header.addAfter(string_format("@_%s_%d:", "local_var", local_var_num));
         header.addAfter(_numToBytes((uint32_t)v));
         bufferText->addAfter(string_format("l32r a%d,@_%s_%d", 9, "local_var", local_var_num));
-        bufferText->addAfter(string_format(l32i, register_numl.get(), 9, 0));
+        bufferText->emit(l32i, register_numl.get(), 9, 0);
         local_var_num++;
     }
     bufferText->sp.push(bufferText->get());
@@ -618,7 +619,7 @@ void _visitnumberNode(NodeToken *nd)
             header.addAfter(_numToBytes(__num));
             // point_regnum++;
             bufferText->addAfter(string_format("l32r a%d,@_%s_%d", 9, "local_var", local_var_num)); // YBA 25-02-2025
-            bufferText->addAfter(string_format(lsi, register_numl.get(), 9, 0));                    // YBA 25-02-2025
+            bufferText->emit(lsi, register_numl.get(), 9, 0);                    // YBA 25-02-2025
             bufferText->sp.push(bufferText->get());
             // point_regnum--;
             local_var_num++;
@@ -654,7 +655,7 @@ void _visitnumberNode(NodeToken *nd)
                 // point_regnum++;
                 header.addAfter(_numToBytes(__num));
                 bufferText->addAfter(string_format("l32r a%d,@_%s_%d", 9, "local_var", local_var_num)); // YBA 25-02-2025
-                bufferText->addAfter(string_format(l32i, register_numl.get(), 9, 0));                   // YBA 25-02-2025
+                bufferText->emit(l32i, register_numl.get(), 9, 0);                   // YBA 25-02-2025
                 bufferText->sp.push(bufferText->get());
                 // point_regnum--;
                 local_var_num++;
@@ -662,7 +663,7 @@ void _visitnumberNode(NodeToken *nd)
             }
             else
             {
-                bufferText->addAfter(string_format(movi, register_numl.get(), __num)); // nd->_token->text.c_str()));
+                bufferText->emit(movi, register_numl.get(), __num); // nd->_token->text.c_str()));
                 bufferText->sp.push(bufferText->get());
                 register_numl.decrease();
             }
@@ -698,7 +699,7 @@ void _visitnumberNode(NodeToken *nd)
                 header.addAfter(_numToBytes(__num));
                 // point_regnum++;
                 bufferText->addAfter(string_format("l32r a%d,@_%s_%d", 9, "local_var", local_var_num)); // YBA 25-02-1975
-                bufferText->addAfter(string_format(l32i, register_numl.get(), 9, 0));                   // YBA 25-02-1975
+                bufferText->emit(l32i, register_numl.get(), 9, 0);                   // YBA 25-02-1975
                 bufferText->sp.push(bufferText->get());
                 // point_regnum--;
                 local_var_num++;
@@ -707,7 +708,7 @@ void _visitnumberNode(NodeToken *nd)
             else
             {
                 // printf("Pour %s\n",bufferText->current().c_str());
-                bufferText->addAfter(string_format(movi, register_numl.get(), __num)); // nd->_token->text.c_str()));
+                bufferText->emit(movi, register_numl.get(), __num); // nd->_token->text.c_str()));
                                                                                        // printf("on a %s\n",bufferText->current().c_str());
                 bufferText->sp.push(bufferText->get());
                 register_numl.decrease();
@@ -957,9 +958,9 @@ void _visitunitaryOpNode(NodeToken *nd)
 
         nd->getChildPtr(0)->visitNode();
         register_numl.pop();
-        bufferText->addAfter(string_format(movi, 7, 0)); //"movi a7,0");
+        bufferText->emit(movi, 7, 0); //"movi a7,0");
         bufferText->addAfter(string_format("bnez a%d,label_not_%d", register_numl.get(), for_if_num2));
-        bufferText->addAfter(string_format(movi, 7, 1)); //"movi a7,1");
+        bufferText->emit(movi, 7, 1); //"movi a7,1");
         bufferText->addAfter(string_format("label_not_%d:", for_if_num2));
         // Every other for_if_num2 label site (__test_safe_%d array-bounds
         // checks, loop_label_%d) increments the shared counter right
@@ -1040,7 +1041,7 @@ static void scalePointerOffset(int reg, int k, int scratch)
     if (strncmp(last, tocmp, strlen(tocmp)) == 0 && sscanf(last, "movi a%d,%d", &a, &b) == 2)
     {
         bufferText->blankCurrent();
-        bufferText->addAfter(string_format(movi, reg, b * k));
+        bufferText->emit(movi, reg, b * k);
     }
     else
         emitScaleByConstant(reg, reg, k, scratch);
@@ -1065,7 +1066,7 @@ static bool pointerArithmetic(NodeToken *nd)
         scalePointerOffset(l, rs, scratch);
     else if (rs > 1 && nd->type == TokenSubstraction) // p - q (f() - q: a pointer on the right is enough)
     {
-        bufferText->addAfter(string_format(sub, l, l, r));
+        bufferText->emit(sub, l, l, r);
         if ((rs & (rs - 1)) == 0)
         {
             int shift = 0;
@@ -1075,8 +1076,8 @@ static bool pointerArithmetic(NodeToken *nd)
         }
         else
         {
-            bufferText->addAfter(string_format(movi, r, rs));
-            bufferText->addAfter(string_format(quos, l, l, r));
+            bufferText->emit(movi, r, rs);
+            bufferText->emit(quos, l, l, r);
         }
         return true;
     }
@@ -1151,7 +1152,7 @@ void _visitoperatorNode(NodeToken *nd)
     if (globalType.get() == __ffloat__ && nd->type == TokenStar)
     {
         if (intLeft || intRight)
-            bufferText->addAfter(string_format(mull, register_numl.get(), register_numl.get(), register_numr.get()));
+            bufferText->emit(mull, register_numl.get(), register_numl.get(), register_numr.get());
         else
             emitFfloatMultiply(register_numl.get(), register_numr.get());
         return;
@@ -1191,7 +1192,7 @@ void _visitoperatorNode(NodeToken *nd)
                     bufferText->addAfter(string_format("neg a%d,a%d", a, a));
                 return;
             }
-            bufferText->addAfter(string_format(quos, a, a, b));
+            bufferText->emit(quos, a, a, b);
             return;
         }
         // b == 0: the largest value of a's sign, 0x7fffffff ^ s - s with
@@ -1204,7 +1205,7 @@ void _visitoperatorNode(NodeToken *nd)
         bufferText->addAfter(string_format("sub a%d,a%d,a9", a, a));
         bufferText->addAfter(string_format("j __ffdiv_end_%d", for_if_num2));
         bufferText->addAfter(string_format("__ffdiv_nz_%d:", for_if_num2));
-        bufferText->addAfter(string_format(quos, a, a, b));
+        bufferText->emit(quos, a, a, b);
         bufferText->addAfter(string_format("__ffdiv_end_%d:", for_if_num2));
         for_if_num2++;
         return;
@@ -1212,11 +1213,11 @@ void _visitoperatorNode(NodeToken *nd)
     if (globalType.get() == __ffloat__ && nd->type == TokenSlash)
     {
         // a9 first: the operands may be in a10/a11 themselves.
-        bufferText->addAfter(string_format(mov, 9, register_numr.get()));
-        bufferText->addAfter(string_format(mov, 10, register_numl.get()));
-        bufferText->addAfter(string_format(mov, 11, 9));
+        bufferText->emit(mov, 9, register_numr.get());
+        bufferText->emit(mov, 10, register_numl.get());
+        bufferText->emit(mov, 11, 9);
         bufferText->addAfter("call8 @___ffdiv(num|num)");
-        bufferText->addAfter(string_format(mov, register_numl.get(), 10));
+        bufferText->emit(mov, register_numl.get(), 10);
         addffloatdivision = true;
         return;
     }
@@ -1250,7 +1251,7 @@ void _visitoperatorNode(NodeToken *nd)
             {
                 // bufferText->pop();
                 bufferText->blankCurrent();
-                bufferText->addAfter(string_format(addi, register_numl.get(), register_numl.get(), b));
+                bufferText->emit(addi, register_numl.get(), register_numl.get(), b);
                 free(new_line);
             }
             else
@@ -1299,13 +1300,13 @@ void _visitoperatorNode(NodeToken *nd)
         }
         else if (right)
         {
-            bufferText->addAfter(string_format(wsr, register_numr.get(), 3));
+            bufferText->emit(wsr, register_numr.get(), 3);
             bufferText->addAfter(string_format(logical ? srl : sra, register_numl.get(), register_numl.get()));
         }
         else
         {
-            bufferText->addAfter(string_format(ssl, register_numr.get()));
-            bufferText->addAfter(string_format(sll, register_numl.get(), register_numl.get()));
+            bufferText->emit(ssl, register_numr.get());
+            bufferText->emit(sll, register_numl.get(), register_numl.get());
         }
     }
     break;
@@ -1334,7 +1335,7 @@ void _visitoperatorNode(NodeToken *nd)
             {
                 // bufferText->pop();
                 bufferText->blankCurrent();
-                bufferText->addAfter(string_format(addi, register_numl.get(), register_numl.get(), 0 - b));
+                bufferText->emit(addi, register_numl.get(), register_numl.get(), 0 - b);
                 free(new_line);
             }
             else
@@ -1356,10 +1357,10 @@ void _visitoperatorNode(NodeToken *nd)
         // bufferText->addAfter(string_format("quou a%d,a%d,a%d", register_numl.get(), register_numl.get(), register_numr.get()));
         if (ff)
         {
-            bufferText->addAfter(string_format(movs, 1, register_numl.get()));
-            bufferText->addAfter(string_format(movs, 2, register_numr.get()));
+            bufferText->emit(movs, 1, register_numl.get());
+            bufferText->emit(movs, 2, register_numr.get());
             bufferText->addAfter("call8  @___div(d|d)");
-            bufferText->addAfter(string_format(movs, register_numl.get(), 0));
+            bufferText->emit(movs, register_numl.get(), 0);
             addfloatdivision = true;
         }
         else
@@ -1414,7 +1415,7 @@ void _visitoperatorNode(NodeToken *nd)
                         {
                             bufferText->addAfter(string_format("srai a%d,a%d,31", rr, rl));
                             bufferText->addAfter(string_format("extui a%d,a%d,%d,%d", rr, rr, 32 - shift, shift));
-                            bufferText->addAfter(string_format(add, rl, rl, rr));
+                            bufferText->emit(add, rl, rl, rr);
                             bufferText->addAfter(string_format("srai a%d,a%d,%d", rl, rl, shift));
                         }
                         free(tocmp);
@@ -1492,7 +1493,7 @@ void _visitoperatorNode(NodeToken *nd)
         if (globalType.get() == __ffloat__ && !steppedAsPointer(nd->getChildPtr(0)))
         {
             // +-1.0: 65536, beyond addi's range
-            bufferText->addAfter(string_format(movi, 9, 1));
+            bufferText->emit(movi, 9, 1);
             bufferText->addAfter(string_format("slli a9,a9,%d", FFLOAT_FRAC_BITS));
             bufferText->addAfter(string_format(nd->type == TokenPlusPlus ? add : sub, register_numl.get(), register_numl.get(), 9));
             break;
@@ -1500,18 +1501,18 @@ void _visitoperatorNode(NodeToken *nd)
         if (nd->type == TokenMinusMinus)
         {
             if (steppedAsPointer(nd->getChildPtr(0)))
-                bufferText->addAfter(string_format(addi, register_numl.get(), register_numl.get(), 0 - nd->getChildPtr(0)->getVarTypeObj()->total_size));
+                bufferText->emit(addi, register_numl.get(), register_numl.get(), 0 - nd->getChildPtr(0)->getVarTypeObj()->total_size);
             else
-                bufferText->addAfter(string_format(addi, register_numl.get(), register_numl.get(), -1));
+                bufferText->emit(addi, register_numl.get(), register_numl.get(), -1);
             break;
         }
         if (steppedAsPointer(nd->getChildPtr(0)))
         {
-            bufferText->addAfter(string_format(addi, register_numl.get(), register_numl.get(), nd->getChildPtr(0)->getVarTypeObj()->total_size));
+            bufferText->emit(addi, register_numl.get(), register_numl.get(), nd->getChildPtr(0)->getVarTypeObj()->total_size);
         }
         else
         {
-            bufferText->addAfter(string_format(addi, register_numl.get(), register_numl.get(), 1));
+            bufferText->emit(addi, register_numl.get(), register_numl.get(), 1);
         }
         // return;
         break;
@@ -1536,7 +1537,7 @@ void _visitoperatorNode(NodeToken *nd)
                         shift++;
                     bufferText->blankCurrent();
                     if (shift == 0)
-                        bufferText->addAfter(string_format(movi, register_numl.get(), 0));
+                        bufferText->emit(movi, register_numl.get(), 0);
                     else
                         bufferText->addAfter(string_format("extui a%d,a%d,0,%d", register_numl.get(),
                                                            register_numl.get(), shift));
@@ -1564,7 +1565,7 @@ void _visitoperatorNode(NodeToken *nd)
                 int x = register_numl.get();
                 if (__num > 2)
                 {
-                    bufferText->addAfter(string_format(mov, 10, x));
+                    bufferText->emit(mov, 10, x);
                     for (int k = 1; k < __num; k++)
                         emitFfloatMultiply(x, 10);
                 }
@@ -1576,12 +1577,12 @@ void _visitoperatorNode(NodeToken *nd)
                 if (ff)
                 {
                     bufferText->blankCurrent();
-                    bufferText->addAfter(string_format(movs, 10, register_numl.get()));
+                    bufferText->emit(movs, 10, register_numl.get());
                     asmInstr = muls;
                 }
                 else
                 {
-                    bufferText->addAfter(string_format(mov, 10, register_numl.get()));
+                    bufferText->emit(mov, 10, register_numl.get());
                     asmInstr = mull;
                 }
                 for (int k = 1; k < __num; k++)
@@ -1606,23 +1607,23 @@ void _visitoperatorNode(NodeToken *nd)
     }
     break;
     case TokenKeywordAnd:
-        bufferText->addAfter(string_format(_and, register_numl.get(), register_numl.get(), register_numr.get()));
+        bufferText->emit(_and, register_numl.get(), register_numl.get(), register_numr.get());
         break;
     case TokenKeywordOr:
-        bufferText->addAfter(string_format(_or, register_numl.get(), register_numl.get(), register_numr.get()));
+        bufferText->emit(_or, register_numl.get(), register_numl.get(), register_numr.get());
         break;
     case TokenKeywordFabs:
 
-        bufferText->addAfter(string_format(abss, register_numl.get(), register_numl.get()));
+        bufferText->emit(abss, register_numl.get(), register_numl.get());
         break;
     case TokenKeywordAbs:
         if (ff)
         {
-            bufferText->addAfter(string_format(abss, register_numl.get(), register_numl.get()));
+            bufferText->emit(abss, register_numl.get(), register_numl.get());
         }
         else
         {
-            bufferText->addAfter(string_format(_abs, register_numl.get(), register_numl.get()));
+            bufferText->emit(_abs, register_numl.get(), register_numl.get());
         }
         break;
     case TokenNegation:
@@ -1664,7 +1665,7 @@ static void emitScaleByConstant(int dst, int src, int k, int scratch)
     if (k == 1)
     {
         if (dst != src)
-            bufferText->addAfter(string_format(mov, dst, src));
+            bufferText->emit(mov, dst, src);
         return;
     }
     if ((k & (k - 1)) == 0)
@@ -1677,13 +1678,13 @@ static void emitScaleByConstant(int dst, int src, int k, int scratch)
     }
     switch (k)
     {
-    case 3: bufferText->addAfter(string_format(addx2, dst, src, src)); return;
-    case 5: bufferText->addAfter(string_format(addx4, dst, src, src)); return;
-    case 9: bufferText->addAfter(string_format(addx8, dst, src, src)); return;
+    case 3: bufferText->emit(addx2, dst, src, src); return;
+    case 5: bufferText->emit(addx4, dst, src, src); return;
+    case 9: bufferText->emit(addx8, dst, src, src); return;
     default: break;
     }
-    bufferText->addAfter(string_format(movi, scratch, k));
-    bufferText->addAfter(string_format(mull, dst, src, scratch));
+    bufferText->emit(movi, scratch, k);
+    bufferText->emit(mull, dst, src, scratch);
 }
 
 static void emitFlatIndex(NodeToken *nd, vect<char *> &tile, bool pushIntType)
@@ -1711,7 +1712,7 @@ static void emitFlatIndex(NodeToken *nd, vect<char *> &tile, bool pushIntType)
         else
         {
             emitScaleByConstant(value, value, stride, value - 1);
-            bufferText->addAfter(string_format(add, sum, sum, value));
+            bufferText->emit(add, sum, sum, value);
         }
         if (pushIntType)
             globalType.pop();
@@ -1866,8 +1867,8 @@ void _visitglobalVariableNode(NodeToken *nd)
         // f=f+number.f;
         if (nd->type == TokenUserDefinedVariableMember or nd->type == TokenUserDefinedVariableMemberFunction)
         {
-            bufferText->addAfter(string_format(movi, point_regnum, nd->_total_size));
-            bufferText->addAfter(string_format(mull, register_numl.get(), register_numl.get(), point_regnum));
+            bufferText->emit(movi, point_regnum, nd->_total_size);
+            bufferText->emit(mull, register_numl.get(), register_numl.get(), point_regnum);
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
             // addi's third operand is a genuine immediate ("addi a%d,a%d,%d",
             // parser_enum.cpp) -- passing register_numl.get() here (a
@@ -1879,7 +1880,7 @@ void _visitglobalVariableNode(NodeToken *nd)
             // regardless of i as a result. The sibling `v->total_size > 4`
             // branch just below already does this correctly with `add`
             // ("add a%d,a%d,a%d", all three registers) -- matching that.
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else if (v->total_size == 2 || v->total_size == 3 || v->total_size == 5 || v->total_size == 7 || v->total_size == 9)
         {
@@ -1902,7 +1903,7 @@ void _visitglobalVariableNode(NodeToken *nd)
             }
             bufferText->addAfter(string_format(scaleInstr, register_numl.get(), register_numl.get(), register_numl.get()));
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else if (v->total_size == 4)
         {
@@ -1911,26 +1912,26 @@ void _visitglobalVariableNode(NodeToken *nd)
             // adds + l32r + add vs movi+mull+l32r+add), but avoids the
             // full multiply. Kept as its own case for consistency with
             // the sizes above rather than falling into the general path.
-            bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-            bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
+            bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+            bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else if (v->total_size > 4)
         {
             // string tmp=content.l->back();
             // content.l->pop_back();
-            bufferText->addAfter(string_format(movi, point_regnum, v->total_size));
-            bufferText->addAfter(string_format(mull, register_numl.get(), register_numl.get(), point_regnum));
+            bufferText->emit(movi, point_regnum, v->total_size);
+            bufferText->emit(mull, register_numl.get(), register_numl.get(), point_regnum);
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else
         {
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
             for (int i = 0; i < v->total_size; i++)
             {
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
         }
     }
@@ -1943,13 +1944,13 @@ void _visitglobalVariableNode(NodeToken *nd)
     {
         // &g.field: the field's offset on top of the struct's address
         if (start == 0)
-            bufferText->addAfter(string_format(mov, register_numl.get(), point_regnum));
+            bufferText->emit(mov, register_numl.get(), point_regnum);
         else if (start >= -128 && start <= 127)
-            bufferText->addAfter(string_format(addi, register_numl.get(), point_regnum, start));
+            bufferText->emit(addi, register_numl.get(), point_regnum, start);
         else
         {
-            bufferText->addAfter(string_format(movi, register_numl.get(), start));
-            bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), point_regnum));
+            bufferText->emit(movi, register_numl.get(), start);
+            bufferText->emit(add, register_numl.get(), register_numl.get(), point_regnum);
         }
         bufferText->sp.push(bufferText->get());
     }
@@ -1970,12 +1971,12 @@ void _visitglobalVariableNode(NodeToken *nd)
     }
     else if (isBarePointer(nd) && strncmp(nd->getText(), "local_string_", 13) != 0) // `uint16_t *gp;` read as a value: the address it holds (a string literal is its characters)
     {
-        bufferText->addAfter(string_format(l32i, register_numl.get(), point_regnum, 0));
+        bufferText->emit(l32i, register_numl.get(), point_regnum, 0);
         bufferText->sp.push(bufferText->get());
     }
     else // s(leds)
     {
-        bufferText->addAfter(string_format(mov, register_numl.get(), point_regnum));
+        bufferText->emit(mov, register_numl.get(), point_regnum);
         bufferText->sp.push(bufferText->get());
     }
     // res.f = f;
@@ -2009,8 +2010,8 @@ void _visitlocalVariableNode(NodeToken *nd)
         {
             if (!nd->isPointer)
             {
-                bufferText->addAfter(string_format(addi, register_numl.get(), 1, start - (int)(start / 1000) * 1000));
-                bufferText->addAfter(string_format(l32i, register_numl.get(), register_numl.get(), (start / 1000)));
+                bufferText->emit(addi, register_numl.get(), 1, start - (int)(start / 1000) * 1000);
+                bufferText->emit(l32i, register_numl.get(), register_numl.get(), (start / 1000));
             }
             else
             {
@@ -2026,11 +2027,11 @@ void _visitlocalVariableNode(NodeToken *nd)
         else if (nd->isPointer && nd->children_size() > 0 && isBarePointer(nd))
         {
             // &p[i] with `T *p`: from the address p holds
-            bufferText->addAfter(string_format(l32i, register_numl.get(), 1, start));
+            bufferText->emit(l32i, register_numl.get(), 1, start);
         }
         else
         {
-            bufferText->addAfter(string_format(addi, register_numl.get(), 1, start));
+            bufferText->emit(addi, register_numl.get(), 1, start);
         }
         register_numl.decrease();
         if (nd->isPointer && nd->children_size() > 0)
@@ -2041,7 +2042,7 @@ void _visitlocalVariableNode(NodeToken *nd)
             // the element size, a struct's included, in one step rather
             // than that many adds; the register below is free here
             emitScaleByConstant(register_numl.get(), register_numl.get(), v->total_size, register_numl.get() - 1);
-            bufferText->addAfter(string_format(add, register_numl.get() + 1, register_numl.get() + 1, register_numl.get()));
+            bufferText->emit(add, register_numl.get() + 1, register_numl.get() + 1, register_numl.get());
             register_numl.increase();
         }
         bufferText->sp.push(bufferText->get());
@@ -2088,15 +2089,15 @@ void _visitlocalVariableNode(NodeToken *nd)
         if (nd->children_size() == 0)
         {
             if (nd->type == TokenUserDefinedVariableMemberFunction)
-                bufferText->addAfter(string_format(addi, register_numl.get(), 1, start));
+                bufferText->emit(addi, register_numl.get(), 1, start);
             else
-                bufferText->addAfter(string_format(l32i, register_numl.get(), 1, start));
+                bufferText->emit(l32i, register_numl.get(), 1, start);
             // bufferText->addAfter(string_format("mov a%d,a%d", register_numl.get(), point_regnum));
             bufferText->sp.push(bufferText->get());
         }
         else
         {
-            bufferText->addAfter(string_format(l32i, point_regnum, 1, start));
+            bufferText->emit(l32i, point_regnum, 1, start);
             start = folded ? foldedStart : 0;
             if (!folded)
             {
@@ -2119,19 +2120,19 @@ void _visitlocalVariableNode(NodeToken *nd)
                 default: scaleInstr = addx8; break; // 9
                 }
                 bufferText->addAfter(string_format(scaleInstr, register_numl.get(), register_numl.get(), register_numl.get()));
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
             else if (v->total_size == 4)
             {
-                bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-                bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+                bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
             else
             {
                 for (int i = 0; i < v->total_size; i++)
                 {
-                    bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                    bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
                 }
             }
             }
@@ -2182,9 +2183,9 @@ void _visitlocalVariableNode(NodeToken *nd)
 void _visitlocalVariableNodeAsRegister(NodeToken *nd)
 {
     if (nd->getVarTypeObj()->_varType == __float__)
-        bufferText->addAfter(string_format(wfr, register_numl.get(), nd->target));
+        bufferText->emit(wfr, register_numl.get(), nd->target);
     else
-        bufferText->addAfter(string_format(movr, register_numl.get(), nd->target));
+        bufferText->emit(movr, register_numl.get(), nd->target);
     bufferText->sp.push(bufferText->get());
     register_numl.decrease();
 }
@@ -2209,7 +2210,7 @@ void _visitblockStatementNode(NodeToken *nd)
 void _visitdefFunctionNode(NodeToken *nd)
 {
     // printf("compiling %s\n", nd->getText());
-    bufferText = &content;
+    bufferText = &irContent;
     isStructFunction = false;
     if (nd->type == TokenUserDefinedVariableMemberFunction)
         isStructFunction = true;
@@ -2273,7 +2274,7 @@ void _visitdefFunctionNode(NodeToken *nd)
         NodeToken *variaToken = nd->getChildPtr(1);
         if (variaToken->children_size() > 0)
         {
-            bufferText->addAfter(string_format(entry, ((nd->stack_pos) / 8 + 1) * 8 + 16 + _STACK_SIZE)); // ((nd->stack_pos) / 8 + 1) * 8+20)
+            bufferText->emit(entry, ((nd->stack_pos) / 8 + 1) * 8 + 16 + _STACK_SIZE); // ((nd->stack_pos) / 8 + 1) * 8+20)
             bufferText->addAfter(string_format("l32r a9,@_stack__%s", nd->getText()));
         }
         for (int k = 0; k < variaToken->children_size(); k++)
@@ -2303,7 +2304,7 @@ void _visitdefFunctionNode(NodeToken *nd)
     */
 
     bufferText->addAfter(string_format(arrobase_label, nd->getText()));
-    // bufferText->addAfter(string_format(entry, ((nd->stack_pos) / 8 + 1) * 8 + 16 + _STACK_SIZE)); // ((nd->stack_pos) / 8 + 1) * 8+20)
+    // bufferText->emit(entry, ((nd->stack_pos) / 8 + 1) * 8 + 16 + _STACK_SIZE); // ((nd->stack_pos) / 8 + 1) * 8+20)
     // 32 bytes above the locals, not 16: the windowed ABI's overflow
     // handler stores the caller's a0..a3 in the frame's top 16 bytes and,
     // since every call made from here is a call8, this frame's own a4..a7
@@ -2314,7 +2315,7 @@ void _visitdefFunctionNode(NodeToken *nd)
     // returned garbage past a depth of about six. Keep _FRAME_RESERVED in
     // sync with _visitdefInputArgumentsNode()'s `stek` and with
     // optimize.cpp's preserveAcrossCalls().
-    bufferText->addAfter(string_format(entry, ((nd->stack_pos) / 8 + 1) * 8 + _FRAME_RESERVED));
+    bufferText->emit(entry, ((nd->stack_pos) / 8 + 1) * 8 + _FRAME_RESERVED);
 #if _TRIGGER == 0
     int sav = 9;
     bufferText->addAfterNoDouble(string_format("l32r a%d,@_stack_%s", sav, nd->getText()));
@@ -2322,15 +2323,15 @@ void _visitdefFunctionNode(NodeToken *nd)
     if (saveReg)
     {
 
-        bufferText->addAfter(string_format(ssi, 15, 1, 16));
-        bufferText->addAfter(string_format(ssi, 15, 1, 20));
-        bufferText->addAfter(string_format(ssi, 13, 1, 24));
+        bufferText->emit(ssi, 15, 1, 16);
+        bufferText->emit(ssi, 15, 1, 20);
+        bufferText->emit(ssi, 13, 1, 24);
     }
     if (saveRegAbs)
     {
-        bufferText->addAfter(string_format(s32i, 15, 1, 16));
-        bufferText->addAfter(string_format(s32i, 14, 1, 20));
-        bufferText->addAfter(string_format(s32i, 13, 1, 24));
+        bufferText->emit(s32i, 15, 1, 16);
+        bufferText->emit(s32i, 14, 1, 20);
+        bufferText->emit(s32i, 13, 1, 24);
     }
     for (int i = 1; i < nd->children_size(); i++)
     {
@@ -2342,22 +2343,22 @@ void _visitdefFunctionNode(NodeToken *nd)
 
     if (saveReg)
     {
-        bufferText->addAfter(string_format(lsi, 15, 1, 16));
-        bufferText->addAfter(string_format(lsi, 15, 1, 20));
-        bufferText->addAfter(string_format(lsi, 13, 1, 24));
+        bufferText->emit(lsi, 15, 1, 16);
+        bufferText->emit(lsi, 15, 1, 20);
+        bufferText->emit(lsi, 13, 1, 24);
     }
     if (saveRegAbs)
     {
 
-        bufferText->addAfter(string_format(l32i, 15, 1, 16));
-        bufferText->addAfter(string_format(l32i, 14, 1, 20));
-        bufferText->addAfter(string_format(l32i, 13, 1, 24));
+        bufferText->emit(l32i, 15, 1, 16);
+        bufferText->emit(l32i, 14, 1, 20);
+        bufferText->emit(l32i, 13, 1, 24);
         // bufferText->addAfter("l32i a13,a1,24");
     }
     bufferText->addAfter(asmInstructionsName[retw]);
 
     isStructFunction = false;
-    bufferText = &footer;
+    bufferText = &irFooter;
 }
 void _visitstatementNode(NodeToken *nd)
 {
@@ -2396,7 +2397,7 @@ void _visitprogramNode(NodeToken *nd)
     // header.clear();
     content.begin();
     header.begin();
-    footer.begin();
+    irFooter.begin();
 
     header.addBefore(string_format(arrobase_label, _handle_));
     header.addBefore(string_format(bytes, 4));
@@ -2410,7 +2411,7 @@ void _visitprogramNode(NodeToken *nd)
     register_numl.clear();
     register_numl.push(15);
     register_numr.push(15);
-    bufferText = &footer;
+    bufferText = &irFooter;
     for (int i = 0; i < nd->children_size(); i++)
     {
 
@@ -2424,17 +2425,17 @@ void _visitprogramNode(NodeToken *nd)
 #endif
     }
 
-    // footer.addAfter("retw.n");
+    // irFooter.addAfter("retw.n");
 
-    if (footer.size() > 1)
+    if (irFooter.size() > 1)
     {
         header.addAfter(".global @__footer");
-        footer.addAfter(asmInstructionsName[retw]);
-        footer.begin();
+        irFooter.addAfter(asmInstructionsName[retw]);
+        irFooter.begin();
 
-        footer.addBefore(string_format(entry, 144));
-        footer.begin();
-        footer.addBefore(string_format(arrobase_label, "_footer"));
+        irFooter.addBefore(string_format(entry, 144));
+        irFooter.begin();
+        irFooter.addBefore(string_format(arrobase_label, "_footer"));
     }
     if (addffloatdivision)
         header.addAfter(" .global @___ffdiv(num|num)"); // its code: appendFfloatDivision()
@@ -3362,11 +3363,11 @@ void _visitcallFunctionNode(NodeToken *nd)
     {
         if (v->_varType == __float__)
         {
-            bufferText->addAfter(string_format(movs, register_numl.get(), 2));
+            bufferText->emit(movs, register_numl.get(), 2);
         }
         else
         {
-            bufferText->addAfter(string_format(mov, register_numl.get(), 10));
+            bufferText->emit(mov, register_numl.get(), 10);
         }
         // bufferText->sp.push(bufferText->get());
         // Replaces the template's own position, same as
@@ -3798,7 +3799,7 @@ void _visitextGlobalVariableNode(NodeToken *nd)
                 // to hold a constant until then
                 emitScaleByConstant(register_numl.get(), register_numl.get(), nd->_total_size, point_regnum);
                 bufferText->addAfter(string_format("movExt a%d,@_ext_%s", point_regnum, nd->getText()));
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
             else
             {
@@ -3824,19 +3825,19 @@ void _visitextGlobalVariableNode(NodeToken *nd)
                 default: scaleInstr = addx8; break; // 9
                 }
                 bufferText->addAfter(string_format(scaleInstr, register_numl.get(), register_numl.get(), register_numl.get()));
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
             else if (v->total_size == 4)
             {
-                bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-                bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+                bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
             else
             {
                 for (int i = 0; i < v->total_size; i++)
                 {
-                    bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                    bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
                 }
             }
             }
@@ -3846,7 +3847,7 @@ void _visitextGlobalVariableNode(NodeToken *nd)
             bufferText->addAfter(string_format("movExt a%d,@_ext_%s", register_numl.get(), nd->getText()));
             // `external uint16_t *led16;` read as a value: the address it holds
             if (isBarePointer(nd) && !nd->asPointer)
-                bufferText->addAfter(string_format(l32i, register_numl.get(), register_numl.get(), 0));
+                bufferText->emit(l32i, register_numl.get(), register_numl.get(), 0);
             bufferText->sp.push(bufferText->get());
             bufferText->sp.push(bufferText->get());
             register_numl.pop();
@@ -3859,13 +3860,13 @@ void _visitextGlobalVariableNode(NodeToken *nd)
     {
         // &key, &probes[i], &key.field: the address, not the value
         if (start == 0)
-            bufferText->addAfter(string_format(mov, register_numl.get(), point_regnum));
+            bufferText->emit(mov, register_numl.get(), point_regnum);
         else if (start >= -128 && start <= 127)
-            bufferText->addAfter(string_format(addi, register_numl.get(), point_regnum, start));
+            bufferText->emit(addi, register_numl.get(), point_regnum, start);
         else
         {
-            bufferText->addAfter(string_format(movi, register_numl.get(), start));
-            bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), point_regnum));
+            bufferText->emit(movi, register_numl.get(), start);
+            bufferText->emit(add, register_numl.get(), register_numl.get(), point_regnum);
         }
         bufferText->sp.push(bufferText->get());
         register_numl.pop();
@@ -3906,7 +3907,7 @@ void _visitextCallFunctionNode(NodeToken *nd)
     varType *v = nd->getChildPtr(0)->getVarTypeObj();
     if (v->_varType == __float__)
     {
-        bufferText->addAfter(string_format(wfr, register_numl.get(), 10));
+        bufferText->emit(wfr, register_numl.get(), 10);
 
         bufferText->sp.push(bufferText->get());
         // globalType.push(__float__);
@@ -3928,7 +3929,7 @@ void _visitextCallFunctionNode(NodeToken *nd)
         {
             if (v->_varType != __void__)
             {
-                bufferText->addAfter(string_format(mov, register_numl.get(), 10));
+                bufferText->emit(mov, register_numl.get(), 10);
             }
             bufferText->sp.push(bufferText->get());
         }
@@ -3965,8 +3966,8 @@ void _visitdefInputArgumentsNode(NodeToken *nd)
             {
                 // printf("ee p\r\n");
                 int start = nd->getChildPtr(i)->stack_pos;
-                bufferText->addAfter(string_format(l32i, 15, sav, start - _STACK_SIZE)); // point reg_bnum
-                bufferText->addAfter(string_format(s32i, 15, 1, start));
+                bufferText->emit(l32i, 15, sav, start - _STACK_SIZE); // point reg_bnum
+                bufferText->emit(s32i, 15, 1, start);
             }
             else
             {
@@ -4120,17 +4121,17 @@ static bool isStringValue(NodeToken *v)
 // the address of `label`.
 static void storeStringAddress(const char *array, int offset, const char *label)
 {
-    footer.addAfter(string_format("l32r a14,@_%s", array));
-    footer.addAfter(string_format("l32r a15,@_%s", label));
+    irFooter.addAfter(string_format("l32r a14,@_%s", array));
+    irFooter.addAfter(string_format("l32r a15,@_%s", label));
     while (offset > 1020) // s32i reaches 1020
     {
         int step = offset > 8188 ? 8188 : offset & ~3;
-        footer.addAfter(string_format(movi, 13, step >> 2));
-        footer.addAfter(string_format("slli a13,a13,2"));
-        footer.addAfter(string_format("add a14,a14,a13"));
+        irFooter.addAfter(string_format(movi, 13, step >> 2));
+        irFooter.addAfter(string_format("slli a13,a13,2"));
+        irFooter.addAfter(string_format("add a14,a14,a13"));
         offset -= step;
     }
-    footer.addAfter(string_format(s32i, 15, 14, offset));
+    irFooter.addAfter(string_format(s32i, 15, 14, offset));
 }
 
 // The values of an initializer element, in order: {1, {2, 3}} and
@@ -4348,7 +4349,7 @@ void _visitstoreLocalVariableNode(NodeToken *nd)
         }
         if (nd->children_size() > 0)
         {
-            bufferText->addAfter(string_format(l32i, point_regnum, 1, nd->stack_pos));
+            bufferText->emit(l32i, point_regnum, 1, nd->stack_pos);
             if (!folded)
             {
             // Same strength reduction as _visitglobalVariableNode()'s
@@ -4370,19 +4371,19 @@ void _visitstoreLocalVariableNode(NodeToken *nd)
                 default: scaleInstr = addx8; break; // 9
                 }
                 bufferText->addAfter(string_format(scaleInstr, register_numl.get(), register_numl.get(), register_numl.get()));
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
             else if (v->total_size == 4)
             {
-                bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-                bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+                bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
             else
             {
                 for (int i = 0; i < v->total_size; i++)
                 {
-                    bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                    bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
                 }
             }
                     }
@@ -4398,13 +4399,13 @@ void _visitstoreLocalVariableNode(NodeToken *nd)
                 }
                 else
                 {
-                    bufferText->addAfter(string_format(l32i, point_regnum, 1, nd->stack_pos - (int)(nd->stack_pos / 1000) * 1000));
+                    bufferText->emit(l32i, point_regnum, 1, nd->stack_pos - (int)(nd->stack_pos / 1000) * 1000);
                     emitAddImmediate(point_regnum, point_regnum, (int)(nd->stack_pos / 1000));
                 }
             }
             else
 
-                bufferText->addAfter(string_format(l32i, point_regnum, 1, nd->stack_pos));
+                bufferText->emit(l32i, point_regnum, 1, nd->stack_pos);
         }
         else
         {
@@ -4525,10 +4526,10 @@ void _visitstoreGlobalVariableNode(NodeToken *nd)
 
         if (nd->type == TokenUserDefinedVariableMember or nd->type == TokenUserDefinedVariableMemberFunction)
         {
-            bufferText->addAfter(string_format(movi, point_regnum, nd->_total_size));
-            bufferText->addAfter(string_format(mull, register_numl.get(), register_numl.get(), point_regnum));
+            bufferText->emit(movi, point_regnum, nd->_total_size);
+            bufferText->emit(mull, register_numl.get(), register_numl.get(), point_regnum);
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else if (v->total_size == 2 || v->total_size == 3 || v->total_size == 5 || v->total_size == 7 || v->total_size == 9)
         {
@@ -4546,33 +4547,33 @@ void _visitstoreGlobalVariableNode(NodeToken *nd)
             }
             bufferText->addAfter(string_format(scaleInstr, register_numl.get(), register_numl.get(), register_numl.get()));
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else if (v->total_size == 4)
         {
             // ar*4 via two self-doublings -- see
             // _visitglobalVariableNode()'s identical case.
-            bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-            bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
+            bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+            bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else if (v->total_size > 4)
         {
 
             // string tmp=content.l->back();
             // content.l->pop_back();
-            bufferText->addAfter(string_format(movi, point_regnum, v->total_size));
-            bufferText->addAfter(string_format(mull, register_numl.get(), register_numl.get(), point_regnum));
+            bufferText->emit(movi, point_regnum, v->total_size);
+            bufferText->emit(mull, register_numl.get(), register_numl.get(), point_regnum);
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else
         {
             bufferText->addAfter(string_format("l32r a%d,@_%s", point_regnum, nd->getText())); emitPointerLoad(nd, point_regnum);
             for (int i = 0; i < v->total_size; i++)
             {
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
         }
     }
@@ -4583,7 +4584,7 @@ void _visitstoreGlobalVariableNode(NodeToken *nd)
     bufferText->end();
     if (isStructFunction)
     {
-        bufferText->addAfter(string_format(s32i, 2, 1, _STACK_SIZE));
+        bufferText->emit(s32i, 2, 1, _STACK_SIZE);
     }
     bufferText->sp.pop();
 
@@ -4718,14 +4719,14 @@ void _visitstoreExtGlocalVariableNode(NodeToken *nd)
     }
     else
     {
-        bufferText->addAfter(string_format(mov, point_regnum, 7));
+        bufferText->emit(mov, point_regnum, 7);
     }
     emitPointerLoad(nd, point_regnum);
     if (folded)
     {
     }
     else if (indexedMember)
-        bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+        bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
     else if (nd->isPointer && nd->children_size() > 0)
     {
         // f=f+number.f;
@@ -4748,19 +4749,19 @@ void _visitstoreExtGlocalVariableNode(NodeToken *nd)
             default: scaleInstr = addx8; break; // 9
             }
             bufferText->addAfter(string_format(scaleInstr, register_numl.get(), register_numl.get(), register_numl.get()));
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else if (v->total_size == 4)
         {
-            bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-            bufferText->addAfter(string_format(add, register_numl.get(), register_numl.get(), register_numl.get()));
-            bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+            bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+            bufferText->emit(add, register_numl.get(), register_numl.get(), register_numl.get());
+            bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
         }
         else
         {
             for (int i = 0; i < v->total_size; i++)
             {
-                bufferText->addAfter(string_format(add, point_regnum, point_regnum, register_numl.get()));
+                bufferText->emit(add, point_regnum, point_regnum, register_numl.get());
             }
         }
     }
@@ -4948,12 +4949,12 @@ void _visitreturnNode(NodeToken *nd)
             if (t->getVarTypeObj()->_varType == __float__)
             {
                 // bufferText->addAfter(bufferText->sp.pop(), string_format("mov.s f2,f%d", register_numl.get()));
-                bufferText->addAfter(string_format(movs, 2, register_numl.get()));
+                bufferText->emit(movs, 2, register_numl.get());
             }
             else
             {
                 // bufferText->addAfter(bufferText->sp.pop(), string_format("mov a2,a%d", register_numl.get()));
-                bufferText->addAfter(string_format(mov, 2, register_numl.get()));
+                bufferText->emit(mov, 2, register_numl.get());
             }
 
             globalType.pop();
@@ -4961,23 +4962,23 @@ void _visitreturnNode(NodeToken *nd)
     }
     if (saveReg)
     {
-        bufferText->addAfter(string_format(lsi, 15, 1, 16));
-        bufferText->addAfter(string_format(lsi, 15, 1, 20));
-        bufferText->addAfter(string_format(lsi, 13, 1, 24));
+        bufferText->emit(lsi, 15, 1, 16);
+        bufferText->emit(lsi, 15, 1, 20);
+        bufferText->emit(lsi, 13, 1, 24);
     }
     if (saveRegAbs)
     {
-        bufferText->addAfter(string_format(l32i, 15, 1, 16));
-        bufferText->addAfter(string_format(l32i, 14, 1, 20));
-        bufferText->addAfter(string_format(l32i, 13, 1, 24));
+        bufferText->emit(l32i, 15, 1, 16);
+        bufferText->emit(l32i, 14, 1, 20);
+        bufferText->emit(l32i, 13, 1, 24);
     }
     bufferText->addAfter("retw.n");
 }
 
 void _visitdefAsmFunctionNode(NodeToken *nd)
 {
-    bufferText = &asmFunctions;
-    asmFunctions.end();
+    bufferText = &irAsmFunctions;
+    irAsmFunctions.end();
     header.addAfter(string_format(".global @_%s", nd->getText()));
     bufferText->addAfter(string_format("@_%s:", nd->getText()));
     header.addAfter(string_format("@_stack_%s:", nd->getText()));
@@ -4989,7 +4990,7 @@ void _visitdefAsmFunctionNode(NodeToken *nd)
         nd->getChildPtr(2)->visitNode();
     } // f = f + g.f;
       // h = h + g.header;
-    bufferText = &footer;
+    bufferText = &irFooter;
 }
 
 void _visitstringNode(NodeToken *nd)
@@ -5464,10 +5465,10 @@ void _visittestNode(NodeToken *nd)
         // bufferText->addAfter(string_format("%s b0,%s_end", compo2.c_str(), nd->getTargetText()));
         bufferText->addAfter(string_format(compop, numl, leftl));
         bufferText->addAfter(string_format(compo2, nd->getTargetText(), "_end"));
-        bufferText->addAfter(string_format(movi, h, 1)); //"movi a%d,1", h));
+        bufferText->emit(movi, h, 1); //"movi a%d,1", h));
         bufferText->addAfter(string_format("j %s_end_", nd->getTargetText()));
         bufferText->addAfter(string_format("%s_end:", nd->getTargetText()));
-        bufferText->addAfter(string_format(movi, h, 0)); //"movi a%d,0", h));
+        bufferText->emit(movi, h, 0); //"movi a%d,0", h));
         bufferText->addAfter(string_format("%s_end_:", nd->getTargetText()));
         register_numl.increase();
     }
@@ -5512,10 +5513,10 @@ void _visittestNode(NodeToken *nd)
 
         // bufferText->addAfter(string_format("%s%s a%d,a%d,%s_end", compop.c_str(), _add.c_str(), numl, leftl, nd->getTargetText()));
         bufferText->addAfter(string_format(compop, branchSuffix(compop, _add), numl, leftl, nd->getTargetText(), "_end"));
-        bufferText->addAfter(string_format(movi, h, 1)); //"movi a%d,1", h));
+        bufferText->emit(movi, h, 1); //"movi a%d,1", h));
         bufferText->addAfter(string_format("j %s_end_", nd->getTargetText()));
         bufferText->addAfter(string_format("%s_end:", nd->getTargetText()));
-        bufferText->addAfter(string_format(movi, h, 0)); //"movi a%d,0", h));
+        bufferText->emit(movi, h, 0); //"movi a%d,0", h));
         bufferText->addAfter(string_format("%s_end_:", nd->getTargetText()));
        
         register_numl.increase();
@@ -5627,17 +5628,17 @@ void _visitcallConstructorNode(NodeToken *nd)
     }
     if (size > 1)
     {
-        bufferText->addAfter(string_format(movi, 6, 0)); //"movi a6,0");
+        bufferText->emit(movi, 6, 0); //"movi a6,0");
         bufferText->addAfter(string_format("loop_label_%d:", for_if_num2));
     }
-    bufferText->addAfter(string_format(mov, 10, 5)); //"mov a10,a5");
+    bufferText->emit(mov, 10, 5); //"mov a10,a5");
     // bufferText->addAfter("mov a10,a2");
     bufferText->addAfter(string_format("call8 @_%s._@%s()", nd->getVarTypeObj()->varName, nd->getVarTypeObj()->varName));
     if (size > 1)
     {
-        bufferText->addAfter(string_format(addi, 5, 5, nd->getVarTypeObj()->total_size));
-        bufferText->addAfter(string_format(addi, 6, 6, 1)); //"addi a6,a6,1");
-        bufferText->addAfter(string_format(movi, 7, size));
+        bufferText->emit(addi, 5, 5, nd->getVarTypeObj()->total_size);
+        bufferText->emit(addi, 6, 6, 1); //"addi a6,a6,1");
+        bufferText->emit(movi, 7, size);
 
         bufferText->addAfter(string_format("bne a7,a6,loop_label_%d", for_if_num2));
         for_if_num2++;
@@ -6300,7 +6301,7 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
                 // to be reloaded with the char type's l8ui, passing one byte
                 // of the string's address
                 (void)v;
-                bufferText->addAfter(string_format(l32i, regbase + i, 1, i * 4 + _START_2));
+                bufferText->emit(l32i, regbase + i, 1, i * 4 + _START_2);
             }
         }
     }

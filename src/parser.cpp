@@ -652,6 +652,9 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     buildParents(&program);
     PARSER_LOG("visit parents")
     program.visitNode();
+    irContent.flush();
+    irFooter.flush();
+    irAsmFunctions.flush();
     // The syntax tree is not read again once the code is generated, and on
     // a large script it is the biggest thing in memory -- the optimizer and
     // the assembler, which come next, need room of their own. Parser::clean()
@@ -4320,6 +4323,7 @@ if (!isStructFunction and !isExtra)
             buildParents(current_node);
 
             current_node->visitNode();
+            irContent.flush(); // the function's code, into content
             current_node->clear();
             current_cntx->clear();
             _node_token_stack.clear();
@@ -5801,6 +5805,10 @@ void Parser::parseArguments()
 
 void Parser::clean()
 {
+    // a failed compile's lines (before the Texts they are pooled in)
+    irContent.clear();
+    irFooter.clear();
+    irAsmFunctions.clear();
     asmFunctions.clear(); // a failed compile's __ASM__ bodies
     resetLoopVectorize();
     shaderReset();

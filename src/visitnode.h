@@ -1,3 +1,4 @@
+#include "ir_buffer.h"
  #pragma once
  #ifndef __VISITNODE_H__
 class NodeToken;
@@ -59,7 +60,8 @@ void translateType(varTypeEnum to, varTypeEnum from, int regnum);
 char * _numToBytes(uint32_t __num);
 extern Stack<int> register_numr ;
 extern Stack<int> register_numl;
-extern Text content,header,footer,*bufferText;
+extern Text content,header,footer;
+extern IRBuffer *bufferText;
 extern Text asmFunctions;
 void appendAsmFunctions(Text *text);
 extern Stack<varTypeEnum> globalType;

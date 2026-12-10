@@ -180,6 +180,21 @@ int addTextNoDelete(char* str);
     Stack<int> sp;
     vect<char *> _texts;
 
+    // For IRBuffer (ir_buffer.h), whose text lines live in this pool until
+    // it flushes them here: a string pooled (m owned, as with addAfter()),
+    // a use given back, and a pooled line appended as addAfter() at the
+    // end would (its use moves to the line).
+    char *acquire(char *m) { return poolAcquire(m); }
+    void release(char *p) { poolRelease(p); }
+    void appendPooled(char *p)
+    {
+        _beforeFirst = false;
+        _texts.push_back(p);
+        _it = _texts.end();
+        _it--;
+        position++;
+    }
+
 private:
     // The line pool: every string a slot of _texts points at is owned by
     // this open-addressing hash (content -> one canonical copy), with a

@@ -1357,9 +1357,9 @@ static void valueArgument(NodeToken *e, int arg)
 
 static void appendGenerated(VGen *g)
 {
-    asmFunctions.end();
+    irAsmFunctions.end();
     for (int k = 0; k < g->lines.size(); k++)
-        asmFunctions.addAfter((const char *)g->lines.get(k));
+        irAsmFunctions.addAfter((const char *)g->lines.get(k));
     for (int k = 0; k < g->lines.size(); k++)
         free(g->lines.get(k));
     g->lines.clear();
@@ -1643,9 +1643,9 @@ bool vectorizeLoop(NodeToken *nd)
                 arg++;
             }
         bufferText->addAfter(string_format("call8 %s", name));
-        asmFunctions.end();
+        irAsmFunctions.end();
         for (int k = 0; k < g->lines.size(); k++)
-            asmFunctions.addAfter((const char *)g->lines.get(k));
+            irAsmFunctions.addAfter((const char *)g->lines.get(k));
     }
     if (g != NULL)
     {
