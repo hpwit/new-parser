@@ -9,6 +9,7 @@ What changed, newest first. The [README](README.md) documents the library as it 
 - **Escapes in strings as in C:** `\"` (it ended the compile with "invalid character |92|"), `\\`, `\t`, `\r` and `\e` (Escape) -- only `\n` was decoded. `\n` stays `\r\n`; a backslash before any other character stays as it is written, as before. Test: `string_escapes` (test/fuzz/regressions).
 - **`define` is a name** except right after a `#`, as in C: `int define = 3;` stopped on "Impossible to find token".
 - **Tramway: Old Town**, a city sandbox for the MaTouch 7" in the manner of GT 32: an old town of gabled houses, cobbles, trams and a belfry, with models as polygon meshes. Not run on a board yet. [matouch/Tramway](examples/matouch/Tramway), README [Tramway](README_GAMES.md#tramway-old-town-a-city-of-trams-and-gabled-houses).
+- **Far Lantern**, a space trader for the MaTouch 7": forty systems, a market, jobs, pirates and patrols, docking at turning stations, ships as polygon meshes over pictured planets. Not run on a board yet. [matouch/FarLantern](examples/matouch/FarLantern), README [Far Lantern](README_GAMES.md#far-lantern-a-space-trader).
 
 ### Faster
 

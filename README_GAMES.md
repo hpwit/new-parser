@@ -21,6 +21,7 @@ The games written with ESPLiveScript 2 to show what its compiler can do with who
 * [Driftwing: a flying game over a voxel world](#driftwing-a-flying-game-over-a-voxel-world)
 * [GT 32: a city to drive and walk through](#gt-32-a-city-to-drive-and-walk-through)
 * [Tramway: Old Town, a city of trams and gabled houses](#tramway-old-town-a-city-of-trams-and-gabled-houses)
+* [Far Lantern: a space trader](#far-lantern-a-space-trader)
 * [Game Boy: an emulator of the first Game Boy](#game-boy-an-emulator-of-the-first-game-boy)
 
 ## On the ESP32-S3-Touch-LCD-7
@@ -585,6 +586,22 @@ A day lasts twelve minutes, from four in the afternoon. The sky turns orange and
 What changes against GT 32 is what is drawn: polygon meshes instead of boxes (the hatch has 220 faces, a person about 100), each model's faces drawn in an order stored in the art file for 96 directions of the camera, so nothing is sorted while the game runs; streets of houses each with its floors, windows, shop front and gable; cobbles cast on the road near the camera. The sketch is GT 32's, with the same seven bindings and keys; the board settings and libraries are the same too (PSRAM, the modified `Bus_RGB`, a USB keyboard). Keys: up and down then Enter on the title, the arrows (or Z Q S D) drive or walk, Space brakes, Enter gets in or out, V changes the view, T moves the clock three hours on.
 
 The pictures come from the script compiled as C on a computer (its `tools/check_ref.py`), and the library's compiler compiles the script (54,808 bytes of code, 475,116 of data), but **it has not run on a board yet**: the frame rate and the time to compile there are not known. Its [README](examples/matouch/Tramway/README.md) has the checksums a board built with `RUN_TOUR=1` must print, and the constants that trade detail for speed.
+
+## Far Lantern: a space trader
+
+[matouch/FarLantern](examples/matouch/FarLantern) is a space trading game for the MaTouch 7" board, in one script of 4,500 lines. Fly a small ship between the stations of forty systems: buy where a thing is cheap, sell where it is dear, carry parcels, hunt a pirate for a bounty or run from three of them, and fit a bigger hold, a better laser and stronger shields with what is left. Dock by flying into the lit slot of a turning station; jump between systems on the chart.
+
+<img src="examples/matouch/FarLantern/farlantern.gif" width="400" alt="Far Lantern: the title, the flight in to the home station, the chart, the dock, the market">
+
+| | |
+| --- | --- |
+| <img src="examples/matouch/FarLantern/farlantern_title.png" width="400" alt="The title screen"> | <img src="examples/matouch/FarLantern/farlantern_dock.png" width="400" alt="Coming in to dock, from the cockpit"> |
+| <img src="examples/matouch/FarLantern/farlantern_ring.png" width="400" alt="A station over a ringed world"> | <img src="examples/matouch/FarLantern/farlantern_fight.png" width="400" alt="A pirate in the sights, by a rock"> |
+| <img src="examples/matouch/FarLantern/farlantern_market.png" width="400" alt="The market"> | <img src="examples/matouch/FarLantern/farlantern_chart.png" width="400" alt="The chart"> |
+
+It is drawn the way of GT 32 and Tramway, every pixel once, nearest first: ships, the station, rocks and cargo drums are flat-polygon meshes whose faces are drawn in an order stored in the art file for 54 directions; the planet is a picture from the art file (five of them, one ringed), then the sun, 110 stars and dust. A frame of flight draws about 100 polygons. The sketch is GT 32's, with the same seven bindings and more keys: arrows (or Z Q S D) turn, A and W change speed, Space fires, C holds the cruise drive, J jumps, M opens the chart, V changes the view.
+
+The pictures come from the script compiled as C on a computer (its `tools/check_ref.py`), and the library's compiler compiles the script (52,328 bytes of code, 249,772 of data), but **it has not run on a board yet**. Its [README](examples/matouch/FarLantern/README.md) has the checksums a board built with `RUN_TOUR=1` must print.
 
 ## Game Boy: an emulator of the first Game Boy
 
