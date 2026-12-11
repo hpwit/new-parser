@@ -44,6 +44,24 @@ public:
     // drops n starting at k in one move
     void eraseRange(uint32_t k, uint32_t n);
     void shrink_to_fit();
+    // Parks the items from `from` on at the far end of the storage: they
+    // leave the vect (size() becomes `from`) without being freed or moved
+    // again while the items in front of them change, and come back, in
+    // their order, at the end with unpark(). Inserts grow the storage
+    // round them; the optimizer works on one function at a time this way,
+    // without moving the rest of the program at each line it removes.
+    void park(uint32_t from);
+    uint32_t parked()
+    {
+        return _parked;
+    }
+    // the first parked item
+    T parkedFront()
+    {
+        return point[_capacity - _parked];
+    }
+    // brings the first n parked items back, after the last item
+    void unpark(uint32_t n);
     T *insertAfter(T *object,T asset );
     T *push_front(T asset);
     void clear();
@@ -65,7 +83,11 @@ private:
     // Distinct from _size, which is "how many are actually live" --
     // get()/getptr()/etc. all bounds-check against _size, never this.
     uint32_t _capacity=0;
+    // how many items park() keeps at the end of the storage (its last
+    // _parked slots)
+    uint32_t _parked=0;
     void _growIfFull();
+    void _moveParked(uint32_t oldCapacity);
 };
 
 template <typename T>
@@ -75,6 +97,7 @@ vect<T>::vect()
     size_item = sizeof(T);
     _size = 0;
     _capacity = 0;
+    _parked = 0;
 }
 template <typename T>
 void vect<T>::init()
@@ -83,6 +106,7 @@ void vect<T>::init()
     size_item = sizeof(T);
     _size = 0;
     _capacity = 0;
+    _parked = 0;
 }
 template <typename T>
 vect<T>::~vect()
@@ -114,8 +138,9 @@ T *vect<T>::push_back(T asset)
     // contiguous block big enough after thousands of tiny one-at-a-time
     // grow/shrink cycles. Doubling turns that into O(log n) reallocations
     // instead of O(n).
-    if (_size >= _capacity)
+    if (_size + _parked >= _capacity)
     {
+        uint32_t oldCapacity = _capacity;
         int new_capacity = (_capacity == 0) ? 1 : (int)_capacity * 2;
         T *point2 = (point == NULL) ? (T *)compile_alloc((size_t)new_capacity * size_item)
                                      : (T *)p_realloc(point, new_capacity * size_item);
@@ -125,6 +150,7 @@ T *vect<T>::push_back(T asset)
         }
         point = point2;
         _capacity = (uint32_t)new_capacity;
+        _moveParked(oldCapacity);
     }
     memcpy(point + _size, &asset, size_item);
     _size++;
@@ -216,12 +242,43 @@ T *vect<T>::end()
 template <typename T>
 void vect<T>::_growIfFull()
 {
-    if (_size >= _capacity)
+    if (_size + _parked >= _capacity)
     {
+        uint32_t oldCapacity = _capacity;
         int new_capacity = (_capacity == 0) ? 1 : (int)_capacity * 2;
         point = (T *)p_realloc(point, new_capacity * size_item);
         _capacity = (uint32_t)new_capacity;
+        _moveParked(oldCapacity);
     }
+}
+
+// After the storage grew from oldCapacity: the parked items back at its end.
+template <typename T>
+void vect<T>::_moveParked(uint32_t oldCapacity)
+{
+    if (_parked > 0)
+        memmove(point + _capacity - _parked, point + oldCapacity - _parked, _parked * size_item);
+}
+
+template <typename T>
+void vect<T>::park(uint32_t from)
+{
+    if (from >= _size)
+        return;
+    uint32_t n = _size - from;
+    memmove(point + _capacity - _parked - n, point + from, n * size_item);
+    _parked += n;
+    _size = from;
+}
+
+template <typename T>
+void vect<T>::unpark(uint32_t n)
+{
+    if (n > _parked)
+        n = _parked;
+    memmove(point + _size, point + _capacity - _parked, n * size_item);
+    _size += n;
+    _parked -= n;
 }
 
 template <typename T>
@@ -292,6 +349,8 @@ void vect<T>::shrink_to_fit()
     // long stretch where the vect's final size is now known and stable
     // (tokenize.cpp/stackfunctions.h already do, at exactly those
     // points).
+    if (_parked > 0)
+        return; // their slots are the end of the storage
     if (_size == 0 and point != NULL)
     {
         free(point);
@@ -333,6 +392,7 @@ void vect<T>::clear()
         free(point);
     _size = 0;
     _capacity = 0;
+    _parked = 0;
     point = NULL;
 }
 template <typename T>

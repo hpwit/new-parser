@@ -3554,26 +3554,34 @@ static int packTemporaries(Text *text, int start, int end)
 void allocateLoopRegisters(Text *text)
 {
     char line[160];
-    int i = 0;
-    while (i < text->size())
+    // One function at a time, the rest of the program parked at the end
+    // of the line array's storage (vect::park()): the passes remove and
+    // insert lines at the end of the live ones, so no line after the
+    // function moves. Removing a line used to move the whole rest of the
+    // program: 74 MB for GT 32, seconds in PSRAM.
+    vect<char *> &lines = text->_texts;
+    int total = text->size();
+    lines.park(0);
+    text->version++; // see Text::version
+    while (lines.parked() > 0)
     {
-        compileProgressStep(i, text->size());
-        trimmedLine(*text->getChildAtPos(i), line, sizeof(line));
+        compileProgressStep(total - (int)lines.parked(), total);
+        trimmedLine(lines.parkedFront(), line, sizeof(line));
+        lines.unpark(1);
         if (!isFunctionLabel(line))
-        {
-            i++;
             continue;
-        }
         // ___ffdiv and the like are hand-written: left as they are
         bool handWritten = strncmp(line, "@___", 4) == 0;
-        int end = i + 1;
-        while (end < text->size())
+        int i = text->size() - 1;
+        while (lines.parked() > 0)
         {
-            trimmedLine(*text->getChildAtPos(end), line, sizeof(line));
+            trimmedLine(lines.parkedFront(), line, sizeof(line));
             if (isFunctionLabel(line))
                 break;
-            end++;
+            lines.unpark(1);
         }
+        text->version++;
+        int end = text->size();
         if (!handWritten)
         {
             IRCache decoded; // this function's lines, decoded once
@@ -3610,7 +3618,6 @@ void allocateLoopRegisters(Text *text)
             }
             end -= eraseBlankLines(text, i + 1, end);
         }
-        i = end;
     }
 }
 
