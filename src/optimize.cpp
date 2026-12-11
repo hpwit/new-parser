@@ -3087,6 +3087,22 @@ static int pruneCallSaves(Text *text, int start, LineFlow *f)
     return removed;
 }
 
+// Whether `line`'s instruction is one of `names` (a list ending in NULL):
+// a look at its first word, before copying and splitting the line.
+static bool opcodeIs(const char *line, const char *const *names)
+{
+    size_t len = strcspn(line, " ");
+    if (line[len] != ' ')
+        return false; // no operands: splitInstruction() gives none
+    for (; *names != NULL; names++)
+        if (strlen(*names) == len && strncmp(line, *names, len) == 0)
+            return true;
+    return false;
+}
+
+static const char *const copyOpcodes[] = {"mov", "movr", "mov.s", NULL};
+static const char *const tidyOpcodes[] = {"mov", "movr", "mov.s", "extui", "mull", "addi", NULL};
+
 static int tidyFunction(Text *text, int start, int end)
 {
     LineFlow f;
@@ -3098,6 +3114,10 @@ static int tidyFunction(Text *text, int start, int end)
     for (int i = 1; i < f.n; i++)
     {
         if (f.line[i][0] == 0 || f.line[i - 1][0] == 0)
+            continue;
+        // only these instructions are looked at below: the others are
+        // neither copied nor split (most of a function's lines)
+        if (!opcodeIs(f.line[i], tidyOpcodes))
             continue;
         copyLine(buf, sizeof(buf), f.line[i]);
         int m = splitInstruction(buf, &op, ops);
@@ -3199,6 +3219,8 @@ static int tidyFunction(Text *text, int start, int end)
         return 0;
     for (int i = 0; i + 1 < f.n; i++)
     {
+        if (!opcodeIs(f.line[i], copyOpcodes))
+            continue;
         copyLine(buf, sizeof(buf), f.line[i]);
         int m = splitInstruction(buf, &op, ops);
         if (!isRegisterCopy(op, ops, m))
@@ -3277,6 +3299,11 @@ static int tidyFunction(Text *text, int start, int end)
     }
     for (int i = 0; i < f.n; i++)
     {
+        // removed below only when it writes one register, which is dead
+        // after it: known from the flow before the line is split
+        uint32_t d = f.def[i];
+        if (d == 0 || (d & (d - 1)) != 0 || (f.liveOut[i] & d) != 0)
+            continue;
         copyLine(buf, sizeof(buf), f.line[i]);
         int m = splitInstruction(buf, &op, ops);
         // a load from the frame is as pure as an add (a float restored
