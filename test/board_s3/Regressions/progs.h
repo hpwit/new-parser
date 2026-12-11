@@ -198,6 +198,41 @@ void main()
    emit(low16s(65535, 2));
 }
 )EOS";
+static const char s_bit_operators_keep_registers[] = R"EOS(// & | << >> % each kept a register: a statement with several of them worked its way down from a15 to a6, where an array store keeps its address, and stored through a temporary (it hung).
+external void emit(int v);
+int t[4];
+s_int s[4];
+uint8_t bytes[4];
+
+int pack(int r, int g, int b)
+{
+   return ((r & 255) << 16) | ((g & 255) << 8) | (b & 255);
+}
+
+void main()
+{
+   int a = 16691570;
+   int b = 16624750;
+   t[1] = ((((a >> 16) & 255) | ((b >> 16) & 255)) - (((a >> 16) & 255) & ((b >> 16) & 255)));
+   emit(t[1]);
+   int k = 2;
+   t[k] = ((((a >> 8) & 255) | ((b >> 8) & 255)) - (((a >> 8) & 255) & ((b >> 8) & 255)));
+   emit(t[k]);
+   s[3] = (((a & 255) | (b & 255)) - ((a & 255) & (b & 255))) + (((a >> 4) & 15) << 4) + ((b >> 20) % 7);
+   emit(s[3]);
+   bytes[0] = ((a >> 3) & 31) | (((b >> 5) & 3) << 5) | (((a >> 9) & 1) << 7);
+   emit(bytes[0]);
+   t[0] = pack((a >> 16) & 255, (b >> 8) & 255, (a | b) & 255) + (((a % 1000) << 2) | ((b % 1000) >> 2));
+   emit(t[0]);
+   int r = ((((a >> 16) & 255) | ((b >> 16) & 255)) - (((a >> 16) & 255) & ((b >> 16) & 255))) * ((a & 7) + 1);
+   emit(r);
+   t[3] = ((((a >> 1) & 3) << 2) | (((b >> 2) & 3) << 4) | (((a >> 3) & 3) << 6) | (((b >> 4) & 3) << 8)) + (((a >> 5) % 5) | ((b >> 6) % 3));
+   emit(t[3]);
+   emit(a);
+   emit(b);
+   emit(k);
+}
+)EOS";
 static const char s_bitwise_and[] = R"EOS(// binary &: a condition on its own, in expressions, after a shift, on globals and arrays, mixed with | and with comparisons (it used to be read as an address-of and crash the compiler).
 external void emit(int v);
 int font[3] = {31599, 11415, 29671};
@@ -973,6 +1008,34 @@ void main()
    for (int z0 = 0; z0 < 4; z0++)
       for (int z1 = 0; z1 < 5; z1++)
          emit(N[z0, z1]);
+}
+)EOS";
+static const char s_deepest_expressions[] = R"EOS(// The deepest expressions that fit the registers (one level more is now a compile error, "Expression too deep"): 9 levels in an indexed store, whose address waits in a6; 13 elsewhere, above x0 (or a parameter) kept in a2, which a 14th level overwrote.
+external void emit(int v);
+int t[4];
+int g[3,4];
+int f(int a, int b) { return a - b; }
+int deep(int a, int b)
+{
+   int c = a + b;
+   int d = (a & (b | (c + (a + (b * (c - (a + (b - (c & (a | (b + (c + a))))))))))));
+   return d + a;
+}
+void main()
+{
+   int x0 = 3; int x1 = 7; int x2 = 11; int x3 = 13; int x4 = 17; int x5 = 19;
+   int k = 2;
+   t[k] = (x0 * (x1 - (x2 + (x3 - (x4 & (x5 | (x0 + (x1 + x2))))))));
+   emit(t[k]);
+   int i = 1; int j = 2;
+   g[i,j] = (x0 * (x1 - (x2 + (x3 - (x4 & (x5 | (x0 + (x1 + x2))))))));
+   emit(g[i,j]);
+   int r = (x0 & (x1 | (x2 + (x3 + (x4 * (x5 - (x0 + (x1 - (x2 & (x3 | (x4 + (x5 + x0))))))))))));
+   emit(r);
+   emit((x0 & (x1 | (x2 + (x3 + (x4 * (x5 - (x0 + (x1 - (x2 & (x3 | (x4 + (x5 + x0)))))))))))));
+   emit(f(x1, (x0 & (x1 | (x2 + (x3 + (x4 * (x5 - (x0 + (x1 - (x2 & (x3 | (x4 + (x5 + x0))))))))))))));
+   emit(deep(5, 9));
+   emit(x0);
 }
 )EOS";
 static const char s_do_while[] = R"EOS(// do/while, break and continue in it
@@ -4052,6 +4115,40 @@ void main()
    for (char *s : names) { emit(len(s) * 10); }
 }
 )EOS";
+static const char s_string_escapes[] = R"EOS(// A string's escapes: \" did not end the string but the compile ("invalid character |92|"), and only \n was decoded; now \" \\ \t \r \e as in C and in a character literal, an unknown one kept as written.
+external void emit(int v);
+char *s = "a\"b\\c\td\re";
+char *k = "q\zq";
+char *n = "x\ny";
+
+int length(char *p)
+{
+   int i = 0;
+   while (p[i] != 0)
+   {
+      i++;
+   }
+   return i;
+}
+
+void main()
+{
+   for (int i = 0; i < length(s); i++)
+   {
+      emit(s[i]);
+   }
+   emit(length(s));
+   emit(length(k));
+   emit(k[1]);
+   emit(k[2]);
+   emit(length(n));
+   emit(n[1]);
+   emit(n[2]);
+   char *e = "\e[0m";
+   emit(e[0]);
+   emit(length(e));
+}
+)EOS";
 static const char s_string_struct_fields[] = R"EOS(// char * struct fields: strings in a struct array's initializer and in a single struct's, assigned, passed as char *, through for (i in shop)
 external void emit(int v);
 struct item
@@ -4238,6 +4335,162 @@ void main()
    emit(classify(1000));
    emit(classify(70000));
    emit(classify(-70000));
+}
+)EOS";
+static const char s_switch_many_cases[] = R"EOS(// A switch of 8 cases or more finds its case by halving the sorted values: values in and out of the B4CONST table, 0, negatives, large ones, cases out of order, fall through, default in the middle or absent, nested.
+external void emit(int v);
+
+int big(int v)
+{
+   int r = 0;
+   switch (v)
+   {
+   case 300000:
+      r = 1;
+      break;
+   case -7:
+      r = 2;
+      break;
+   case 0:
+      r = 3;
+      break;
+   case 256:
+      r = 4;
+   case 5:
+      r = r + 5;
+      break;
+   default:
+      r = 99;
+      break;
+   case 1000:
+      r = 6;
+      break;
+   case -1:
+      r = 7;
+      break;
+   case 10:
+      r = 8;
+      break;
+   case 11:
+      r = 9;
+      break;
+   case 12:
+      r = 10;
+      break;
+   case 13:
+      r = 11;
+      break;
+   case 4096:
+      r = 12;
+      break;
+   case -100000:
+      r = 13;
+      break;
+   case 64:
+      r = 14;
+      break;
+   case 63:
+      r = 15;
+      break;
+   case 65:
+      r = 16;
+      break;
+   case 2:
+      r = 17;
+      break;
+   }
+   return r;
+}
+
+int noDefault(int v)
+{
+   int r = -1;
+   switch (v * 2)
+   {
+   case 2:
+      r = 1;
+      break;
+   case 4:
+      r = 2;
+      break;
+   case 6:
+      r = 3;
+      break;
+   case 8:
+      r = 4;
+      break;
+   case 20:
+      r = 5;
+      break;
+   case 22:
+      r = 6;
+      break;
+   case 24:
+      r = 7;
+      break;
+   case 26:
+      r = 8;
+      break;
+   }
+   return r;
+}
+
+int nested(int a, int b)
+{
+   int r = 0;
+   switch (a)
+   {
+   case 1:
+   case 2:
+   case 3:
+   case 4:
+      switch (b)
+      {
+      case 1: r = 10; break;
+      case 2: r = 20; break;
+      case 3: r = 30; break;
+      case 4: r = 40; break;
+      case 5: r = 50; break;
+      case 6: r = 60; break;
+      case 7: r = 70; break;
+      case 8: r = 80; break;
+      case 9: r = 90; break;
+      }
+      r = r + a;
+      break;
+   case 5: r = 5; break;
+   case 6: r = 6; break;
+   case 7: r = 7; break;
+   case 8: r = 8; break;
+   default: r = -a; break;
+   }
+   return r;
+}
+
+void main()
+{
+   int values[24] = {300000, -7, 0, 256, 5, 1000, -1, 10, 11, 12, 13, 4096, -100000, 64, 63, 65, 2, 1, 3, -2, 299999, 300001, 66, -100001};
+   for (int i = 0; i < 24; i++)
+   {
+      emit(big(values[i]));
+   }
+   int sum = 0;
+   for (int v = -20; v < 400; v++)
+   {
+      sum = sum * 3 + big(v);
+   }
+   emit(sum);
+   for (int v = -2; v < 16; v++)
+   {
+      emit(noDefault(v));
+   }
+   for (int a = 0; a < 10; a++)
+   {
+      for (int b = 0; b < 11; b++)
+      {
+         emit(nested(a, b));
+      }
+   }
 }
 )EOS";
 static const char s_switch_nested_switch[] = R"EOS(// switch inside a case of another switch; break and return from the inner one.
@@ -4732,6 +4985,7 @@ struct Program
 static const Program programs[] = {
     {"argument_temporaries", s_argument_temporaries, 49, 2069631336u},
     {"asm_functions", s_asm_functions, 19, 1754386347u},
+    {"bit_operators_keep_registers", s_bit_operators_keep_registers, 10, 932669692u},
     {"bitwise_and", s_bitwise_and, 10, 2430894837u},
     {"call_argument_not_renamed", s_call_argument_not_renamed, 62, 372661857u},
     {"call_result_hoisted_from_loop", s_call_result_hoisted_from_loop, 49, 3856455868u},
@@ -4742,6 +4996,7 @@ static const Program programs[] = {
     {"copy_source_overwritten", s_copy_source_overwritten, 49, 302907269u},
     {"dangling_else_chain", s_dangling_else_chain, 49, 2069631336u},
     {"dangling_else_nested_if", s_dangling_else_nested_if, 50, 2374216527u},
+    {"deepest_expressions", s_deepest_expressions, 7, 919951230u},
     {"do_while", s_do_while, 21, 2601798239u},
     {"enums", s_enums, 18, 631193487u},
     {"ffloat_arithmetic", s_ffloat_arithmetic, 30, 2057505975u},
@@ -4793,11 +5048,13 @@ static const Program programs[] = {
     {"stack_parameters", s_stack_parameters, 19, 2672201002u},
     {"store_invalidates_reload", s_store_invalidates_reload, 49, 329145703u},
     {"string_arrays", s_string_arrays, 13, 1458005971u},
+    {"string_escapes", s_string_escapes, 18, 296959030u},
     {"string_struct_fields", s_string_struct_fields, 17, 1858983649u},
     {"struct_member_increment", s_struct_member_increment, 3, 5954u},
     {"switch_braced_bodies_and_blocks", s_switch_braced_bodies_and_blocks, 5, 367114u},
     {"switch_break_continue_in_loop", s_switch_break_continue_in_loop, 2, 2952325u},
     {"switch_fallthrough_default_middle", s_switch_fallthrough_default_middle, 14, 4190080863u},
+    {"switch_many_cases", s_switch_many_cases, 153, 1069499658u},
     {"switch_nested_switch", s_switch_nested_switch, 9, 237700762u},
     {"switch_no_default_and_empty", s_switch_no_default_and_empty, 2, 68u},
     {"switch_value_from_call_and_types", s_switch_value_from_call_and_types, 9, 3181524887u},
