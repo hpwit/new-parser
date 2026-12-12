@@ -4081,6 +4081,21 @@ static void runManyArgumentsTest()
         ok = false;
     }
     Error.error = 0;
+    // two CRGB compared: an error (only the blue was compared); pointers
+    // and members are compared as usual
+    if (compileForTest("CRGB crgbLeds[4];\nint n;\nvoid main(){ if (crgbLeds[1] == CRGB(1, 2, 3)) { n = 1; } }\n") ||
+        Error.error != crgbCompare)
+    {
+        printf("       crgbLeds[1] == CRGB(1, 2, 3): error %d, expected %d\n", Error.error, (int)crgbCompare);
+        ok = false;
+    }
+    Error.error = 0;
+    if (!compileForTest("CRGB crgbLeds[4];\nint n;\nvoid main(){ CRGB *p = crgbLeds; if (p == &crgbLeds[1] || crgbLeds[1].red == 3) { n = 1; } }\n"))
+    {
+        printf("       CRGB pointers and members compared: error %d\n", Error.error);
+        ok = false;
+    }
+    Error.error = 0;
     // a char array as 5th value: parked in a stack slot, reloaded whole
     // (it used to come back through l8ui, one byte of the address)
     if (!compileForTest("int n;\nchar color[12];\nvoid main(){ printfln(\"%d %d %d %s\", n, n, n, color); }\n"))

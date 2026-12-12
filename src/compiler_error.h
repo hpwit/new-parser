@@ -60,6 +60,7 @@ structReturn,
 shaderError,
 expressionTooDeep,
 tooManyStructs,
+crgbCompare,
 };
 struct error_message_struct
 {

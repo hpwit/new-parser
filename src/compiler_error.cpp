@@ -59,7 +59,8 @@ const char *error_messages[]=
     "A function can't return a structure: give it a pointer to fill",
     "Shader",
     "Expression too deep for the registers: put part of it in a variable first",
-    "Too many structures: 256 at most, the host's included"
+    "Too many structures: 256 at most, the host's included",
+    "Two CRGB can't be compared yet: compare their members (a.red == b.red && a.green == b.green && a.blue == b.blue)"
 
 };
 char error_detail[240] = "";

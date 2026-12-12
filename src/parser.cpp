@@ -4416,6 +4416,31 @@ void Parser::truthTest()
 // the expression being parsed is the condition of an if, while or for
 static bool conditionExpr = false;
 
+// A CRGB or CRGBW value (a variable, an element, CRGB(...), a function
+// giving one), not a pointer to one: a comparison of two compared only
+// their last byte, the blue.
+static bool isLedValue(NodeToken *nd)
+{
+    while (nd != NULL && nd->_nodetype == changeTypeNode && strlen(nd->getText()) == 0 && nd->children_size() == 1)
+        nd = nd->getChildPtr(0);
+    if (nd == NULL)
+        return false;
+    if (nd->_nodetype == callFunctionNode || nd->_nodetype == extCallFunctionNode)
+        return nd->children_size() > 0 && (nd->getChildPtr(0)->getVarType() == __CRGB__ || nd->getChildPtr(0)->getVarType() == __CRGBW__);
+    if (nd->_vartype != __CRGB__ && nd->_vartype != __CRGBW__)
+        return false;
+    // CRGB(r, g, b)
+    if (nd->_nodetype == numberNode)
+        return nd->children_size() > 0;
+    // a variable or an element, not a pointer (&leds[1] is an operator)
+    if (nd->_nodetype != globalVariableNode && nd->_nodetype != localVariableNode &&
+        nd->_nodetype != localVariableNodeAsRegister && nd->_nodetype != extGlobalVariableNode)
+        return false;
+    if (nd->asPointer) // &leds[1]: an address
+        return false;
+    return !(nd->isPointer && nd->children_size() == 0);
+}
+
 void Parser::parseExprAndOr()
 {
     bool condition = conditionExpr;
@@ -4569,6 +4594,11 @@ void Parser::parseExprConditionnal()
         sav_t.pop_back();
         parseExpr();
         RETURN_IF_ERROR
+        {
+            NodeToken *test = current_node->parent;
+            if (test->children_size() == 2 && (isLedValue(test->getChildPtr(0)) || isLedValue(test->getChildPtr(1))))
+                RETURN_ERROR(crgbCompare)
+        }
 
         current_node = current_node->parent;
         current_node = current_node->parent;

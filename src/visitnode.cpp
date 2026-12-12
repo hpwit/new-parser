@@ -575,13 +575,27 @@ void _visitnumberNode(NodeToken *nd)
     // register_numl.duplicate();
     if (nd->children_size() > 0)
     {
+        // CRGB(r, g, b): each component leaves one position, its end, where
+        // its store goes. An array read in a component (`bTab[h]`) leaves
+        // one more of its own: only the component's last is kept, or the
+        // stores went to the array read's (`leds[k] = CRGB(rg & 255,
+        // (rg >> 8) & 255, bTab[h]);` stored h as the red)
         for (int i = 0; i < nd->children_size(); i++)
         {
+            int before = bufferText->sp._stack.size();
             register_numl.duplicate();
             nd->getChildPtr(i)->visitNode();
             // register_numl.pop();
             // bufferText->sp.push(bufferText->get());
             register_numl.pop();
+            int after = bufferText->sp._stack.size();
+            if (nd->children_size() > 1 && after > before + 1)
+            {
+                int end = bufferText->sp._stack[after - 1];
+                while ((int)bufferText->sp._stack.size() > before)
+                    bufferText->sp.pop();
+                bufferText->sp.push(end);
+            }
         }
     }
     else
