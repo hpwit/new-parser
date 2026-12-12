@@ -353,6 +353,8 @@ Everything else is the same: `int`, `vint16`, `vrgb`, a row that leaves early (e
 
 For 8 pixels the vector code stores two values each, red and green in one, blue in the other (two `ee.vst.128.ip`), and a short loop in ordinary instructions writes the 3 bytes of each pixel to the picture. That loop is the cost: the 400x240 plasma above takes 13.9 ms a frame on a MaTouch 7" in RGB888, 11.1 ms in RGB565.
 
+[examples/matouch/ShaderRainbow888](../examples/matouch/ShaderRainbow888) is ShaderRainbow's rainbow in RGB888: each row of 800 pixels is shaded into a line of 2400 bytes, checked byte by byte against FastLED's `CHSV` (0 bytes differ), then turned into the panel's RGB565 by the sketch, as the driver of an RGB888 display would take it. The shader takes 51.8 ms for the 384000 pixels.
+
 ## What the compiler writes
 
 The shader is translated before the parser reads it (`src/shader.cpp`), into plain LiveScript that the rest of the compiler compiles as usual:
