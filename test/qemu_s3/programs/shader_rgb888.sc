@@ -1,6 +1,6 @@
 // Shaders (src/shader.cpp) that give 3 bytes a pixel: `shader CRGB`,
-// rgb888() and bgr888(), here into a uint8_t picture so that every byte can
-// be read (a CRGB picture gets the same bytes: checked on the board). Values
+// rgb888() and bgr888(), into a uint8_t picture and into a CRGB one (as an
+// LED strip's leds), read byte by byte and as red, green, blue. Values
 // below 0 and above 255 in every channel, a row that leaves early, pictures
 // 150 wide (more than the 128 pixels of one pass, not a multiple of 8)
 // starting 5 bytes into an array: the bytes around them must stay as they
@@ -11,6 +11,7 @@ external void emit(int v);
 #define H 5
 
 uint8_t picture[W * H * 3 + 16];
+CRGB leds[W * H + 4];
 int widths[8] = {1, 7, 8, 9, 127, 128, 129, 136};
 
 // each channel goes past both ends; the blue one depends on the row only
@@ -48,6 +49,26 @@ void fill()
    }
 }
 
+void showLeds(int pixels)
+{
+   for (int i = 0; i < pixels; i++)
+   {
+      emit(leds[i].red);
+      emit(leds[i].green);
+      emit(leds[i].blue);
+   }
+}
+
+void fillLeds()
+{
+   for (int i = 0; i < W * H + 4; i++)
+   {
+      leds[i].red = 7;
+      leds[i].green = 8;
+      leds[i].blue = 9;
+   }
+}
+
 void main()
 {
    fill();
@@ -63,4 +84,11 @@ void main()
       shadeRows(&picture[1], widths[n], 1, 4, mixed);
       show(widths[n] * 9 + 4);
    }
+   // a CRGB picture, from its second pixel: the pixels around stay as they were
+   fillLeds();
+   shade(&leds[1], W, H, ramps);
+   showLeds(W * H + 4);
+   fillLeds();
+   shadeRows(leds, 37, 0, 5, mixed);
+   showLeds(37 * 5 + 2);
 }
