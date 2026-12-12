@@ -2,14 +2,16 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
-## Unreleased
+## 2.5.0 (2026-12-11)
+
+A compiler 18% faster on the board for the same machine code (GT 32 33.9 s -> 27.7 s), escapes in strings as in C, a `switch` of many cases found by halving, clear errors instead of wrong code, and two MaTouch games checked on the board.
 
 ### Added
 
 - **Escapes in strings as in C:** `\"` (it ended the compile with "invalid character |92|"), `\\`, `\t`, `\r` and `\e` (Escape) -- only `\n` was decoded. `\n` stays `\r\n`; a backslash before any other character stays as it is written, as before. Test: `string_escapes` (test/fuzz/regressions).
 - **`define` is a name** except right after a `#`, as in C: `int define = 3;` stopped on "Impossible to find token".
-- **Tramway: Old Town**, a city sandbox for the MaTouch 7" in the manner of GT 32: an old town of gabled houses, cobbles, trams and a belfry, with models as polygon meshes. Not run on a board yet. [matouch/Tramway](examples/matouch/Tramway), README [Tramway](README_GAMES.md#tramway-old-town-a-city-of-trams-and-gabled-houses).
-- **Far Lantern**, a space trader for the MaTouch 7": forty systems, a market, jobs, pirates and patrols, docking at turning stations, ships as polygon meshes over pictured planets. Not run on a board yet. [matouch/FarLantern](examples/matouch/FarLantern), README [Far Lantern](README_GAMES.md#far-lantern-a-space-trader).
+- **Tramway: Old Town**, a city sandbox for the MaTouch 7" in the manner of GT 32: an old town of gabled houses, cobbles, trams and a belfry, with models as polygon meshes. On the MaTouch it compiles in 33 s and runs at about 24 frames a second; the board prints the 24 checksums of the C build's tour. [matouch/Tramway](examples/matouch/Tramway), README [Tramway](README_GAMES.md#tramway-old-town-a-city-of-trams-and-gabled-houses).
+- **Far Lantern**, a space trader for the MaTouch 7": forty systems, a market, jobs, pirates and patrols, docking at turning stations, ships as polygon meshes over pictured planets. On the MaTouch it compiles in 30 s and runs at 27 to 40 frames a second; the board prints the 30 checksums of the C build's tour. Five calls with two random draws as arguments were written as two statements: the script computes a call's arguments from the last to the first, C on a computer often from the first, and the checksums the C build gives must be the board's. [matouch/FarLantern](examples/matouch/FarLantern), README [Far Lantern](README_GAMES.md#far-lantern-a-space-trader).
 
 ### Faster
 

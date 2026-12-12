@@ -585,7 +585,7 @@ A day lasts twelve minutes, from four in the afternoon. The sky turns orange and
 
 What changes against GT 32 is what is drawn: polygon meshes instead of boxes (the hatch has 220 faces, a person about 100), each model's faces drawn in an order stored in the art file for 96 directions of the camera, so nothing is sorted while the game runs; streets of houses each with its floors, windows, shop front and gable; cobbles cast on the road near the camera. The sketch is GT 32's, with the same seven bindings and keys; the board settings and libraries are the same too (PSRAM, the modified `Bus_RGB`, a USB keyboard). Keys: up and down then Enter on the title, the arrows (or Z Q S D) drive or walk, Space brakes, Enter gets in or out, V changes the view, T moves the clock three hours on.
 
-The pictures come from the script compiled as C on a computer (its `tools/check_ref.py`), and the library's compiler compiles the script (54,808 bytes of code, 475,116 of data), but **it has not run on a board yet**: the frame rate and the time to compile there are not known. Its [README](examples/matouch/Tramway/README.md) has the checksums a board built with `RUN_TOUR=1` must print, and the constants that trade detail for speed.
+The pictures come from the script compiled as C on a computer (its `tools/check_ref.py`), and the board draws the same pictures: built with `RUN_TOUR=1`, the MaTouch prints the 24 checksums of the tour that the C build gives. It compiles on the board in 33 seconds (54,912 bytes of code) and runs at about 24 frames a second, with the script taking 29 to 35 ms a frame. Its [README](examples/matouch/Tramway/README.md) has the checksums and the constants that trade detail for speed.
 
 ## Far Lantern: a space trader
 
@@ -601,7 +601,7 @@ The pictures come from the script compiled as C on a computer (its `tools/check_
 
 It is drawn the way of GT 32 and Tramway, every pixel once, nearest first: ships, the station, rocks and cargo drums are flat-polygon meshes whose faces are drawn in an order stored in the art file for 54 directions; the planet is a picture from the art file (five of them, one ringed), then the sun, 110 stars and dust. A frame of flight draws about 100 polygons. The sketch is GT 32's, with the same seven bindings and more keys: arrows (or Z Q S D) turn, A and W change speed, Space fires, C holds the cruise drive, J jumps, M opens the chart, V changes the view.
 
-The pictures come from the script compiled as C on a computer (its `tools/check_ref.py`), and the library's compiler compiles the script (52,328 bytes of code, 249,772 of data), but **it has not run on a board yet**. Its [README](examples/matouch/FarLantern/README.md) has the checksums a board built with `RUN_TOUR=1` must print.
+The pictures come from the script compiled as C on a computer (its `tools/check_ref.py`), and the board draws the same pictures: built with `RUN_TOUR=1`, the MaTouch prints the 30 checksums of the tour that the C build gives. It compiles on the board in 30 seconds (52,432 bytes of code) and runs at 27 to 40 frames a second, with the script taking 14 to 22 ms a frame. Its [README](examples/matouch/FarLantern/README.md) has the checksums.
 
 ## Game Boy: an emulator of the first Game Boy
 
@@ -614,7 +614,7 @@ The pictures come from the script compiled as C on a computer (its `tools/check_
 | <img src="examples/matouch/GameBoy/gameboy_cpu_instrs.png" width="320" alt="Blargg's cpu_instrs: passed all tests"> | <img src="examples/matouch/GameBoy/gameboy_acid2.png" width="320" alt="dmg-acid2"> |
 | *Blargg's `cpu_instrs`: the 11 tests of the processor pass* | *[dmg-acid2](https://github.com/mattcurrie/dmg-acid2) by Matt Currie (MIT): the reference picture, pixel for pixel* |
 
-Copy your `.gb` cartridges to the root of the microSD card (or of the FFat partition) and upload the sketch with a USB keyboard plugged into the board. After about 15 seconds of compiling, the list of cartridges appears: choose one with up and down and press Enter. The picture is shown three times as big, 480x432, in the middle of the screen; the pixel size is `#define pixelsize 3` at the top of `tools/gameboy.sc`.
+Copy your `.gb` cartridges to the root of the microSD card (or of the FFat partition) and upload the sketch with a USB keyboard plugged into the board. After about 6 seconds of compiling, the list of cartridges appears: choose one with up and down and press Enter. The picture is shown three times as big, 480x432, in the middle of the screen; the pixel size is `#define pixelsize 3` at the top of `tools/gameboy.sc`.
 
 | Game Boy | Keyboard |
 | --- | --- |

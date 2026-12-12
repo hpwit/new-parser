@@ -66,7 +66,7 @@ Checked on a computer:
 - **The stored orders are right.** Measured from random places round each model, drawing in the stored order gets 0.06% of a model's pixels wrong on average at worst (the station), and 1.6% from the worst place found (the Kestrel).
 - **It is light on polygons.** A frame of flight in the tour draws about 100 polygons, 149 at most; the busiest frame of the random runs drew 151. GT 32 stops at 600.
 
-Not checked: **nothing here has run on a board.** The sketch was not compiled for the ESP32 either. The frame rate, the memory on the board and the time to compile there are unknown. What is likeliest to cost time is not the polygons but the planet when it fills the view (`drawPic`, a pixel at a time). The same check as GT 32's is ready: build with `RUN_TOUR=1` and compare the board's output with these checksums (frame, then checksum):
+**On the board** (MaTouch 7", ESP32-S3), built with `RUN_TOUR=1`: the 30 checksums below, the ones the C build gives, all printed by the board. It compiles there in 30 seconds (52,432 bytes of code) and runs at 27 to 40 frames a second during the tour, the script taking 14 to 22 ms a frame and `present()` 12 to 16 ms. The checksums (frame, then checksum):
 
 ```
   9 62b779e4    19 1428dd0d    29 caf973c1    39 89dabd6f    49 49e27c45    59 801f5007

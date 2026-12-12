@@ -56,7 +56,7 @@ Checked on a computer:
 - **It plays.** Compiled as C, the script ran the 240-frame tour, and 5,000 more frames with random keys under the address and undefined-behaviour sanitizers: no index out of an array, no overflow, no division by zero.
 - **Its cost is near GT 32's.** The tour draws 522 polygons a frame on average and 676 at most; GT 32 stops at 600.
 
-Not checked: **nothing here has run on a board.** The frame rate, the memory on the board and the time to compile there are unknown. GT 32's script was checked against its C build frame by frame; the same check is ready here. Build with `RUN_TOUR=1` and compare the board's output with these checksums (frame, then checksum):
+**On the board** (MaTouch 7", ESP32-S3), built with `RUN_TOUR=1`: the 24 checksums below, the ones the C build gives, all printed by the board. It compiles there in 33 seconds (54,912 bytes of code) and runs at about 24 frames a second, the script taking 29 to 35 ms a frame and `present()` 8 to 11 ms. The checksums (frame, then checksum):
 
 ```
 9 cbf68152    19 5ce0e444    29 162297dc    39 bdaa4526    49 d4bc139c    59 fcaf9e79

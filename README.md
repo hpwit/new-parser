@@ -39,7 +39,7 @@ Two programs show where this has got to, and on the ESP32-S3 shaders go further,
 
 [matouch/GameBoy](examples/matouch/GameBoy) is an emulator of the first Game Boy written as one script of 1342 lines: its processor with every instruction timed to the clock cycle, the cartridge chips MBC1, MBC3 and MBC5, the timer, the interrupts, the picture drawn a line at a time (background, window, sprites) and the buttons. It lists the `.gb` cartridges on the SD card (or SolarOS's `/flash`) and plays the one you pick.
 
-On the ESP32-S3 it runs **at the real Game Boy's speed: 59.7 frames a second**, measured on the board over a minute of Super Mario Land and of The Legend of Zelda: Link's Awakening (title, menus, play). Each second about 49 of those frames are drawn, as many as the 800x480 panel shows; the others are emulated without being drawn, so the game never slows down. It is exact as well as fast: it passes Blargg's `cpu_instrs` (all 11 tests) and `instr_timing`, its picture of `dmg-acid2` is identical to the reference pixel for pixel, and the emulated machine is in the same state on the board as on a computer, frame after frame (1098 frames compared). It compiles on the board in 15 seconds.
+On the ESP32-S3 it runs **at the real Game Boy's speed: 59.7 frames a second**, measured on the board over a minute of Super Mario Land and of The Legend of Zelda: Link's Awakening (title, menus, play). Each second about 49 of those frames are drawn, as many as the 800x480 panel shows; the others are emulated without being drawn, so the game never slows down. It is exact as well as fast: it passes Blargg's `cpu_instrs` (all 11 tests) and `instr_timing`, its picture of `dmg-acid2` is identical to the reference pixel for pixel, and the emulated machine is in the same state on the board as on a computer, frame after frame (1098 frames compared). It compiles on the board in 6 seconds.
 
 | | |
 |:---:|:---:|
@@ -50,7 +50,7 @@ On the ESP32-S3 it runs **at the real Game Boy's speed: 59.7 frames a second**, 
 
 ### GT 32: a city in 3D
 
-[matouch/CitySandbox](examples/matouch/CitySandbox) is GT 32, a city of 16 by 16 blocks to drive and walk through, in 3900 lines of script: traffic and traffic lights, people, shops, the police, missions, day and night. Everything is drawn by the script at 400x240: perspective projection in fixed point, polygons drawn nearest first with a coverage mask so that no pixel is drawn twice, straight into the panel's frame buffer. On the ESP32-S3 it runs at **24.4 frames a second** (27 by day). It compiles on the board in 34 seconds, or loads in a fraction of a second from a saved binary.
+[matouch/CitySandbox](examples/matouch/CitySandbox) is GT 32, a city of 16 by 16 blocks to drive and walk through, in 3900 lines of script: traffic and traffic lights, people, shops, the police, missions, day and night. Everything is drawn by the script at 400x240: perspective projection in fixed point, polygons drawn nearest first with a coverage mask so that no pixel is drawn twice, straight into the panel's frame buffer. On the ESP32-S3 it runs at **24.4 frames a second** (27 by day). It compiles on the board in 28 seconds, or loads in a fraction of a second from a saved binary.
 
 <img src="examples/matouch/CitySandbox/citysandbox.gif" width="400" alt="GT 32: the title, then a drive through the city">
 
@@ -90,17 +90,17 @@ The largest scripts compiled so far, on the ESP32-S3 (240 MHz, with the compiler
 
 |Script|Lines|Source|Machine code|Saved binary|Compiled on the board in|
 |:----|----:|----:|----:|----:|----:|
-|[Wickwire](README_GAMES.md#wickwire-a-3d-platform-game-rendered-by-the-script) (3D platform game)|5164|127 KB|77.9 KB|104 KB|52.7 s|
-|[GT 32](README_GAMES.md#gt-32-a-city-to-drive-and-walk-through) (3D city)|3900|102 KB|46.3 KB|61 KB|33.8 s|
-|[Lumenfall](README_GAMES.md#lumenfall-a-platform-game-with-parallax-scrolling) (parallax platformer)|3441|80 KB|38.8 KB|48 KB|25.9 s|
-|[Driftwing](README_GAMES.md#driftwing-a-flying-game-over-a-voxel-world) (voxel flight)|2761|72 KB|31.2 KB|40 KB|21.9 s|
-|[Game Boy](examples/matouch/GameBoy) (emulator)|1342|30 KB|14.0 KB|19 KB|6.9 s|
+|[Wickwire](README_GAMES.md#wickwire-a-3d-platform-game-rendered-by-the-script) (3D platform game)|5164|127 KB|78.0 KB|104 KB|43.0 s|
+|[GT 32](README_GAMES.md#gt-32-a-city-to-drive-and-walk-through) (3D city)|3900|102 KB|46.3 KB|61 KB|27.7 s|
+|[Lumenfall](README_GAMES.md#lumenfall-a-platform-game-with-parallax-scrolling) (parallax platformer)|3441|80 KB|39.3 KB|48 KB|22.2 s|
+|[Driftwing](README_GAMES.md#driftwing-a-flying-game-over-a-voxel-world) (voxel flight)|2761|72 KB|31.3 KB|40 KB|17.9 s|
+|[Game Boy](examples/matouch/GameBoy) (emulator)|1342|30 KB|13.8 KB|19 KB|6.3 s|
 
-The largest source is Wickwire's, 127 KB and 5164 lines, which gives the largest code, 77.9 KB, and the largest binary, 104 KB. The most data belongs to Driftwing: 2.2 MB of global arrays (a 1024x1024 height map and colour map), placed in PSRAM.
+The largest source is Wickwire's, 127 KB and 5164 lines, which gives the largest code, 78.0 KB, and the largest binary, 104 KB. The most data belongs to Driftwing: 2.2 MB of global arrays (a 1024x1024 height map and colour map), placed in PSRAM.
 
 ### How fast the compiler has become
 
-The compiler runs on the chip, where memory is slow and scarce, so it is written for that. Its line store is a hash rather than lists it scanned for every line, which made it 2 to 3 times faster; and it no longer empties its lists one item at a time from the front, which in PSRAM moved gigabytes of memory for a large script and halved the compile time on the ESP32-S3 (GT 32 185 s to 82 s, Wickwire 332 s to 131 s). Then the optimizer stopped re-reading its text: each line is decoded once into numbers (which registers it reads and writes, whether it is a label or a call) and kept for the passes that ask again, labels are found through an index instead of a scan of the whole program per branch, and splitting a line no longer allocates every piece. The same machine code, 2.5 times sooner (GT 32 82 s to 34 s, Wickwire 131 s to 53 s). The details and measurements are in [changes.md](changes.md). A compile gives back all of its memory except the compiled script, so a board can compile one program after another.
+The compiler runs on the chip, where memory is slow and scarce, so it is written for that. Its line store is a hash rather than lists it scanned for every line, which made it 2 to 3 times faster; and it no longer empties its lists one item at a time from the front, which in PSRAM moved gigabytes of memory for a large script and halved the compile time on the ESP32-S3 (GT 32 185 s to 82 s, Wickwire 332 s to 131 s). Then the optimizer stopped re-reading its text: each line is decoded once into numbers (which registers it reads and writes, whether it is a label or a call) and kept for the passes that ask again, labels are found through an index instead of a scan of the whole program per branch, and splitting a line no longer allocates every piece. The same machine code, 2.5 times sooner (GT 32 82 s to 34 s, Wickwire 131 s to 53 s). In 2.5.0 the optimizer stopped moving the rest of the program each time it removed a line from a function, and looks at a line's first word before splitting it: 18% sooner again (GT 32 34 s to 28 s, Wickwire 53 s to 43 s). The details and measurements are in [changes.md](changes.md). A compile gives back all of its memory except the compiled script, so a board can compile one program after another.
 
 For the speed of the code itself, see [Performance](#performance).
 
@@ -120,6 +120,8 @@ For the speed of the code itself, see [Performance](#performance).
 ---
 
 ## 🆕 What's new
+
+2.5.0: a compiler 18% faster on the board for the same machine code (GT 32 in 28 s instead of 34), escapes in strings as in C, a `switch` of many cases found by halving, clear errors instead of wrong code for expressions too deep for the registers and for a 257th structure, and two new MaTouch games, Tramway and Far Lantern.
 
 2.4.0: shaders on the ESP32-S3 (LiveScript compiled to PIE vector instructions, 8 pixels at a time: 3.5 to 14 times faster than the same pictures one pixel at a time), a compiler 2.5 times faster on the board for the same machine code, and CI on every push. The latest changes and their measurements are in **[changes.md](changes.md)**.
 
@@ -1402,6 +1404,8 @@ Remember `bindStruct(key_event_definition);` before compiling.
 
 A function can't return a structure yet: return a field, or write into a structure passed by pointer.
 
+The arguments of a call are computed from the last to the first. C leaves the order open, and a C compiler on a computer often goes the other way: with two calls that change something as arguments, `f(rand(), rand())`, the script and the same code compiled as C can get different values. Compute them into variables first when the order matters.
+
 | Example | What it shows |
 |---|---|
 | [StructArguments](examples/StructArguments) | By value, by pointer, `->`, `&b[i]`, and the sketch calling `keyboard(key_event *k)` with its own struct. |
@@ -2320,9 +2324,9 @@ The games of [README_GAMES.md](README_GAMES.md) on an ESP32-S3 with an 800x480 s
 
 |Game|Lines|Compiled on the board in|Script time per frame|Frames shown|
 |:----|----:|----:|----:|----:|
-|Wickwire (3D platform game)|5200|131s|102.5ms|8.8fps|
-|Driftwing (voxel flight)|2800|52s|95.7ms|9.4fps|
-|Lumenfall (parallax platformer)|3400|61s|19.3ms|24.4fps (its own pace)|
+|Wickwire (3D platform game)|5200|43s|102.5ms|8.8fps|
+|Driftwing (voxel flight)|2800|18s|95.7ms|9.4fps|
+|Lumenfall (parallax platformer)|3400|22s|19.3ms|24.4fps (its own pace)|
 
 Loaded from a saved binary instead, each starts in a fraction of a second.
 
