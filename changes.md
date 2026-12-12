@@ -2,6 +2,12 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
+## Unreleased
+
+### Added
+
+- **Shaders for RGB888 pictures:** `shader uint8_t name(vint16 x, int y)` returns `rgb888(colour)` (bytes red, green, blue) or `bgr888(colour)`, into a `uint8_t` picture of 3 bytes a pixel; `shade()` and `shadeRows()` as before, the width in pixels. The vector code stores two values for 8 pixels (red and green, then blue) and `sh_copy888()`, a short `__ASM__` loop, writes the 3 bytes of each pixel. A 400x240 plasma: 13.9 ms a frame in RGB888, 11.1 ms in RGB565 (MaTouch 7"). Tests: `shader_rgb888` in QEMU (test/qemu_s3), compared with the C written by `shader_c.py`, which now knows `shader uint8_t`; the same program on the board gives the same 9469 values. Every other script compiles to the same code. Guide: [docs/shaders.md](docs/shaders.md#pictures-of-3-bytes-a-pixel-rgb888).
+
 ## 2.5.0 (2026-12-11)
 
 A compiler 18% faster on the board for the same machine code (GT 32 33.9 s -> 27.7 s), escapes in strings as in C, a `switch` of many cases found by halving, clear errors instead of wrong code, and two MaTouch games checked on the board.
