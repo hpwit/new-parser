@@ -42,7 +42,7 @@
 //   (8 ordinary loads: the vector unit can't index), rgb(r, g, b),
 //   rgb(0xRRGGBB), rgb565(colour), rgb565swap(colour) (the two bytes the
 //   other way round, as LovyanGFX keeps a picture)
-//   `shader uint8_t` gives 3 bytes a pixel: it returns rgb888(colour) or
+//   `shader CRGB` gives 3 bytes a pixel: it returns rgb888(colour) or
 //   bgr888(colour), two values for 8 pixels (the first two bytes, then the
 //   third), spread to the picture by sh_copy888()
 // There is no `if` on a pixel, no division and no float: PIE has none.
@@ -84,7 +84,7 @@ static vect<char *> shaderNames;
 static vect<char *> generatedTexts;
 static char lastError[160] = "";
 static bool helperWritten = false;
-static bool copy888Written = false; // sh_copy888(), for the shaders uint8_t
+static bool copy888Written = false; // sh_copy888(), for the shaders CRGB
 static char *generatedCopy = NULL;
 static bool keepGenerated = false;
 
@@ -143,7 +143,7 @@ static void bprintf(SBuf *b, const char *fmt, ...)
 }
 
 // Was a shader function read? Reads what follows the word `shader`:
-// `uint16_t` or `uint8_t` (3 bytes a pixel, rgb888()) starts a shader, read into text to its closing brace (1; 2 when
+// `uint16_t` or `CRGB` (3 bytes a pixel, rgb888()) starts a shader, read into text to its closing brace (1; 2 when
 // the brace is missing); another type followed by a name and `(` is a shader
 // of a type there is not (3). Anything else is the word used as a name:
 // everything is put back (0).
@@ -171,7 +171,7 @@ static int readFunction(Script *script, SBuf *text)
     }
     word[length] = 0;
     bool wordEnded = length > 0 && !isIna_zA_Z_0_9((unsigned char)c);
-    if (!wordEnded || (strcmp(word, "uint16_t") != 0 && strcmp(word, "uint8_t") != 0))
+    if (!wordEnded || (strcmp(word, "uint16_t") != 0 && strcmp(word, "CRGB") != 0))
     {
         // `shader int name(`?
         bool otherType = wordEnded && (c == ' ' || c == '\t' || c == '\n' || c == '\r');
@@ -499,7 +499,7 @@ struct State
     const char *name, *xname, *yname;
     int nameLen, xLen, yLen;
     int nslots;
-    bool rgb888; // shader uint8_t: two values for 8 pixels, red and green, then blue
+    bool rgb888; // shader CRGB: two values for 8 pixels, red and green, then blue
     SBuf out;
 };
 
@@ -1711,7 +1711,7 @@ static SVal lo(int e)
             bool bgr = isName(x, "bgr888");
             wantArgs(x, 1, bgr ? "bgr888(colour)" : "rgb888(colour)");
             if (!S->rgb888)
-                fail("%.*s() gives 3 bytes a pixel: the shader is `shader uint8_t name(vint16 x, int y)`", (int)x.len, x.s);
+                fail("%.*s() gives a CRGB pixel: the shader is `shader CRGB name(vint16 x, int y)`", (int)x.len, x.s);
             SVal c = lo(a0);
             if (c.t != 'c')
                 fail("%.*s(colour): a vrgb, rgb(...) for instance", (int)x.len, x.s);
@@ -1733,7 +1733,7 @@ static SVal lo(int e)
         if (isName(x, "rgb565") || isName(x, "rgb565swap"))
         {
             if (S->rgb888)
-                fail("a shader uint8_t gives 3 bytes a pixel: return rgb888(colour) or bgr888(colour)");
+                fail("a shader CRGB gives 3 bytes a pixel: return rgb888(colour) or bgr888(colour)");
             bool swapped = isName(x, "rgb565swap");
             wantArgs(x, 1, swapped ? "rgb565swap(colour)" : "rgb565(colour)");
             SVal c = lo(a0);
@@ -1834,12 +1834,12 @@ static void plainStatement(int s)
     S->gen++;
 }
 
-// what a shader uint8_t returns is an rgb888() / bgr888(), and that is
+// what a shader CRGB returns is an rgb888() / bgr888(), and that is
 // used nowhere else: it is two values, stored one after the other
 static void checkReturned(int root)
 {
     if (S->rgb888 && S->dn.p[root].op != D_PAIR)
-        fail("a shader uint8_t returns rgb888(colour) or bgr888(colour)");
+        fail("a shader CRGB returns rgb888(colour) or bgr888(colour)");
     for (int i = 0; i < S->dn.n; i++)
     {
         DNode d = S->dn.p[i];
@@ -2531,17 +2531,28 @@ static void generate(int line, int lastLine)
     if (S->rgb888 && !copy888Written)
     {
         // n pixels of the line to the picture, 3 bytes each, from byte o:
-        // each 8 are 8 values with the first two bytes, then 8 with the third
-        ln(o, line, "__ASM__ void sh_copy888(uint8_t *sh_d, int sh_o, uint16_t *sh_l, int sh_n)");
-        ln(o, line, "{");
-        const char *const lines[] = {"entry a1,32", "add a2,a2,a3", "sh_copy888_block:", "movi a6,8",
-                                     "sh_copy888_px:", "l16ui a7,a4,0", "l8ui a8,a4,16", "s8i a7,a2,0", "srli a7,a7,8",
+        // each 8 are 8 values with the first two bytes, then 8 with the third.
+        // The same for a CRGB picture and a uint8_t one (@: their labels)
+        const char *const lines[] = {"entry a1,32", "add a2,a2,a3", "@_block:", "movi a6,8",
+                                     "@_px:", "l16ui a7,a4,0", "l8ui a8,a4,16", "s8i a7,a2,0", "srli a7,a7,8",
                                      "s8i a7,a2,1", "s8i a8,a2,2", "addi a4,a4,2", "addi a2,a2,3", "addi a5,a5,-1",
-                                     "beqz a5,sh_copy888_end", "addi a6,a6,-1", "bnez a6,sh_copy888_px", "addi a4,a4,16",
-                                     "j sh_copy888_block", "sh_copy888_end:", "retw.n"};
-        for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
-            ln(o, line, "\"%s\"", lines[i]);
-        ln(o, line, "}");
+                                     "beqz a5,@_end", "addi a6,a6,-1", "bnez a6,@_px", "addi a4,a4,16",
+                                     "j @_block", "@_end:", "retw.n"};
+        for (int pt = 0; pt < 2; pt++)
+        {
+            const char *label = pt == 0 ? "sh_copy888c" : "sh_copy888b";
+            ln(o, line, "__ASM__ void sh_copy888(%s *sh_d, int sh_o, uint16_t *sh_l, int sh_n)", pt == 0 ? "CRGB" : "uint8_t");
+            ln(o, line, "{");
+            for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
+            {
+                const char *at = strchr(lines[i], '@');
+                if (at == NULL)
+                    ln(o, line, "\"%s\"", lines[i]);
+                else
+                    ln(o, line, "\"%.*s%s%s\"", (int)(at - lines[i]), lines[i], label, at + 1);
+            }
+            ln(o, line, "}");
+        }
     }
     for (int v = 0; v < S->variants.n; v++)
         ln(o, line, "s_int sh_%.*s_tape%d[%d];", nl, nm, v, S->variants.p[v].r.tape.n);
@@ -2638,53 +2649,61 @@ static void generate(int line, int lastLine)
         ln(o, line, "}");
     }
 
-    // the rows: 128 pixels at a time in the line, then copied to the picture
-    const char *pixel = S->rgb888 ? "uint8_t" : "uint16_t";
-    ln(o, line, "void sh_%.*s_rows(%s *sh_dst, int sh_w, int sh_y0, int sh_y1)", nl, nm, pixel);
-    ln(o, line, "{");
-    ln(o, line, "   uint16_t *sh_line = sh_align16(sh_%.*s_line);", nl, nm);
-    ln(o, line, "   s_int *sh_ws = sh_align16(sh_%.*s_ws);", nl, nm);
-    ln(o, line, "   int sh_at = 0;");
-    ln(o, line, "   for (int sh_y = sh_y0; sh_y < sh_y1; sh_y++)");
-    ln(o, line, "   {");
-    ln(o, line, "      int sh_way = sh_%.*s_row(sh_y);", nl, nm);
-    ln(o, line, "      int sh_x = 0;");
-    ln(o, line, "      while (sh_x < sh_w)");
-    ln(o, line, "      {");
-    ln(o, line, "         int sh_n = sh_w - sh_x;");
-    ln(o, line, "         if (sh_n > %d)", SHADER_CHUNK);
-    ln(o, line, "         {");
-    ln(o, line, "            sh_n = %d;", SHADER_CHUNK);
-    ln(o, line, "         }");
-    ln(o, line, "         for (int sh_i = 0; sh_i < 8; sh_i++)");
-    ln(o, line, "         {");
-    ln(o, line, "            sh_ws[8 + sh_i] = sh_x + sh_i;");
-    ln(o, line, "         }");
-    for (int v = 0; v < S->variants.n; v++)
+    // the rows: 128 pixels at a time in the line, then copied to the picture.
+    // A shader CRGB takes a CRGB picture or a uint8_t one, 3 bytes a pixel:
+    // the two functions for each (a function is found by its arguments' types)
+    const char *const pixels[2] = {S->rgb888 ? "CRGB" : "uint16_t", "uint8_t"};
+    for (int pt = 0; pt < (S->rgb888 ? 2 : 1); pt++)
     {
-        ln(o, line, "         if (sh_way == %d)", v);
+        const char *pixel = pixels[pt];
+        ln(o, line, "void sh_%.*s_rows(%s *sh_dst, int sh_w, int sh_y0, int sh_y1)", nl, nm, pixel);
+        ln(o, line, "{");
+        ln(o, line, "   uint16_t *sh_line = sh_align16(sh_%.*s_line);", nl, nm);
+        ln(o, line, "   s_int *sh_ws = sh_align16(sh_%.*s_ws);", nl, nm);
+        ln(o, line, "   int sh_at = 0;");
+        ln(o, line, "   for (int sh_y = sh_y0; sh_y < sh_y1; sh_y++)");
+        ln(o, line, "   {");
+        ln(o, line, "      int sh_way = sh_%.*s_row(sh_y);", nl, nm);
+        ln(o, line, "      int sh_x = 0;");
+        ln(o, line, "      while (sh_x < sh_w)");
+        ln(o, line, "      {");
+        ln(o, line, "         int sh_n = sh_w - sh_x;");
+        ln(o, line, "         if (sh_n > %d)", SHADER_CHUNK);
         ln(o, line, "         {");
-        ln(o, line, "            sh_%.*s_px%d(sh_line, sh_%.*s_tape%d, sh_ws, (sh_n + 7) >> 3);", nl, nm, v, nl, nm, v);
+        ln(o, line, "            sh_n = %d;", SHADER_CHUNK);
         ln(o, line, "         }");
-    }
-    if (S->rgb888)
-        ln(o, line, "         sh_copy888(sh_dst, sh_at * 3, sh_line, sh_n);");
-    else
-    {
-        ln(o, line, "         for (int sh_i = 0; sh_i < sh_n; sh_i++)");
+        ln(o, line, "         for (int sh_i = 0; sh_i < 8; sh_i++)");
         ln(o, line, "         {");
-        ln(o, line, "            sh_dst[sh_at + sh_i] = sh_line[sh_i];");
+        ln(o, line, "            sh_ws[8 + sh_i] = sh_x + sh_i;");
         ln(o, line, "         }");
+        for (int v = 0; v < S->variants.n; v++)
+        {
+            ln(o, line, "         if (sh_way == %d)", v);
+            ln(o, line, "         {");
+            ln(o, line, "            sh_%.*s_px%d(sh_line, sh_%.*s_tape%d, sh_ws, (sh_n + 7) >> 3);", nl, nm, v, nl, nm, v);
+            ln(o, line, "         }");
+        }
+        if (S->rgb888)
+            ln(o, line, "         sh_copy888(sh_dst, sh_at * 3, sh_line, sh_n);");
+        else
+        {
+            ln(o, line, "         for (int sh_i = 0; sh_i < sh_n; sh_i++)");
+            ln(o, line, "         {");
+            ln(o, line, "            sh_dst[sh_at + sh_i] = sh_line[sh_i];");
+            ln(o, line, "         }");
+        }
+        ln(o, line, "         sh_at = sh_at + sh_n;");
+        ln(o, line, "         sh_x = sh_x + sh_n;");
+        ln(o, line, "      }");
+        ln(o, line, "   }");
+        ln(o, line, "}");
+        ln(o, line, "void sh_%.*s_shade(%s *sh_dst, int sh_w, int sh_h)", nl, nm, pixel);
+        ln(o, line, "{");
+        ln(o, line, "   sh_%.*s_rows(sh_dst, sh_w, 0, sh_h);", nl, nm);
+        if (pt == 0 && S->rgb888)
+            ln(o, line, "}");
     }
-    ln(o, line, "         sh_at = sh_at + sh_n;");
-    ln(o, line, "         sh_x = sh_x + sh_n;");
-    ln(o, line, "      }");
-    ln(o, line, "   }");
-    ln(o, line, "}");
-    ln(o, line, "void sh_%.*s_shade(%s *sh_dst, int sh_w, int sh_h)", nl, nm, pixel);
-    ln(o, line, "{");
-    ln(o, line, "   sh_%.*s_rows(sh_dst, sh_w, 0, sh_h);", nl, nm);
-    // the closing brace is on the shader's own last line
+    // the last closing brace is on the shader's own last line
     ln(o, line == lastLine ? line : lastLine, "}");
 }
 
@@ -2692,8 +2711,8 @@ static void translate(const char *text, int line, int lastLine)
 {
     lex(text + 6, line, text);
     S->ti = 0;
-    // uint16_t name(vint16 x, int y) {, or uint8_t
-    S->rgb888 = isWord("uint8_t");
+    // uint16_t name(vint16 x, int y) {, or CRGB
+    S->rgb888 = isWord("CRGB");
     S->ti++;
     S->where = S->ti;
     if (cur()->kind != T_ID)
@@ -2868,7 +2887,7 @@ int shaderDefinition(Script *script, int line, Token *error)
     }
     if (found == 3)
     {
-        snprintf(lastError, sizeof(lastError), "a shader gives uint16_t pixels (rgb565) or 3 bytes (rgb888): shader uint16_t name(vint16 x, int y)");
+        snprintf(lastError, sizeof(lastError), "a shader gives uint16_t pixels (rgb565) or CRGB (rgb888): shader uint16_t name(vint16 x, int y)");
         return 2;
     }
 #if !SHADER_AVAILABLE

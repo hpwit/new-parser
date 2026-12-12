@@ -1,8 +1,10 @@
-// Shaders (src/shader.cpp) that give 3 bytes a pixel: `shader uint8_t`,
-// rgb888() and bgr888(). Values below 0 and above 255 in every channel, a
-// row that leaves early, pictures 150 wide (more than the 128 pixels of one
-// pass, not a multiple of 8) starting 5 bytes into an array: the bytes
-// around them must stay as they were. Then widths around 8 and 128.
+// Shaders (src/shader.cpp) that give 3 bytes a pixel: `shader CRGB`,
+// rgb888() and bgr888(), here into a uint8_t picture so that every byte can
+// be read (a CRGB picture gets the same bytes: checked on the board). Values
+// below 0 and above 255 in every channel, a row that leaves early, pictures
+// 150 wide (more than the 128 pixels of one pass, not a multiple of 8)
+// starting 5 bytes into an array: the bytes around them must stay as they
+// were. Then widths around 8 and 128.
 // No .c next to this file: run.py writes it with shader_c.py.
 external void emit(int v);
 #define W 150
@@ -12,14 +14,14 @@ uint8_t picture[W * H * 3 + 16];
 int widths[8] = {1, 7, 8, 9, 127, 128, 129, 136};
 
 // each channel goes past both ends; the blue one depends on the row only
-shader uint8_t ramps(vint16 x, int y)
+shader CRGB ramps(vint16 x, int y)
 {
    int b = y * 70 - 20;
    return rgb888(rgb(x * 2 - 20, 300 - x * 3, b));
 }
 
 // the other order, a colour kept in a vrgb, and a row that leaves early
-shader uint8_t mixed(vint16 x, int y)
+shader CRGB mixed(vint16 x, int y)
 {
    if (y == 3)
    {

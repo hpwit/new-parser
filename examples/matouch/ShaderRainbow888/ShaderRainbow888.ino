@@ -124,7 +124,7 @@ void tables()
    }
 }
 
-shader uint8_t rainbow888(vint16 x, int y)
+shader CRGB rainbow888(vint16 x, int y)
 {
    vint16 hue = (x + ((y + i) & 255)) & 255;
    vint16 rg = lut(rgTab, hue);

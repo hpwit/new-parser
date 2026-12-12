@@ -284,7 +284,7 @@ Every `vint16` is a 16-bit number, from -32768 to 32767. There are no fractions:
 | `rgb(r, g, b)`, `rgb(0xRRGGBB)` | | a colour. `+`, `-`, `*`, `>>`, `sel()`, `lerp()`, `vmin()`, `vmax()` work on its three values at once |
 | `rgb565(colour)` | | the pixel, each value first brought between 0 and 255 |
 | `rgb565swap(colour)` | | the same with its two bytes swapped, for a picture kept the way LovyanGFX keeps them |
-| `rgb888(colour)`, `bgr888(colour)` | | the pixel as 3 bytes, red first (`bgr888`: blue first), each value brought between 0 and 255: only in a `shader uint8_t` (below) |
+| `rgb888(colour)`, `bgr888(colour)` | | the pixel as 3 bytes, red first (`bgr888`: blue first), each value brought between 0 and 255: only in a `shader CRGB` (below) |
 | an `int` with a `vint16` | `ee.vldbc.16.ip` | the int in the 8 numbers |
 
 The priorities are LiveScript's, as everywhere in a script: `&` and `|` bind like `*`, `>>` and `<<` like `+`. Put parentheses when in doubt.
@@ -331,14 +331,14 @@ Like any function, a shader is written above the functions that use it. A shader
 
 ---
 
-### Pictures of 3 bytes a pixel: RGB888
+### Pictures of 3 bytes a pixel: CRGB and RGB888
 
-A shader of type `uint8_t` gives 3 bytes a pixel, for a display or a buffer in RGB888 (or BGR888). It returns `rgb888(colour)` or `bgr888(colour)`, and its picture is a `uint8_t` array of `3 * w * h` bytes:
+A shader of type `CRGB` gives 3 bytes a pixel, red, green and blue: LED strips and matrices (`CRGB leds[]`), or a buffer in RGB888 (or BGR888). It returns `rgb888(colour)` or `bgr888(colour)`, and its picture is a `CRGB` array or pointer, or a `uint8_t` one of `3 * w * h` bytes:
 
 ```c
-uint8_t picture[400 * 240 * 3];
+CRGB picture[400 * 240];
 
-shader uint8_t plasma(vint16 x, int y)
+shader CRGB plasma(vint16 x, int y)
 {
    int ty = y * 3 + t;
    vint16 a = vsin(x * 3 + t) + vsin(x * 2 + ty);
@@ -410,7 +410,7 @@ line 13 :    if (v > 3)
              ^
 ```
 
-Among the others: `/ is for plain ints: the vector unit has no division (use lut() with a table)`, `^ is the power in LiveScript, a shader has none`, `an array is indexed by a plain int: for 8 pixels, lut(table, index)`, `no loop in a shader`, `the shader must end with return rgb565(colour);`, `a shader uint8_t returns rgb888(colour) or bgr888(colour)`.
+Among the others: `/ is for plain ints: the vector unit has no division (use lut() with a table)`, `^ is the power in LiveScript, a shader has none`, `an array is indexed by a plain int: for 8 pixels, lut(table, index)`, `no loop in a shader`, `the shader must end with return rgb565(colour);`, `a shader CRGB returns rgb888(colour) or bgr888(colour)`.
 
 ---
 

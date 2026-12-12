@@ -279,7 +279,7 @@ class Shader:
 
     def __init__(self, name, xname, yname, body_src, defs, pixel="uint16_t"):
         self.name, self.xname, self.yname, self.defs = name, xname, yname, defs
-        self.bytes3 = pixel == "uint8_t"   # rgb888() / bgr888(): 3 bytes a pixel
+        self.bytes3 = pixel == "CRGB"   # rgb888() / bgr888(): 3 bytes a pixel
         p = Parser(tokenize(body_src))
         self.stmts = []
         while p.peek()[0] != "eof":
@@ -418,7 +418,7 @@ class Shader:
 
     def c_function(self):
         n = self.name
-        px = "uint8_t" if self.bytes3 else "uint16_t"
+        px = "void" if self.bytes3 else "uint16_t"   # a CRGB or uint8_t picture: bytes
         ctypes = {self.xname: "v", self.yname: "s"}
         L = ["static void sh_%s_ref(%s *dst, int w, int %s)" % (n, px, self.yname), "{",
              "   for (int x_ = 0; x_ < w; x_++)", "   {", "      int16_t %s = (int16_t)x_;" % self.xname]
@@ -465,9 +465,8 @@ class Shader:
         for st in self.stmts:
             emit(st)
         L += ["   }", "}", ""]
-        per = 3 if self.bytes3 else 1
         L += ["void sh_%s_rows(%s *dst, int w, int y0, int y1)" % (n, px), "{",
-              "   for (int y = y0; y < y1; y++)", "      sh_%s_ref(dst + (y - y0) * w * %d, w, y);" % (n, per), "}",
+              "   for (int y = y0; y < y1; y++)", ("      sh_%s_ref((uint8_t *)dst + (y - y0) * w * 3, w, y);" if self.bytes3 else "      sh_%s_ref(dst + (y - y0) * w, w, y);") % n, "}",
               "void sh_%s_shade(%s *dst, int w, int h)" % (n, px), "{", "   sh_%s_rows(dst, w, 0, h);" % n, "}"]
         return L
 
@@ -502,9 +501,10 @@ static inline int16_t PACK565S(int16_t r, int16_t g, int16_t b)
    uint16_t p = (uint16_t)PACK565(r, g, b);
    return (int16_t)(uint16_t)((p << 8) | (p >> 8));
 }
-/* 3 bytes of a pixel, in the order given, each from 0 to 255 */
-#define PUT888(d, x, a, b, c) do { (d)[3 * (x)] = (uint8_t)VMIN(VMAX((a), 0), 255); \
-   (d)[3 * (x) + 1] = (uint8_t)VMIN(VMAX((b), 0), 255); (d)[3 * (x) + 2] = (uint8_t)VMIN(VMAX((c), 0), 255); } while (0)
+typedef struct { uint8_t red, green, blue; } CRGB;
+/* the 3 bytes of pixel x, in the order given, each from 0 to 255 */
+#define PUT888(d, x, a, b, c) do { uint8_t *p_ = (uint8_t *)(d) + 3 * (x); p_[0] = (uint8_t)VMIN(VMAX((a), 0), 255); \
+   p_[1] = (uint8_t)VMIN(VMAX((b), 0), 255); p_[2] = (uint8_t)VMIN(VMAX((c), 0), 255); } while (0)
 static void emit(int v) { printf("EMIT %d\n", v); }
 """
 
@@ -533,7 +533,7 @@ def to_c(src):
     masked = mask_comments(src)
     defs = read_defines(src)
     out, pos, names = [], 0, []
-    for m in re.finditer(r"\bshader\s+(uint16_t|uint8_t)\s+(\w+)\s*\(\s*vint16\s+(\w+)\s*,\s*int\s+(\w+)\s*\)\s*\{", masked):
+    for m in re.finditer(r"\bshader\s+(uint16_t|CRGB)\s+(\w+)\s*\(\s*vint16\s+(\w+)\s*,\s*int\s+(\w+)\s*\)\s*\{", masked):
         depth, i = 1, m.end()
         while depth:
             depth += {"{": 1, "}": -1}.get(masked[i], 0)
