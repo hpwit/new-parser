@@ -4066,12 +4066,18 @@ static void runManyArgumentsTest()
         }
         ok = assembleForTest() && ok;
     }
-    // a member of a CRGB (not a script structure): an error, not an
-    // assertion reading past the structure table
-    if (compileForTest("external CRGB crgbLeds[4];\nvoid main(){ crgbLeds[3].red = 255; }\n") ||
+    // a CRGB's red, green and blue are members (they once read past the
+    // structure table and rebooted the board); one it hasn't is an error
+    if (!compileForTest("external CRGB crgbLeds[4];\nvoid main(){ crgbLeds[3].red = 255; }\n"))
+    {
+        printf("       crgbLeds[3].red: error %d, expected none\n", Error.error);
+        ok = false;
+    }
+    Error.error = 0;
+    if (compileForTest("external CRGB crgbLeds[4];\nvoid main(){ crgbLeds[3].alpha = 255; }\n") ||
         Error.error != memberdoesnotexist)
     {
-        printf("       crgbLeds[3].red: error %d, expected %d\n", Error.error, (int)memberdoesnotexist);
+        printf("       crgbLeds[3].alpha: error %d, expected %d\n", Error.error, (int)memberdoesnotexist);
         ok = false;
     }
     Error.error = 0;

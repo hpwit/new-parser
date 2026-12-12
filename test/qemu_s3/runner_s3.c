@@ -31,6 +31,10 @@ static int host_ext2(int a, int b)
     return a - 2 * b;
 }
 
+static uint8_t extarr[64];
+static uint8_t extbuf[64];
+static uint8_t *extptr = extbuf;
+
 int main()
 {
     // the PIE coprocessor (and the FPU): off at reset in a bare-metal run
@@ -44,10 +48,22 @@ int main()
         *(uint32_t *)(script_code + reloc_slot_offset[i]) = (uint32_t)dataRegion + reloc_slot_bincode[i];
     for (int i = 0; i < NUM_DATA3_RECORDS; i++)
         memcpy(dataRegion + data3_dest_addr[i], data3_blob + data3_blob_offset[i], data3_size[i]);
-    if (NUM_VAR_SLOTS > 0)
+    // external variables: extarr, an array (the slot holds its address, as
+    // bindVariable(type, name, "[]", array)), and extptr, a pointer (the slot
+    // holds the pointer's address, as bindVariable("CRGB *", name, NULL, &p))
+    for (int i = 0; i < NUM_VAR_SLOTS; i++)
     {
-        printf("UNSUPPORTED external variable %s\n", var_name[0]);
-        return 1;
+        uint32_t a = 0;
+        if (!strcmp(var_name[i], "extarr"))
+            a = (uint32_t)(uintptr_t)extarr;
+        else if (!strcmp(var_name[i], "extptr"))
+            a = (uint32_t)(uintptr_t)&extptr;
+        else
+        {
+            printf("UNSUPPORTED external variable %s\n", var_name[i]);
+            return 1;
+        }
+        *(uint32_t *)(script_code + var_slot_offset[i]) = a;
     }
     for (int i = 0; i < NUM_EXT_SLOTS; i++)
     {

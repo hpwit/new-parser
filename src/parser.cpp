@@ -1868,7 +1868,15 @@ struct TernaryScope
 // A variable declared `S *p` (not an array `S p[N]`, not a member).
 static bool isStructPointer(NodeToken *nd)
 {
-    if (!nd->isPointer || nd->type != TokenUserDefinedVariable || nd->_vartype == EOF_VARTYPE)
+    if (!nd->isPointer)
+        return false;
+    // a CRGB * or CRGBW *: red, green, blue (white) as a structure's members
+    if ((nd->_vartype == __CRGB__ || nd->_vartype == __CRGBW__) && nd->type != TokenUserDefinedVariable)
+    {
+        const char *t = nd->getTargetText();
+        return t == NULL || t[0] != '@';
+    }
+    if (nd->type != TokenUserDefinedVariable || nd->_vartype == EOF_VARTYPE)
         return false;
     const char *t = nd->getTargetText();
     return t == NULL || t[0] != '@';
@@ -4828,8 +4836,9 @@ char *findForWhile(bool forBreak)
 // stores and compound assignments. current() is the field's name.
 void Parser::lowerPointerMember(NodeToken *nd)
 {
-    varType *st = _userDefinedTypes.getptr(nd->_vartype);
-    int i = findMember(nd->_vartype, current()->getText());
+    bool led = nd->_vartype == __CRGB__ || nd->_vartype == __CRGBW__;
+    varType *st = led ? &_varTypes[nd->_vartype] : _userDefinedTypes.getptr(nd->_vartype);
+    int i = led ? findMember(st, current()->getText()) : findMember(nd->_vartype, current()->getText());
     if (i < 0)
         RETURN_ERROR(memberdoesnotexist)
     varType *field = &_varTypes[st->types[i]];
@@ -5126,9 +5135,11 @@ void Parser::getVariable(bool isStore)
 
         if (current_node->_vartype == __CRGB__ or current_node->_vartype == __CRGBW__)
         {
-            i = findMember(current_node->getVarType(), current()->getText());
-            v = current_node->getVarTypeObj();
-            RETURN_ERROR(memberdoesnotexist)
+            // red, green, blue (and white): bytes 0 to 3, as a structure's members
+            v = &_varTypes[current_node->_vartype];
+            i = findMember(v, current()->getText());
+            if (i < 0)
+                RETURN_ERROR(memberdoesnotexist)
         }
         else
         {

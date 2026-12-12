@@ -984,6 +984,16 @@ If you are playing with leds, `CRGB` (and `CRGBW`) is part of the language, noth
 CRGB color = CRGB(red, green, blue);
 ```
 
+Its bytes are the members `red`, `green` and `blue` (and `white` for a `CRGBW`), as in FastLED, read and written anywhere: a variable, an array, the sketch's `leds`, through a pointer.
+```c
+leds[i].red = 255;                 // only the red of LED i
+leds[i + 1].green += 16;
+int level = leds[j].blue;
+CRGB *p = &leds[8];
+p->red = p[1].red / 2;
+```
+A structure of the script can't hold a `CRGB` (nor another structure) yet.
+
 **Unlike v1 there is no built-in `hsv()` and no `USE_FASTLED` switch.** Bind `hsv()`, your `leds` array and your driver's `show()` like any other function or variable:
 
 ```cpp

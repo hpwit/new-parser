@@ -2,6 +2,12 @@
 
 What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
 
+## Unreleased
+
+### Fixed
+
+- **A `CRGB`'s `red`, `green` and `blue` (and a `CRGBW`'s `white`) as members:** `leds[i].red = 255;`, `c.green`, `p->blue`, `p[i].red` through a `CRGB *`, `+=` and `++` on them. They were refused with "Member does not exist" (since reading them once ran past the structure table and rebooted the board); `CRGB` now uses the members its type always listed, through the same code as a structure's members, and a pointer to it the same lowering as a pointer to a structure. Tests: `crgb_members` (test/fuzz/regressions: globals, locals, arrays, pointers, a pointer parameter, `CRGBW`) and `crgb_external` in QEMU's ESP32-S3 (an external `CRGB` array and an external `CRGB *`, as a sketch binds its LEDs; the S3 runner now binds two external variables for that), both equal to the same program in C. Every other script compiles to the same code.
+
 ## 2.5.0 (2026-12-11)
 
 A compiler 18% faster on the board for the same machine code (GT 32 33.9 s -> 27.7 s), escapes in strings as in C, a `switch` of many cases found by halving, clear errors instead of wrong code, and two MaTouch games checked on the board.
