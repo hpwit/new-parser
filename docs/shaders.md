@@ -284,6 +284,7 @@ Every `vint16` is a 16-bit number, from -32768 to 32767. There are no fractions:
 | `rgb(r, g, b)`, `rgb(0xRRGGBB)` | | a colour. `+`, `-`, `*`, `>>`, `sel()`, `lerp()`, `vmin()`, `vmax()` work on its three values at once |
 | `rgb565(colour)` | | the pixel, each value first brought between 0 and 255 |
 | `rgb565swap(colour)` | | the same with its two bytes swapped, for a picture kept the way LovyanGFX keeps them |
+| `rgb888(colour)`, `bgr888(colour)` | | the pixel as 3 bytes, red first (`bgr888`: blue first), each value brought between 0 and 255: only in a `shader CRGB` (below) |
 | an `int` with a `vint16` | `ee.vldbc.16.ip` | the int in the 8 numbers |
 
 The priorities are LiveScript's, as everywhere in a script: `&` and `|` bind like `*`, `>>` and `<<` like `+`. Put parentheses when in doubt.
@@ -330,13 +331,37 @@ Like any function, a shader is written above the functions that use it. A shader
 
 ---
 
+### Pictures of 3 bytes a pixel: CRGB and RGB888
+
+A shader of type `CRGB` gives 3 bytes a pixel, red, green and blue: LED strips and matrices (`CRGB leds[]`), or a buffer in RGB888 (or BGR888). It returns `rgb888(colour)` or `bgr888(colour)`, and its picture is a `CRGB` array or pointer, or a `uint8_t` one of `3 * w * h` bytes:
+
+```c
+CRGB picture[400 * 240];
+
+shader CRGB plasma(vint16 x, int y)
+{
+   int ty = y * 3 + t;
+   vint16 a = vsin(x * 3 + t) + vsin(x * 2 + ty);
+   vint16 b = vsin(x + ty * 2);
+   return rgb888(rgb(a + 128, b + 128, 255 - a));   // bytes: red, green, blue
+}
+...
+shade(picture, 400, 240, plasma);
+```
+
+Everything else is the same: `int`, `vint16`, `vrgb`, a row that leaves early (each `return` is an `rgb888()` or a `bgr888()`), `shade()` and `shadeRows()` with the width in pixels (`shadeRows()` writes the first pixel of row `y0` to `picture[0..2]`). The value of `rgb888()` is returned as it is: nothing is computed from it.
+
+For 8 pixels the vector code stores two values each, red and green in one, blue in the other (two `ee.vst.128.ip`), and a short loop in ordinary instructions writes the 3 bytes of each pixel to the picture. That loop is the cost: the 400x240 plasma above takes 13.9 ms a frame on a MaTouch 7" in RGB888, 11.1 ms in RGB565.
+
+[examples/matouch/ShaderRainbow888](../examples/matouch/ShaderRainbow888) is ShaderRainbow's rainbow in RGB888: each row of 800 pixels is shaded into a line of 2400 bytes, checked byte by byte against FastLED's `CHSV` (0 bytes differ), then turned into the panel's RGB565 by the sketch, as the driver of an RGB888 display would take it. The shader takes 51.8 ms for the 384000 pixels.
+
 ## What the compiler writes
 
 The shader is translated before the parser reads it (`src/shader.cpp`), into plain LiveScript that the rest of the compiler compiles as usual:
 
 - the `int` statements become an ordinary function, called once per row. It also writes, in an array, the ints the vector code needs, in the order it reads them;
 - the `vint16` and `vrgb` part becomes an `__ASM__` function in PIE instructions, a loop over the row 8 pixels at a time. Each int it needs costs one instruction, `ee.vldbc.16.ip`, which reads the next one of the array and puts it in the 8 numbers;
-- a row is computed 128 pixels at a time into a line in internal RAM, then copied to the picture by a loop that is itself [vectorized](../README.md#loops-the-compiler-vectorizes).
+- a row is computed 128 pixels at a time into a line in internal RAM, then copied to the picture by a loop that is itself [vectorized](../README.md#loops-the-compiler-vectorizes) (RGB888: by `sh_copy888()`, an `__ASM__` function that writes the 3 bytes of each pixel).
 
 For example 3, the row's function:
 
@@ -385,13 +410,13 @@ line 13 :    if (v > 3)
              ^
 ```
 
-Among the others: `/ is for plain ints: the vector unit has no division (use lut() with a table)`, `^ is the power in LiveScript, a shader has none`, `an array is indexed by a plain int: for 8 pixels, lut(table, index)`, `no loop in a shader`, `the shader must end with return rgb565(colour);`.
+Among the others: `/ is for plain ints: the vector unit has no division (use lut() with a table)`, `^ is the power in LiveScript, a shader has none`, `an array is indexed by a plain int: for 8 pixels, lut(table, index)`, `no loop in a shader`, `the shader must end with return rgb565(colour);`, `a shader CRGB returns rgb888(colour) or bgr888(colour)`.
 
 ---
 
 ## Tests and limits
 
-- In QEMU's ESP32-S3 (`test/qemu_s3`, `./run.py shader`): `shader_ops` runs every operation, on pictures 1 to 150 pixels wide that start anywhere in memory, and checks that nothing is written around them; `shader_scene` is the ball. Both are compared with the same script in C, written by `shader_c.py`, which computes one pixel at a time and shares no code with the compiler.
+- In QEMU's ESP32-S3 (`test/qemu_s3`, `./run.py shader`): `shader_ops` runs every operation, on pictures 1 to 150 pixels wide that start anywhere in memory, and checks that nothing is written around them; `shader_scene` is the ball; `shader_rgb888` the 3-byte pictures (`rgb888()`, `bgr888()`, a row that leaves early, widths 1 to 150). All are compared with the same script in C, written by `shader_c.py`, which computes one pixel at a time and shares no code with the compiler.
 - On a computer (`test/host`): the errors and their lines, and that the lines after a shader keep their numbers.
-- On the board: ShaderBall, ShaderNeon and ShaderMandelbrot, with a checksum of whole frames equal to the C version's.
-- Only `uint16_t` pictures. Not written yet: 8-bit pictures or LED strips, reading the pixels around (blur, fire), the two cores.
+- On the board: ShaderBall, ShaderNeon and ShaderMandelbrot, with a checksum of whole frames equal to the C version's; `shader_rgb888` run on the chip gives the same 9469 values as the C version.
+- `uint16_t` pictures (RGB565) and 3-byte pictures (RGB888, BGR888). Not written yet: 8-bit pictures, LED strips in other orders (GRB), reading the pixels around (blur, fire), the two cores.

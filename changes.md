@@ -4,6 +4,10 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### Added
+
+- **Shaders for CRGB and RGB888 pictures:** `shader CRGB name(vint16 x, int y)` returns `rgb888(colour)` (bytes red, green, blue) or `bgr888(colour)`, into a `CRGB` picture (LEDs: `shade(leds, 128, 96, name)`) or a `uint8_t` one of 3 bytes a pixel (a function of each, found by the picture's type); `shade()` and `shadeRows()` as before, the width in pixels. The vector code stores two values for 8 pixels (red and green, then blue) and `sh_copy888()`, a short `__ASM__` loop, writes the 3 bytes of each pixel. A 400x240 plasma: 13.9 ms a frame in RGB888, 11.1 ms in RGB565 (MaTouch 7"). Tests: `shader_rgb888` in QEMU (test/qemu_s3), compared with the C written by `shader_c.py`, which now knows `shader CRGB`; the same program on the board gives the same 9469 values. Every other script compiles to the same code. Guide: [docs/shaders.md](docs/shaders.md#pictures-of-3-bytes-a-pixel-crgb-and-rgb888). Example: [matouch/ShaderRainbow888](examples/matouch/ShaderRainbow888), the rainbow in RGB888, every byte equal to FastLED's `CHSV` on the board, 51.8 ms a frame for 800x480.
+
 ### Fixed
 
 - **A `CRGB`'s `red`, `green` and `blue` (and a `CRGBW`'s `white`) as members:** `leds[i].red = 255;`, `c.green`, `p->blue`, `p[i].red` through a `CRGB *`, `+=` and `++` on them. They were refused with "Member does not exist" (since reading them once ran past the structure table and rebooted the board); `CRGB` now uses the members its type always listed, through the same code as a structure's members, and a pointer to it the same lowering as a pointer to a structure. Tests: `crgb_members` (test/fuzz/regressions: globals, locals, arrays, pointers, a pointer parameter, `CRGBW`) and `crgb_external` in QEMU's ESP32-S3 (an external `CRGB` array and an external `CRGB *`, as a sketch binds its LEDs; the S3 runner now binds two external variables for that), both equal to the same program in C. Every other script compiles to the same code.

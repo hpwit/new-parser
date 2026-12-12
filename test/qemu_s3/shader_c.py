@@ -277,8 +277,9 @@ def expand(e):
 class Shader:
     """One shader function, parsed, and written as C."""
 
-    def __init__(self, name, xname, yname, body_src, defs):
+    def __init__(self, name, xname, yname, body_src, defs, pixel="uint16_t"):
         self.name, self.xname, self.yname, self.defs = name, xname, yname, defs
+        self.bytes3 = pixel == "CRGB"   # rgb888() / bgr888(): 3 bytes a pixel
         p = Parser(tokenize(body_src))
         self.stmts = []
         while p.peek()[0] != "eof":
@@ -302,7 +303,7 @@ class Shader:
         if k == "call":
             if e[1] == "rgb":
                 return "c"
-            if e[1] in ("lut", "rgb565", "rgb565swap"):
+            if e[1] in ("lut", "rgb565", "rgb565swap", "rgb888", "bgr888"):
                 return "v"
             if e[1] in ("sel", "vmin", "vmax"):
                 ts = [self.ty(a) for a in (e[2][1:] if e[1] == "sel" else e[2])]
@@ -393,6 +394,9 @@ class Shader:
                     c = unparse(args[0])
                     return ("c", (("s", "((%s >> 16) & 255)" % c), ("s", "((%s >> 8) & 255)" % c), ("s", "(%s & 255)" % c)))
                 return ("c", tuple(rec(a) for a in args))
+            if name in ("rgb888", "bgr888"):
+                c = rec(args[0])
+                return ("p3", (name == "bgr888",) + tuple(vec(ch) for ch in c[1]))
             if name in ("rgb565", "rgb565swap"):
                 c = rec(args[0])
                 return ("v", "%s(%s, %s, %s)" % (("PACK565" if name == "rgb565" else "PACK565S",) + tuple(vec(ch) for ch in c[1])))
@@ -405,10 +409,18 @@ class Shader:
         finally:
             self.types = saved
 
+    def store(self, v, ind):
+        """The statement that writes pixel x_ of dst."""
+        if v[0] == "p3":
+            bgr, r, g, b = v[1]
+            return "%sPUT888(dst, x_, %s, %s, %s);" % (ind, b if bgr else r, g, r if bgr else b)
+        return "%sdst[x_] = (uint16_t)%s;" % (ind, "((int16_t)(%s))" % v[1] if v[0] == "s" else v[1])
+
     def c_function(self):
         n = self.name
+        px = "void" if self.bytes3 else "uint16_t"   # a CRGB or uint8_t picture: bytes
         ctypes = {self.xname: "v", self.yname: "s"}
-        L = ["static void sh_%s_ref(uint16_t *dst, int w, int %s)" % (n, self.yname), "{",
+        L = ["static void sh_%s_ref(%s *dst, int w, int %s)" % (n, px, self.yname), "{",
              "   for (int x_ = 0; x_ < w; x_++)", "   {", "      int16_t %s = (int16_t)x_;" % self.xname]
 
         def emit(st):
@@ -418,8 +430,7 @@ class Shader:
                     emit(s)
             elif k == "if" and self.early(st) is not None:
                 v = self.cgen(expand(self.early(st)), ctypes)
-                L.extend(["      if (%s)" % unparse(st[1]), "      {",
-                          "         dst[x_] = (uint16_t)%s;" % ("((int16_t)(%s))" % v[1] if v[0] == "s" else v[1]),
+                L.extend(["      if (%s)" % unparse(st[1]), "      {", self.store(v, "         "),
                           "         continue;", "      }"])
             elif k == "if" or (k == "decl" and st[1] == "int") or (k == "assign" and ctypes.get(st[1], "s") == "s"):
                 if k == "decl":
@@ -449,14 +460,14 @@ class Shader:
                         L.append("      }")
             elif k == "return":
                 v = self.cgen(expand(st[1]), ctypes)
-                L.append("      dst[x_] = (uint16_t)%s;" % ("((int16_t)(%s))" % v[1] if v[0] == "s" else v[1]))
+                L.append(self.store(v, "      "))
 
         for st in self.stmts:
             emit(st)
         L += ["   }", "}", ""]
-        L += ["void sh_%s_rows(uint16_t *dst, int w, int y0, int y1)" % n, "{",
-              "   for (int y = y0; y < y1; y++)", "      sh_%s_ref(dst + (y - y0) * w, w, y);" % n, "}",
-              "void sh_%s_shade(uint16_t *dst, int w, int h)" % n, "{", "   sh_%s_rows(dst, w, 0, h);" % n, "}"]
+        L += ["void sh_%s_rows(%s *dst, int w, int y0, int y1)" % (n, px), "{",
+              "   for (int y = y0; y < y1; y++)", ("      sh_%s_ref((uint8_t *)dst + (y - y0) * w * 3, w, y);" if self.bytes3 else "      sh_%s_ref(dst + (y - y0) * w, w, y);") % n, "}",
+              "void sh_%s_shade(%s *dst, int w, int h)" % (n, px), "{", "   sh_%s_rows(dst, w, 0, h);" % n, "}"]
         return L
 
 
@@ -490,6 +501,10 @@ static inline int16_t PACK565S(int16_t r, int16_t g, int16_t b)
    uint16_t p = (uint16_t)PACK565(r, g, b);
    return (int16_t)(uint16_t)((p << 8) | (p >> 8));
 }
+typedef struct { uint8_t red, green, blue; } CRGB;
+/* the 3 bytes of pixel x, in the order given, each from 0 to 255 */
+#define PUT888(d, x, a, b, c) do { uint8_t *p_ = (uint8_t *)(d) + 3 * (x); p_[0] = (uint8_t)VMIN(VMAX((a), 0), 255); \
+   p_[1] = (uint8_t)VMIN(VMAX((b), 0), 255); p_[2] = (uint8_t)VMIN(VMAX((c), 0), 255); } while (0)
 static void emit(int v) { printf("EMIT %d\n", v); }
 """
 
@@ -518,12 +533,12 @@ def to_c(src):
     masked = mask_comments(src)
     defs = read_defines(src)
     out, pos, names = [], 0, []
-    for m in re.finditer(r"\bshader\s+uint16_t\s+(\w+)\s*\(\s*vint16\s+(\w+)\s*,\s*int\s+(\w+)\s*\)\s*\{", masked):
+    for m in re.finditer(r"\bshader\s+(uint16_t|CRGB)\s+(\w+)\s*\(\s*vint16\s+(\w+)\s*,\s*int\s+(\w+)\s*\)\s*\{", masked):
         depth, i = 1, m.end()
         while depth:
             depth += {"{": 1, "}": -1}.get(masked[i], 0)
             i += 1
-        sh = Shader(m.group(1), m.group(2), m.group(3), src[m.end():i - 1], defs)
+        sh = Shader(m.group(2), m.group(3), m.group(4), src[m.end():i - 1], defs, m.group(1))
         out.append(src[pos:m.start()])
         out.append("\n".join(sh.c_function()))
         names.append(sh.name)
