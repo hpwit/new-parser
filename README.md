@@ -91,12 +91,14 @@ The largest scripts compiled so far, on the ESP32-S3 (240 MHz, with the compiler
 |Script|Lines|Source|Machine code|Saved binary|Compiled on the board in|
 |:----|----:|----:|----:|----:|----:|
 |[Wickwire](README_GAMES.md#wickwire-a-3d-platform-game-rendered-by-the-script) (3D platform game)|5164|127 KB|78.0 KB|104 KB|43.0 s|
+|[Tramway: Old Town](README_GAMES.md#tramway-old-town-a-city-of-trams-and-gabled-houses) (3D city of meshes)|4631|123 KB|54.9 KB|73 KB|33.3 s|
+|[Far Lantern](README_GAMES.md#far-lantern-a-space-trader) (space trader)|4496|107 KB|52.4 KB|65 KB|30.3 s|
 |[GT 32](README_GAMES.md#gt-32-a-city-to-drive-and-walk-through) (3D city)|3900|102 KB|46.3 KB|61 KB|27.7 s|
 |[Lumenfall](README_GAMES.md#lumenfall-a-platform-game-with-parallax-scrolling) (parallax platformer)|3441|80 KB|39.3 KB|48 KB|22.2 s|
 |[Driftwing](README_GAMES.md#driftwing-a-flying-game-over-a-voxel-world) (voxel flight)|2761|72 KB|31.3 KB|40 KB|17.9 s|
 |[Game Boy](examples/matouch/GameBoy) (emulator)|1342|30 KB|13.8 KB|19 KB|6.3 s|
 
-The largest source is Wickwire's, 127 KB and 5164 lines, which gives the largest code, 78.0 KB, and the largest binary, 104 KB. The most data belongs to Driftwing: 2.2 MB of global arrays (a 1024x1024 height map and colour map), placed in PSRAM.
+The largest source is Wickwire's, 127 KB and 5164 lines, which gives the largest code, 78.0 KB, and the largest binary, 104 KB. The two newest games come next: Tramway (54.9 KB of code) and Far Lantern (52.4 KB); their saved binaries were measured with the compiler built on a computer, which gives GT 32's 61 KB too. The most data belongs to Driftwing: 2.2 MB of global arrays (a 1024x1024 height map and colour map), placed in PSRAM.
 
 ### How fast the compiler has become
 
