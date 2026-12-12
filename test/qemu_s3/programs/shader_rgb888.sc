@@ -84,6 +84,14 @@ void main()
       shadeRows(&picture[1], widths[n], 1, 4, mixed);
       show(widths[n] * 9 + 4);
    }
+   // from each of 4 bytes: one starts on a multiple of 4, where 8 pixels
+   // at a time are stored as words (150 = 18 x 8 + 6 one byte at a time)
+   for (int at = 0; at < 4; at++)
+   {
+      fill();
+      shade(&picture[at], W, 2, ramps);
+      show(W * 6 + 8);
+   }
    // a CRGB picture, from its second pixel: the pixels around stay as they were
    fillLeds();
    shade(&leds[1], W, H, ramps);

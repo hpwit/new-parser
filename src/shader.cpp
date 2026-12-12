@@ -2532,8 +2532,33 @@ static void generate(int line, int lastLine)
     {
         // n pixels of the line to the picture, 3 bytes each, from byte o:
         // each 8 are 8 values with the first two bytes, then 8 with the third.
-        // The same for a CRGB picture and a uint8_t one (@: their labels)
-        const char *const lines[] = {"entry a1,32", "add a2,a2,a3", "@_block:", "movi a6,8",
+        // The same for a CRGB picture and a uint8_t one (@: their labels).
+        // On a picture whose bytes start on 4, 8 pixels at a time: their 24
+        // bytes put together in registers (r0 g0 b0 r1, g1 b1 r2 g2, b2 r3
+        // g3 b3 for each 4) and stored as 6 words; the rest, or a picture
+        // that starts elsewhere, one byte at a time
+        const char *const lines[] = {"entry a1,32", "add a2,a2,a3", "extui a6,a2,0,2", "bnez a6,@_block",
+                                     "movi a15,8",
+                                     "@_fast:", "blt a5,a15,@_block",
+                                     // pixels 0-3: a6 = r0 g0 r1 g1, a7 = b0 . b1 ., a8 = r2 g2 r3 g3, a9 = b2 . b3 .
+                                     "l32i a6,a4,0", "l32i a7,a4,16", "l32i a8,a4,4", "l32i a9,a4,20",
+                                     "extui a10,a6,0,16", "slli a11,a7,16", "or a10,a10,a11", "extui a11,a6,16,8",
+                                     "slli a11,a11,24", "or a10,a10,a11", "s32i a10,a2,0",
+                                     "extui a10,a6,24,8", "srli a11,a7,8", "or a10,a10,a11", "slli a11,a8,16",
+                                     "or a10,a10,a11", "s32i a10,a2,4",
+                                     "extui a10,a9,0,8", "extui a11,a8,16,16", "slli a11,a11,8", "or a10,a10,a11",
+                                     "extui a11,a9,16,8", "slli a11,a11,24", "or a10,a10,a11", "s32i a10,a2,8",
+                                     // pixels 4-7
+                                     "l32i a6,a4,8", "l32i a7,a4,24", "l32i a8,a4,12", "l32i a9,a4,28",
+                                     "extui a10,a6,0,16", "slli a11,a7,16", "or a10,a10,a11", "extui a11,a6,16,8",
+                                     "slli a11,a11,24", "or a10,a10,a11", "s32i a10,a2,12",
+                                     "extui a10,a6,24,8", "srli a11,a7,8", "or a10,a10,a11", "slli a11,a8,16",
+                                     "or a10,a10,a11", "s32i a10,a2,16",
+                                     "extui a10,a9,0,8", "extui a11,a8,16,16", "slli a11,a11,8", "or a10,a10,a11",
+                                     "extui a11,a9,16,8", "slli a11,a11,24", "or a10,a10,a11", "s32i a10,a2,20",
+                                     "addi a4,a4,32", "addi a2,a2,24", "addi a5,a5,-8", "bnez a5,@_fast", "retw.n",
+                                     // one byte at a time
+                                     "@_block:", "movi a6,8",
                                      "@_px:", "l16ui a7,a4,0", "l8ui a8,a4,16", "s8i a7,a2,0", "srli a7,a7,8",
                                      "s8i a7,a2,1", "s8i a8,a2,2", "addi a4,a4,2", "addi a2,a2,3", "addi a5,a5,-1",
                                      "beqz a5,@_end", "addi a6,a6,-1", "bnez a6,@_px", "addi a4,a4,16",
