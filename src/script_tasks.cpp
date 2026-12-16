@@ -14,6 +14,10 @@ void (*scriptTaskWaitHook)(executable *ex) = NULL;
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+// a host's stand-in FreeRTOS headers (LiveScript's), for code its port replaces
+#ifndef configMAX_PRIORITIES
+#define configMAX_PRIORITIES 25
+#endif
 #endif
 
 // _handle_ is the executable's address, or its ScriptExecutable's, whose
