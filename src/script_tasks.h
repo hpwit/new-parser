@@ -29,6 +29,7 @@
 // returns -1 and the others do nothing.
 
 #include <stdint.h>
+#include <stddef.h>
 
 #define SCRIPT_TASKS_MAX 8
 #define SCRIPT_TASK_LOCKS 8
@@ -75,6 +76,17 @@ struct ScriptTaskPort
     // the arg start() gave the calling thread's entry, NULL on other threads
     void *(*current)(void);
     void (*sleep)(uint32_t ms);
+    // Optional: memory for the task table, whose words the tasks use
+    // atomically. On the ESP32-S3 atomic instructions need internal RAM: a
+    // host whose heap is PSRAM gives internal RAM here. NULL: the heap.
+    void *(*allocShared)(size_t bytes);
+    void (*freeShared)(void *p);
+    // Optional: the host's mutexes for lock(n) / unlock(n) (lock(): blocks;
+    // they are given back on the thread that took them). NULL: atomics.
+    void *(*mutexCreate)(void);
+    void (*mutexLock)(void *m);
+    void (*mutexUnlock)(void *m);
+    void (*mutexDestroy)(void *m);
 };
 void scriptSetTaskPort(const ScriptTaskPort *port);
 

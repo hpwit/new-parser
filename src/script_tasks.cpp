@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <new>
 
 void (*scriptTaskWaitHook)(executable *ex) = NULL;
 
@@ -414,10 +415,12 @@ struct PortLock
 {
     void *holder = NULL; // atomic: the slot, or &portMain
     int depth = 0;
+    void *mutex = NULL;  // the host's (ScriptTaskPort's mutexCreate), or NULL
 };
 
 struct PortTasks
 {
+    bool shared = false; // in the host's allocShared() memory
     int spin = 0; // atomic: the table's lock
     PortSlot slots[SCRIPT_TASKS_MAX];
     PortLock locks[SCRIPT_TASK_LOCKS];
@@ -444,8 +447,31 @@ static PortTasks *portTasksOf(executable *ex, bool create)
     if (ex == NULL)
         return NULL;
     if (ex->tasks == NULL && create)
-        ex->tasks = new PortTasks();
+    {
+        // where the host wants the atomic words (internal RAM on the S3)
+        void *memory = g_port->allocShared != NULL ? g_port->allocShared(sizeof(PortTasks)) : NULL;
+        PortTasks *t = memory != NULL ? new (memory) PortTasks() : new PortTasks();
+        t->shared = memory != NULL;
+        if (g_port->mutexCreate != NULL)
+            for (int i = 0; i < SCRIPT_TASK_LOCKS; i++)
+                t->locks[i].mutex = g_port->mutexCreate();
+        ex->tasks = t;
+    }
     return (PortTasks *)ex->tasks;
+}
+
+static void portTasksDelete(PortTasks *t)
+{
+    for (int i = 0; i < SCRIPT_TASK_LOCKS; i++)
+        if (t->locks[i].mutex != NULL)
+            g_port->mutexDestroy(t->locks[i].mutex);
+    if (t->shared)
+    {
+        t->~PortTasks();
+        g_port->freeShared(t);
+    }
+    else
+        delete t;
 }
 
 static PortSlot *portCurrentSlot(executable *ex)
@@ -465,18 +491,19 @@ static PortSlot *portSlotOf(PortTasks *t, int id)
     return s->generation == (uint16_t)(id / SCRIPT_TASKS_MAX) ? s : NULL;
 }
 
-// the locks a task held, free again: it ended (NULL: every lock)
+// the locks `holder` held, free again: it ended. Called on holder's own
+// thread (a host mutex is given back by the thread that took it).
 static void portReleaseLocks(PortTasks *t, void *holder)
 {
     for (int i = 0; i < SCRIPT_TASK_LOCKS; i++)
     {
         PortLock *l = &t->locks[i];
-        void *h = __atomic_load_n(&l->holder, __ATOMIC_ACQUIRE);
-        if (h != NULL && (holder == NULL || h == holder))
-        {
-            l->depth = 0;
-            __atomic_store_n(&l->holder, (void *)NULL, __ATOMIC_RELEASE);
-        }
+        if (__atomic_load_n(&l->holder, __ATOMIC_ACQUIRE) != holder)
+            continue;
+        l->depth = 0;
+        __atomic_store_n(&l->holder, (void *)NULL, __ATOMIC_RELEASE);
+        if (l->mutex != NULL)
+            g_port->mutexUnlock(l->mutex);
     }
 }
 
@@ -527,10 +554,12 @@ static void portStopAll(executable *ex)
     for (int i = 0; i < SCRIPT_TASKS_MAX; i++)
         if (loadInt(&t->slots[i].state) == portRunning)
             storeInt(&t->slots[i].stopRequested, 1);
-    // each ends at its next check (a task that never calls the host can't)
+    // each ends at its next check (a task that never calls the host can't),
+    // giving its locks back
     for (int i = 0; i < SCRIPT_TASKS_MAX; i++)
         portAwait(ex, &t->slots[i], t->slots[i].generation, false);
-    portReleaseLocks(t, NULL);
+    // the ones main() left taken: this is main()'s thread
+    portReleaseLocks(t, &portMain);
 }
 
 static int32_t portStartTaskOn(char *name, int32_t arg, int32_t core, int32_t priority, int32_t stack,
@@ -622,6 +651,14 @@ static void portLock(int32_t n, uint32_t handle)
         l->depth++;
         return;
     }
+    if (l->mutex != NULL)
+    {
+        // the host's mutex: waits (until the holder gives it back or ends)
+        g_port->mutexLock(l->mutex);
+        l->depth = 1;
+        __atomic_store_n(&l->holder, me, __ATOMIC_RELEASE);
+        return;
+    }
     for (;;)
     {
         void *none = NULL;
@@ -644,7 +681,11 @@ static void portUnlock(int32_t n, uint32_t handle)
     PortSlot *slot = portCurrentSlot(ex);
     void *me = slot != NULL ? (void *)slot : (void *)&portMain;
     if (__atomic_load_n(&l->holder, __ATOMIC_ACQUIRE) == me && --l->depth == 0)
+    {
         __atomic_store_n(&l->holder, (void *)NULL, __ATOMIC_RELEASE);
+        if (l->mutex != NULL)
+            g_port->mutexUnlock(l->mutex);
+    }
 }
 
 // ---- the public functions: the host's threads when it gave them, FreeRTOS's otherwise ----
@@ -685,7 +726,7 @@ void scriptTasksFree(executable *ex)
     if (portTasksOf(ex, false) == NULL)
         return;
     portStopAll(ex);
-    delete (PortTasks *)ex->tasks;
+    portTasksDelete((PortTasks *)ex->tasks);
     ex->tasks = NULL;
 }
 
