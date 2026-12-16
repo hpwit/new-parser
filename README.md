@@ -173,6 +173,7 @@ For the speed of the code itself, see [Performance](#performance).
   * [Parameters for a task](#parameters-for-a-task)
   * [Tasks started by the script](#tasks-started-by-the-script)
   * [The script scheduler](#the-script-scheduler)
+- [The network: TCP, TLS, UDP, ping](#the-network-tcp-tls-udp-ping)
 - [Interrupts](#interrupts)
 - [Performance](#performance)
 - [Examples](#examples)
@@ -2255,6 +2256,63 @@ scriptScheduler.remove("blink");                 // kill, free, forget
 Up to 8 scripts (`#define SCRIPT_SCHEDULER_MAX` before including the header for more). See [SchedulerDemo](examples/SchedulerDemo).
 
 ---
+
+# The network: TCP, TLS, UDP, ping
+
+Scripts can use the network (esp32): connect to a server, serve clients (a telnet chat...), send and receive UDP, resolve names, ping. The sketch brings the network up (Wi-Fi...) and opts in with `registerNetworkBuiltins()` before compiling; the functions are not there otherwise, because every bound function's declaration takes memory during each compile.
+
+```cpp
+#include <WiFi.h>
+#include "script_net.h"
+...
+WiFi.begin(ssid, password);            // the sketch's network
+registerNetworkBuiltins();             // then compile: the net functions are there
+ScriptExecutable exec = parseScript(script);
+```
+
+```c
+uint8_t buf[257];
+
+int main()
+{
+   printfln("address %s, ping %d ms", netLocalIP(), netPing("8.8.8.8", 1000));
+   int s = netConnectTLS("example.com", 443);          // or netConnect(host, 80)
+   netPrint(s, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n");
+   int n = netRecv(s, buf, 256, 5000);                 // up to 5 s
+   while (n > 0)
+   {
+      buf[n] = 0;
+      printf("%s", buf);
+      n = netRecv(s, buf, 256, 5000);
+   }
+   netClose(s);
+   return 0;
+}
+```
+
+|Call|What it does|
+|:----|:----|
+|`int netConnect(char *host, int port)`|a TCP connection (a name or a dotted address); -1 if none within 5 s|
+|`int netConnectTLS(char *host, int port)`|the same over TLS, the server's certificate checked against ESP-IDF's bundle of root certificates: -1 for one it does not trust or out of date|
+|`int netListen(int port)`|a TCP server|
+|`int netAccept(int server, int timeoutMs)`|the next client, -1 if none came|
+|`int netUdp(int localPort)`|a UDP socket on that port (0: any); broadcasts allowed|
+|`int netSend(int s, char *data, int len)`, `int netPrint(int s, char *text)`|bytes sent (all), -1 on an error. `data` can be a `uint8_t` array|
+|`int netRecv(int s, char *buf, int max, int timeoutMs)`|bytes received, 0 if none came in time, -1 when the connection is closed. On UDP, a datagram; its sender is then `netRemoteIP()`, `netRemotePort()`|
+|`int netSendTo(int u, char *host, int port, char *data, int len)`|a UDP datagram|
+|`char *netRemoteIP(int s)`, `int netRemotePort(int s)`|the peer: the TCP one, the last UDP sender|
+|`netClose(int s)`|closes it|
+|`int netPing(char *host, int timeoutMs)`|one echo request: the round trip in ms, -1 if no reply came|
+|`int netReady()`, `char *netLocalIP()`|1 once the board has an address, and which|
+
+- A timeout of 0 only looks: a loop can poll several sockets (the telnet chat does).
+- **8 sockets of a script at once.** They are closed when `main()` returns, when the script is killed and before it is freed. A socket's number names that socket only: once closed, the functions refuse it (-1).
+- The calls that take a socket find the script's own sockets through its `_handle_`, which the parser adds to each call (`addHandleFunction()` in `runtime_functions.h`; a sketch can use it for its own bound functions).
+- **127.0.0.1** for a script talking to itself: lwIP does not bring the board's own Wi-Fi address back to it.
+- A network whose DHCP gives a DNS server that does not answer leaves `netConnect("name", ...)` at -1 ("no such host"); give the board another (8.8.8.8, see the test).
+- Wi-Fi and the compiler take more than the default 1.3 MB app partition: a 3 MB one (*Huge APP*...).
+
+Examples: [NetHttpPing](examples/NetHttpPing) (HTTP, HTTPS and ping), [NetTelnetChat](examples/NetTelnetChat) (a telnet chat server for 4), [NetUdp](examples/NetUdp) (UDP broadcasts). Test: `test/board_s3/NetTest`, which asks for the Wi-Fi network on the serial port.
 
 # Interrupts
 

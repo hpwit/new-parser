@@ -2698,19 +2698,26 @@ __attribute__((noinline)) void Parser::rewriteTaskCall()
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]) && which < 0; i++)
         if (strcmp(text, names[i][0]) == 0)
             which = (int)i;
-    if (which < 0)
+    // a bound function that takes the script's _handle_ (addHandleFunction():
+    // netConnect()...): only the handle added
+    const bool handleOnly = which < 0 && isHandleFunction(text);
+    if (which < 0 && !handleOnly)
         return;
-    const char *op = names[which][1];
+    const char *op = which >= 0 ? names[which][1] : NULL;
     // the script's own function of that name (exactly: findCandidate() also
     // takes lockAll() for lock())
     const size_t len = strlen(text);
     for (int i = 0; i < functions.children_size(); i++)
     {
+        // not a bound function's declaration (the first call of netClose()
+        // declares it): the script's own
+        if (functions.getChildPtr(i)->_nodetype == defExtFunctionNode)
+            continue;
         const char *own = functions.getChildPtr(i)->getText();
         if (own != NULL && strncmp(own, text, len) == 0 && own[len] == '(')
             return;
     }
-    for (int i = 0; i < binded_assets.size(); i++)
+    for (int i = 0; i < binded_assets.size() && !handleOnly; i++)
     {
         const char *sig = extern_text.getText(binded_assets[i].sign_ref);
         if (binded_assets[i].type == function && strncmp(sig, text, len) == 0 && sig[len] == '(')
@@ -2768,8 +2775,11 @@ __attribute__((noinline)) void Parser::rewriteTaskCall()
             }
         }
     }
-    _tks->insert(close++, madeToken(at, TokenComma, EOF_VARTYPE, ","));
+    if (close > 2) // f(): the handle alone
+        _tks->insert(close++, madeToken(at, TokenComma, EOF_VARTYPE, ","));
     _tks->insert(close++, madeToken(at, TokenIdentifier, EOF_VARTYPE, _handle_));
+    if (handleOnly)
+        return; // the name stays
     if (op != NULL)
     {
         // __taskOp(op, value, _handle_): the operation first

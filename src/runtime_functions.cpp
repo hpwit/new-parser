@@ -181,6 +181,24 @@ static void artiSafeModeError(const char *name, uint32_t size, uint32_t index, u
         longjmp(*(jmp_buf *)unwind, 1);
 }
 
+static const char *handleFunctions[32];
+static int handleFunctionCount = 0;
+
+void addHandleFunction(const char *name)
+{
+    if (name == NULL || isHandleFunction(name) || handleFunctionCount >= 32)
+        return;
+    handleFunctions[handleFunctionCount++] = name;
+}
+
+bool isHandleFunction(const char *name)
+{
+    for (int i = 0; i < handleFunctionCount; i++)
+        if (strcmp(handleFunctions[i], name) == 0)
+            return true;
+    return false;
+}
+
 void registerBuiltinRuntimeFunctions()
 {
     static bool registered = false;

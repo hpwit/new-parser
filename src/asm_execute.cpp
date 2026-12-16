@@ -1,3 +1,4 @@
+#include "script_net.h"
 #include "asm_execute.h"
 #include "binding.h"
 #include "string_functions.h"
@@ -881,7 +882,10 @@ static bool enterScript(executable *ex, void *entry, const int32_t *args, int na
     }
     *slot = outer;
     if (stopTasks)
+    {
         scriptTasksStopAll(ex);
+        scriptNetCloseAll(ex);
+    }
 
     if (completed && result != NULL)
         *result = value;
@@ -1001,6 +1005,7 @@ void freeExecutable(executable *ex)
 {
     // the script's own tasks run its code: stopped before it goes
     scriptTasksFree(ex);
+    scriptNetFree(ex);
     if (ex->start_program != NULL)
     {
         freeExecutableCodeIn(ex->code_data != NULL ? ex->code_data : ex->start_program,

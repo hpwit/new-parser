@@ -6,6 +6,7 @@
 // take down the rest of the suite -- it's reported as CRASH instead.
 //
 // Build/run with `make run` in this directory.
+#include "script_net.h"
 #include "shader.h"
 #include "vector_builtins.h"
 #include <string>
@@ -4765,6 +4766,45 @@ static void runMissingBindingTest()
     }
 }
 
+// script_net.h: the net functions only once the sketch has called
+// registerNetworkBuiltins(); the parser adds the script's _handle_ to the
+// calls of those that take a socket (addHandleFunction())
+static void runNetworkTest()
+{
+    TestCase before = {
+        "net: without registerNetworkBuiltins(), netConnect() is not found",
+        "void main(){int s = netConnect(\"example.com\", 80);}",
+        functionnotfound, NULL, false,
+    };
+    runTest(before);
+    registerNetworkBuiltins();
+    TestCase cases[] = {
+        {
+            "net: every function, the socket ones given the script's handle",
+            "uint8_t buf[64];\n"
+            "int main(){\n"
+            "  if (netReady() == 0) return -1;\n"
+            "  printfln(\"%s\", netLocalIP());\n"
+            "  int s = netConnect(\"example.com\", 80); netPrint(s, \"GET / HTTP/1.0\\r\\n\\r\\n\");\n"
+            "  int n = netRecv(s, buf, 63, 2000); netClose(s);\n"
+            "  int t = netConnectTLS(\"example.com\", 443); netSend(t, buf, n); netClose(t);\n"
+            "  int u = netUdp(4210); netSendTo(u, \"192.168.1.20\", 4210, buf, 5);\n"
+            "  n = netRecv(u, buf, 63, 0); printfln(\"%s:%d\", netRemoteIP(u), netRemotePort(u));\n"
+            "  int srv = netListen(23); int c = netAccept(srv, 100);\n"
+            "  return netPing(\"8.8.8.8\", 1000) + c;\n"
+            "}",
+            noError, "netConnectTLS", false,
+        },
+        {
+            "net: a missing argument is still an error (the handle is not an argument)",
+            "uint8_t buf[8]; void main(){int n = netRecv(0, buf, 8);}",
+            functionnotfound, NULL, false,
+        },
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        runTest(cases[i]);
+}
+
 int main()
 {
     registerBallEffectBindings();
@@ -5323,6 +5363,7 @@ int main()
     runStreamLoadTest();
     runCodeMemoryTest();
     runCompileProgressTest();
+    runNetworkTest(); // last: it binds the net functions for every later compile
     printf("\n%d passed, %d failed, %d known-crash (of %d)\n", passed, failed, knownCrashes, passed + failed + knownCrashes);
     return failed ? 1 : 0;
 }

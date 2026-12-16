@@ -260,6 +260,9 @@ struct executable
     // The tasks the script started itself (startTask(), lock()...): a
     // ScriptTasks, made at the first use (script_tasks.cpp). NULL: none.
     void *tasks = NULL;
+    // The script's sockets (netConnect()...): a ScriptNet, made at the first
+    // use (script_net.cpp). NULL: none.
+    void *net = NULL;
 };
 
 #endif

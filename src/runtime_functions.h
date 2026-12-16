@@ -46,6 +46,14 @@ void registerBuiltinRuntimeFunctions();
 //      false.
 // Like printf/printfln it is registered automatically; a host can bind
 // its own "safeModeError" before compiling to replace the whole thing.
+// Bound functions that take the script's _handle_ word as a hidden last
+// parameter: the parser adds `, _handle_` to each call of them (parser.cpp's
+// rewriteTaskCall()), so that the host function knows which script called
+// it (script_net.cpp's sockets). Bind the function with the extra uint32_t
+// last, then name it here. Up to 32 names; the name must stay valid.
+void addHandleFunction(const char *name);
+bool isHandleFunction(const char *name);
+
 struct runtime_error_struct;
 extern void (*onScriptRuntimeError)(const runtime_error_struct *error);
 
