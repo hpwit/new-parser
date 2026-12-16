@@ -1,4 +1,9 @@
 // The network for scripts: see script_net.h.
+//
+// Two layers: the net... built-ins keep each script's table of sockets (its
+// numbers, their kinds, their peers; closed at the end), and a ScriptNetPort
+// does the network: lwIP's sockets by default on the ESP32, or the host's
+// own (scriptSetNetPort(): SolarOS's net service for LiveScript).
 #include "script_net.h"
 #include "asm_types.h"
 #include "binding.h"
@@ -36,6 +41,15 @@
 static executable *executableOf(uint32_t handle) { return (executable *)(uintptr_t)handle; }
 
 #ifdef SCRIPT_NET_LWIP
+extern const ScriptNetPort lwipNetPort;
+static const ScriptNetPort *g_net = &lwipNetPort;
+#else
+static const ScriptNetPort *g_net = NULL;
+#endif
+
+void scriptSetNetPort(const ScriptNetPort *port) { g_net = port; }
+
+// ---- each script's sockets ----
 
 namespace
 {
@@ -50,22 +64,19 @@ enum NetKind : uint8_t
 
 struct NetSlot
 {
-    int fd = -1;
-#ifdef SCRIPT_NET_TLS
-    esp_tls_t *tls = NULL;
-#endif
+    int conn = -1; // the port's
     NetKind kind = netFree;
     // a socket's number is generation * SCRIPT_NET_MAX + slot: a number of
     // a closed socket names no later one
     uint16_t generation = 0;
     // the peer: the TCP one, or the last UDP sender
-    char peer[16] = "";
+    char peer[SCRIPT_NET_PEER_SIZE] = "";
     int peerPort = 0;
 };
 
 struct ScriptNet
 {
-    portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+    int spin = 0; // atomic: the table's lock
     NetSlot slots[SCRIPT_NET_MAX];
 };
 } // namespace
@@ -79,27 +90,48 @@ static ScriptNet *netOf(executable *ex, bool create)
     return (ScriptNet *)ex->net;
 }
 
-// A free slot, taken; its number in *id. NULL: all taken.
-static NetSlot *takeSlot(ScriptNet *n, NetKind kind, int *id)
+static void spinLock(ScriptNet *n)
 {
+    while (__atomic_exchange_n(&n->spin, 1, __ATOMIC_ACQUIRE) != 0)
+    {
+    }
+}
+
+static void spinUnlock(ScriptNet *n) { __atomic_store_n(&n->spin, 0, __ATOMIC_RELEASE); }
+
+// A free slot, taken (its connection still to make); its number in *id.
+// NULL: all taken, or no network.
+static NetSlot *takeSlot(uint32_t handle, NetKind kind, int *id)
+{
+    if (g_net == NULL)
+    {
+        printf("net: no network on this platform\r\n");
+        return NULL;
+    }
+    ScriptNet *n = netOf(executableOf(handle), true);
+    if (n == NULL)
+        return NULL;
     NetSlot *s = NULL;
-    portENTER_CRITICAL(&n->lock);
+    spinLock(n);
     for (int i = 0; i < SCRIPT_NET_MAX && s == NULL; i++)
         if (n->slots[i].kind == netFree)
         {
             s = &n->slots[i];
             s->kind = kind;
             s->generation++;
-            s->fd = -1;
+            s->conn = -1;
             s->peer[0] = 0;
             s->peerPort = 0;
             *id = s->generation * SCRIPT_NET_MAX + i;
         }
-    portEXIT_CRITICAL(&n->lock);
+    spinUnlock(n);
     if (s == NULL)
         printf("net: %d sockets are open already\r\n", SCRIPT_NET_MAX);
     return s;
 }
+
+// the slot back: its connection could not be made
+static void dropSlot(NetSlot *s) { s->kind = netFree; }
 
 static NetSlot *slotOf(uint32_t handle, int id)
 {
@@ -112,17 +144,9 @@ static NetSlot *slotOf(uint32_t handle, int id)
 
 static void closeSlot(NetSlot *s)
 {
-#ifdef SCRIPT_NET_TLS
-    if (s->tls != NULL)
-    {
-        esp_tls_conn_destroy(s->tls); // closes its socket too
-        s->tls = NULL;
-        s->fd = -1;
-    }
-#endif
-    if (s->fd >= 0)
-        close(s->fd);
-    s->fd = -1;
+    if (s->conn >= 0 && g_net != NULL)
+        g_net->close(s->conn);
+    s->conn = -1;
     s->kind = netFree;
 }
 
@@ -146,6 +170,183 @@ void scriptNetFree(executable *ex)
     ex->net = NULL;
 }
 
+// ---- the built-ins ----
+
+// netConnect(host, port) / netConnectTLS(host, port)
+static int32_t connectAs(char *host, int32_t port, NetKind kind, uint32_t handle)
+{
+    int id = -1;
+    NetSlot *s = host != NULL ? takeSlot(handle, kind, &id) : NULL;
+    if (s == NULL)
+        return -1;
+    s->conn = g_net->connect(host, (int)port, kind == netTls, s->peer, sizeof(s->peer));
+    if (s->conn < 0)
+    {
+        dropSlot(s);
+        return -1;
+    }
+    s->peerPort = port;
+    return id;
+}
+
+static int32_t artiNetConnect(char *host, int32_t port, uint32_t handle) { return connectAs(host, port, netTcp, handle); }
+
+static int32_t artiNetConnectTLS(char *host, int32_t port, uint32_t handle)
+{
+    return connectAs(host, port, netTls, handle);
+}
+
+static int32_t artiNetListen(int32_t port, uint32_t handle)
+{
+    int id = -1;
+    NetSlot *s = takeSlot(handle, netServer, &id);
+    if (s == NULL)
+        return -1;
+    s->conn = g_net->listen != NULL ? g_net->listen((int)port) : -1;
+    if (s->conn < 0)
+    {
+        if (g_net->listen == NULL)
+            printf("net: no TCP server on this platform\r\n");
+        dropSlot(s);
+        return -1;
+    }
+    return id;
+}
+
+static int32_t artiNetAccept(int32_t server, int32_t timeoutMs, uint32_t handle)
+{
+    NetSlot *srv = slotOf(handle, server);
+    if (srv == NULL || srv->kind != netServer || g_net->accept == NULL)
+        return -1;
+    char peer[SCRIPT_NET_PEER_SIZE] = "";
+    int peerPort = 0;
+    int conn = g_net->accept(srv->conn, timeoutMs < 0 ? 0 : (int)timeoutMs, peer, sizeof(peer), &peerPort);
+    if (conn < 0)
+        return -1;
+    int id = -1;
+    NetSlot *s = takeSlot(handle, netTcp, &id);
+    if (s == NULL)
+    {
+        g_net->close(conn);
+        return -1;
+    }
+    s->conn = conn;
+    memcpy(s->peer, peer, sizeof(s->peer));
+    s->peerPort = peerPort;
+    return id;
+}
+
+static int32_t artiNetUdp(int32_t localPort, uint32_t handle)
+{
+    int id = -1;
+    NetSlot *s = takeSlot(handle, netUdp, &id);
+    if (s == NULL)
+        return -1;
+    s->conn = g_net->udp((int)localPort);
+    if (s->conn < 0)
+    {
+        dropSlot(s);
+        return -1;
+    }
+    return id;
+}
+
+static int32_t artiNetSend(int32_t id, char *data, int32_t len, uint32_t handle)
+{
+    NetSlot *s = slotOf(handle, id);
+    if (s == NULL || data == NULL || len < 0 || s->kind == netServer || s->kind == netUdp)
+        return -1;
+    return g_net->send(s->conn, s->kind == netTls, data, (int)len);
+}
+
+static int32_t artiNetPrint(int32_t id, char *text, uint32_t handle)
+{
+    return text != NULL ? artiNetSend(id, text, (int32_t)strlen(text), handle) : -1;
+}
+
+static int32_t artiNetRecv(int32_t id, char *buf, int32_t max, int32_t timeoutMs, uint32_t handle)
+{
+    NetSlot *s = slotOf(handle, id);
+    if (s == NULL || buf == NULL || max <= 0 || s->kind == netServer)
+        return -1;
+    char peer[SCRIPT_NET_PEER_SIZE] = "";
+    int peerPort = 0;
+    int r = g_net->recv(s->conn, s->kind == netTls, buf, (int)max, timeoutMs < 0 ? 0 : (int)timeoutMs, peer,
+                        sizeof(peer), &peerPort);
+    if (r >= 0 && s->kind == netUdp && peer[0] != 0)
+    {
+        memcpy(s->peer, peer, sizeof(s->peer));
+        s->peerPort = peerPort;
+    }
+    return r;
+}
+
+static int32_t artiNetSendTo(int32_t id, char *host, int32_t port, char *data, int32_t len, uint32_t handle)
+{
+    NetSlot *s = slotOf(handle, id);
+    if (s == NULL || s->kind != netUdp || host == NULL || data == NULL || len < 0)
+        return -1;
+    return g_net->sendTo(s->conn, host, (int)port, data, (int)len);
+}
+
+static char *artiNetRemoteIP(int32_t id, uint32_t handle)
+{
+    NetSlot *s = slotOf(handle, id);
+    return s != NULL ? s->peer : (char *)"";
+}
+
+static int32_t artiNetRemotePort(int32_t id, uint32_t handle)
+{
+    NetSlot *s = slotOf(handle, id);
+    return s != NULL ? s->peerPort : -1;
+}
+
+static void artiNetClose(int32_t id, uint32_t handle)
+{
+    NetSlot *s = slotOf(handle, id);
+    if (s != NULL)
+        closeSlot(s);
+}
+
+static int32_t artiNetPing(char *host, int32_t timeoutMs)
+{
+    if (g_net == NULL || host == NULL)
+        return -1;
+    return g_net->ping(host, timeoutMs > 0 ? (int)timeoutMs : 1000);
+}
+
+static int32_t artiNetReady() { return g_net != NULL && g_net->ready() ? 1 : 0; }
+
+static char *artiNetLocalIP()
+{
+    static char text[SCRIPT_NET_PEER_SIZE];
+    text[0] = 0;
+    if (g_net != NULL)
+        g_net->localIP(text, sizeof(text));
+    return text;
+}
+
+// ---- the lwIP port: ESP32's sockets ----
+
+#ifdef SCRIPT_NET_LWIP
+
+#ifdef SCRIPT_NET_TLS
+// a TLS connection's esp_tls_t, by its socket
+static struct
+{
+    int fd;
+    esp_tls_t *tls;
+} tlsConns[SCRIPT_NET_MAX * 2];
+
+static esp_tls_t *tlsOf(int fd)
+{
+    for (unsigned i = 0; i < sizeof(tlsConns) / sizeof(tlsConns[0]); i++)
+        if (tlsConns[i].tls != NULL && tlsConns[i].fd == fd)
+            return tlsConns[i].tls;
+    return NULL;
+}
+#endif
+
 // host's IPv4 address (a name through DNS, or a dotted address)
 static bool resolve(const char *host, struct in_addr *out)
 {
@@ -157,8 +358,7 @@ static bool resolve(const char *host, struct in_addr *out)
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET;
     struct addrinfo *res = NULL;
-    int rc = getaddrinfo(host, NULL, &hints, &res);
-    if (rc != 0 || res == NULL)
+    if (getaddrinfo(host, NULL, &hints, &res) != 0 || res == NULL)
     {
         printf("net: %s: no such host\r\n", host);
         return false;
@@ -168,10 +368,11 @@ static bool resolve(const char *host, struct in_addr *out)
     return true;
 }
 
-static void notePeer(NetSlot *s, const struct sockaddr_in *a)
+static void addressText(const struct sockaddr_in *a, char *peer, int peerSize, int *peerPort)
 {
-    inet_ntoa_r(a->sin_addr, s->peer, sizeof(s->peer));
-    s->peerPort = ntohs(a->sin_port);
+    inet_ntoa_r(a->sin_addr, peer, peerSize);
+    if (peerPort != NULL)
+        *peerPort = ntohs(a->sin_port);
 }
 
 // fd readable within timeoutMs (0: only looks)
@@ -181,26 +382,60 @@ static bool readable(int fd, int timeoutMs)
     FD_ZERO(&set);
     FD_SET(fd, &set);
     struct timeval tv;
-    if (timeoutMs < 0)
-        timeoutMs = 0;
     tv.tv_sec = timeoutMs / 1000;
     tv.tv_usec = (timeoutMs % 1000) * 1000;
     return select(fd + 1, &set, NULL, NULL, &tv) > 0;
 }
 
-// netConnect(host, port): a TCP connection, -1 if none within 5 s
-static int32_t artiNetConnect(char *host, int32_t port, uint32_t handle)
+static int lwipConnect(const char *host, int port, int tls, char *peer, int peerSize)
 {
-    ScriptNet *n = netOf(executableOf(handle), true);
+    if (tls)
+    {
+#ifdef SCRIPT_NET_TLS
+        esp_tls_cfg_t cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.timeout_ms = SCRIPT_NET_TLS_TIMEOUT_MS;
+#ifdef SCRIPT_NET_CRT_BUNDLE
+        cfg.crt_bundle_attach = esp_crt_bundle_attach;
+#endif
+        esp_tls_t *conn = esp_tls_init();
+        if (conn == NULL || esp_tls_conn_new_sync(host, strlen(host), port, &cfg, conn) != 1)
+        {
+            int code = 0, flags = 0; // flags: the certificate's, unused
+            esp_tls_error_handle_t eh = NULL;
+            if (conn != NULL && esp_tls_get_error_handle(conn, &eh) == ESP_OK && eh != NULL)
+                esp_tls_get_and_clear_last_error(eh, &code, &flags);
+            // the TLS layer's own error: -0x3000 (or -0x2700) is a certificate
+            // the bundle does not trust, or one out of date
+            printf("net: %s:%d: no TLS connection (error -0x%x)\r\n", host, port,
+                   (unsigned)(code < 0 ? -code : code));
+            if (conn != NULL)
+                esp_tls_conn_destroy(conn);
+            return -1;
+        }
+        int fd = -1;
+        esp_tls_get_conn_sockfd(conn, &fd);
+        for (unsigned i = 0; i < sizeof(tlsConns) / sizeof(tlsConns[0]); i++)
+            if (tlsConns[i].tls == NULL)
+            {
+                tlsConns[i].fd = fd;
+                tlsConns[i].tls = conn;
+                strncpy(peer, host, peerSize - 1);
+                peer[peerSize - 1] = 0;
+                return fd;
+            }
+        esp_tls_conn_destroy(conn);
+        return -1;
+#else
+        printf("net: no TLS in this build\r\n");
+        return -1;
+#endif
+    }
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
-    if (n == NULL || !resolve(host, &a.sin_addr))
-        return -1;
-    int id = -1;
-    NetSlot *s = takeSlot(n, netTcp, &id);
-    if (s == NULL)
+    if (!resolve(host, &a.sin_addr))
         return -1;
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     bool ok = fd >= 0;
@@ -228,74 +463,17 @@ static int32_t artiNetConnect(char *host, int32_t port, uint32_t handle)
     }
     if (!ok)
     {
-        printf("net: %s:%d: no connection\r\n", host, (int)port);
+        printf("net: %s:%d: no connection\r\n", host, port);
         if (fd >= 0)
             close(fd);
-        s->kind = netFree;
         return -1;
     }
-    s->fd = fd;
-    notePeer(s, &a);
-    return id;
+    addressText(&a, peer, peerSize, NULL);
+    return fd;
 }
 
-// netConnectTLS(host, port): a TLS connection, the server's certificate
-// checked against ESP-IDF's bundle of root certificates
-static int32_t artiNetConnectTLS(char *host, int32_t port, uint32_t handle)
+static int lwipListen(int port)
 {
-#ifdef SCRIPT_NET_TLS
-    ScriptNet *n = netOf(executableOf(handle), true);
-    if (n == NULL || host == NULL)
-        return -1;
-    int id = -1;
-    NetSlot *s = takeSlot(n, netTls, &id);
-    if (s == NULL)
-        return -1;
-    esp_tls_cfg_t cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.timeout_ms = SCRIPT_NET_TLS_TIMEOUT_MS;
-#ifdef SCRIPT_NET_CRT_BUNDLE
-    cfg.crt_bundle_attach = esp_crt_bundle_attach;
-#endif
-    esp_tls_t *tls = esp_tls_init();
-    if (tls == NULL || esp_tls_conn_new_sync(host, strlen(host), (int)port, &cfg, tls) != 1)
-    {
-        int code = 0, flags = 0; // flags: the certificate's, unused
-        esp_tls_error_handle_t eh = NULL;
-        if (tls != NULL && esp_tls_get_error_handle(tls, &eh) == ESP_OK && eh != NULL)
-            esp_tls_get_and_clear_last_error(eh, &code, &flags);
-        // the TLS layer's own error: -0x3000 (or -0x2700) is a certificate
-        // the bundle does not trust, or one out of date
-        printf("net: %s:%d: no TLS connection (error -0x%x)\r\n", host, (int)port,
-               (unsigned)(code < 0 ? -code : code));
-        if (tls != NULL)
-            esp_tls_conn_destroy(tls);
-        s->kind = netFree;
-        return -1;
-    }
-    s->tls = tls;
-    int fd = -1;
-    esp_tls_get_conn_sockfd(tls, &fd);
-    s->fd = fd;
-    strncpy(s->peer, host, sizeof(s->peer) - 1);
-    s->peer[sizeof(s->peer) - 1] = 0;
-    s->peerPort = port;
-    return id;
-#else
-    (void)host, (void)port, (void)handle;
-    printf("net: no TLS in this build\r\n");
-    return -1;
-#endif
-}
-
-// netListen(port): a TCP server on every address
-static int32_t artiNetListen(int32_t port, uint32_t handle)
-{
-    ScriptNet *n = netOf(executableOf(handle), true);
-    int id = -1;
-    NetSlot *s = n != NULL ? takeSlot(n, netServer, &id) : NULL;
-    if (s == NULL)
-        return -1;
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     int yes = 1;
     struct sockaddr_in a;
@@ -306,47 +484,28 @@ static int32_t artiNetListen(int32_t port, uint32_t handle)
     if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) != 0 ||
         bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(fd, 4) != 0)
     {
-        printf("net: cannot listen on port %d\r\n", (int)port);
+        printf("net: cannot listen on port %d\r\n", port);
         if (fd >= 0)
             close(fd);
-        s->kind = netFree;
         return -1;
     }
-    s->fd = fd;
-    return id;
+    return fd;
 }
 
-// netAccept(server, timeoutMs): the next client, -1 if none came
-static int32_t artiNetAccept(int32_t server, int32_t timeoutMs, uint32_t handle)
+static int lwipAccept(int server, int timeoutMs, char *peer, int peerSize, int *peerPort)
 {
-    NetSlot *srv = slotOf(handle, server);
-    if (srv == NULL || srv->kind != netServer || !readable(srv->fd, timeoutMs))
+    if (!readable(server, timeoutMs))
         return -1;
     struct sockaddr_in a;
     socklen_t len = sizeof(a);
-    int fd = accept(srv->fd, (struct sockaddr *)&a, &len);
-    if (fd < 0)
-        return -1;
-    int id = -1;
-    NetSlot *s = takeSlot(netOf(executableOf(handle), false), netTcp, &id);
-    if (s == NULL)
-    {
-        close(fd);
-        return -1;
-    }
-    s->fd = fd;
-    notePeer(s, &a);
-    return id;
+    int fd = accept(server, (struct sockaddr *)&a, &len);
+    if (fd >= 0)
+        addressText(&a, peer, peerSize, peerPort);
+    return fd;
 }
 
-// netUdp(localPort): a UDP socket (port 0: any)
-static int32_t artiNetUdp(int32_t localPort, uint32_t handle)
+static int lwipUdp(int localPort)
 {
-    ScriptNet *n = netOf(executableOf(handle), true);
-    int id = -1;
-    NetSlot *s = n != NULL ? takeSlot(n, netUdp, &id) : NULL;
-    if (s == NULL)
-        return -1;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     int yes = 1;
     struct sockaddr_in a;
@@ -357,109 +516,92 @@ static int32_t artiNetUdp(int32_t localPort, uint32_t handle)
     if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes)) != 0 ||
         bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0)
     {
-        printf("net: cannot open UDP port %d\r\n", (int)localPort);
+        printf("net: cannot open UDP port %d\r\n", localPort);
         if (fd >= 0)
             close(fd);
-        s->kind = netFree;
         return -1;
     }
-    s->fd = fd;
-    return id;
+    return fd;
 }
 
-// netSend(s, data, len): bytes sent (all of them), -1 on an error
-static int32_t artiNetSend(int32_t id, char *data, int32_t len, uint32_t handle)
+static int lwipSend(int conn, int tls, const char *data, int len)
 {
-    NetSlot *s = slotOf(handle, id);
-    if (s == NULL || data == NULL || len < 0 || s->kind == netServer || s->kind == netUdp)
-        return -1;
-    int32_t done = 0;
+    int done = 0;
     while (done < len)
     {
         int r;
 #ifdef SCRIPT_NET_TLS
-        if (s->kind == netTls)
-            r = (int)esp_tls_conn_write(s->tls, data + done, (size_t)(len - done));
+        if (tls)
+            r = (int)esp_tls_conn_write(tlsOf(conn), data + done, (size_t)(len - done));
         else
 #endif
-            r = send(s->fd, data + done, (size_t)(len - done), 0);
+            r = send(conn, data + done, (size_t)(len - done), 0);
         if (r <= 0)
             return -1;
         done += r;
     }
+    (void)tls;
     return done;
 }
 
-static int32_t artiNetPrint(int32_t id, char *text, uint32_t handle)
+static int lwipRecv(int conn, int tls, char *buf, int max, int timeoutMs, char *peer, int peerSize, int *peerPort)
 {
-    return text != NULL ? artiNetSend(id, text, (int32_t)strlen(text), handle) : -1;
-}
-
-// netRecv(s, buf, max, timeoutMs): bytes received, 0 if none came in time,
-// -1 when the connection is closed (or an error)
-static int32_t artiNetRecv(int32_t id, char *buf, int32_t max, int32_t timeoutMs, uint32_t handle)
-{
-    NetSlot *s = slotOf(handle, id);
-    if (s == NULL || buf == NULL || max <= 0 || s->kind == netServer)
-        return -1;
 #ifdef SCRIPT_NET_TLS
-    if (s->kind == netTls)
+    if (tls)
     {
+        esp_tls_t *t = tlsOf(conn);
         // what TLS has decrypted already, or the socket
-        if (esp_tls_get_bytes_avail(s->tls) <= 0 && !readable(s->fd, timeoutMs))
+        if (esp_tls_get_bytes_avail(t) <= 0 && !readable(conn, timeoutMs))
             return 0;
-        int r = (int)esp_tls_conn_read(s->tls, buf, (size_t)max);
+        int r = (int)esp_tls_conn_read(t, buf, (size_t)max);
         if (r == ESP_TLS_ERR_SSL_WANT_READ || r == ESP_TLS_ERR_SSL_WANT_WRITE)
             return 0;
         return r > 0 ? r : -1;
     }
 #endif
-    if (!readable(s->fd, timeoutMs))
+    (void)tls;
+    if (!readable(conn, timeoutMs))
         return 0;
-    if (s->kind == netUdp)
+    int type = 0;
+    socklen_t typeLen = sizeof(type);
+    getsockopt(conn, SOL_SOCKET, SO_TYPE, &type, &typeLen);
+    if (type == SOCK_DGRAM)
     {
         struct sockaddr_in a;
         socklen_t len = sizeof(a);
-        int r = recvfrom(s->fd, buf, (size_t)max, 0, (struct sockaddr *)&a, &len);
+        int r = recvfrom(conn, buf, (size_t)max, 0, (struct sockaddr *)&a, &len);
         if (r >= 0)
-            notePeer(s, &a);
+            addressText(&a, peer, peerSize, peerPort); // the sender
         return r >= 0 ? r : -1;
     }
-    int r = recv(s->fd, buf, (size_t)max, 0);
+    int r = recv(conn, buf, (size_t)max, 0);
     return r > 0 ? r : -1; // 0: the peer closed
 }
 
-// netSendTo(u, host, port, data, len): a UDP datagram
-static int32_t artiNetSendTo(int32_t id, char *host, int32_t port, char *data, int32_t len, uint32_t handle)
+static int lwipSendTo(int conn, const char *host, int port, const char *data, int len)
 {
-    NetSlot *s = slotOf(handle, id);
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
-    if (s == NULL || s->kind != netUdp || data == NULL || len < 0 || !resolve(host, &a.sin_addr))
+    if (!resolve(host, &a.sin_addr))
         return -1;
-    int r = sendto(s->fd, data, (size_t)len, 0, (struct sockaddr *)&a, sizeof(a));
+    int r = sendto(conn, data, (size_t)len, 0, (struct sockaddr *)&a, sizeof(a));
     return r >= 0 ? r : -1;
 }
 
-static char *artiNetRemoteIP(int32_t id, uint32_t handle)
+static void lwipClose(int conn)
 {
-    NetSlot *s = slotOf(handle, id);
-    return s != NULL ? s->peer : (char *)"";
-}
-
-static int32_t artiNetRemotePort(int32_t id, uint32_t handle)
-{
-    NetSlot *s = slotOf(handle, id);
-    return s != NULL ? s->peerPort : -1;
-}
-
-static void artiNetClose(int32_t id, uint32_t handle)
-{
-    NetSlot *s = slotOf(handle, id);
-    if (s != NULL)
-        closeSlot(s);
+#ifdef SCRIPT_NET_TLS
+    for (unsigned i = 0; i < sizeof(tlsConns) / sizeof(tlsConns[0]); i++)
+        if (tlsConns[i].tls != NULL && tlsConns[i].fd == conn)
+        {
+            esp_tls_conn_destroy(tlsConns[i].tls); // closes its socket too
+            tlsConns[i].tls = NULL;
+            return;
+        }
+#endif
+    close(conn);
 }
 
 #ifdef SCRIPT_NET_PING
@@ -486,9 +628,8 @@ static void pingEnd(esp_ping_handle_t hdl, void *arg)
 }
 #endif
 
-// netPing(host, timeoutMs): one echo request; the round trip in ms, -1 if
-// no reply came in time
-static int32_t artiNetPing(char *host, int32_t timeoutMs)
+// one echo request: the round trip in ms, -1 if no reply came in time
+static int lwipPing(const char *host, int timeoutMs)
 {
 #ifdef SCRIPT_NET_PING
     struct in_addr in;
@@ -499,7 +640,7 @@ static int32_t artiNetPing(char *host, int32_t timeoutMs)
         return -1;
     esp_ping_config_t config = ESP_PING_DEFAULT_CONFIG();
     config.count = 1;
-    config.timeout_ms = timeoutMs > 0 ? (uint32_t)timeoutMs : 1000;
+    config.timeout_ms = (uint32_t)timeoutMs;
     config.target_addr.type = IPADDR_TYPE_V4;
     inet_addr_to_ip4addr(ip_2_ip4(&config.target_addr), &in);
     esp_ping_callbacks_t cbs;
@@ -539,8 +680,7 @@ static bool localAddress(esp_netif_ip_info_t *ip)
 }
 #endif
 
-// netReady(): 1 once the board has an address
-static int32_t artiNetReady()
+static int lwipReady()
 {
 #ifdef SCRIPT_NET_NETIF
     esp_netif_ip_info_t ip;
@@ -550,45 +690,24 @@ static int32_t artiNetReady()
 #endif
 }
 
-// netLocalIP(): the board's address, "" without one
-static char *artiNetLocalIP()
+static void lwipLocalIP(char *out, int size)
 {
-    static char text[16];
-    text[0] = 0;
+    out[0] = 0;
 #ifdef SCRIPT_NET_NETIF
     esp_netif_ip_info_t ip;
     if (localAddress(&ip))
-        esp_ip4addr_ntoa(&ip.ip, text, sizeof(text));
+        esp_ip4addr_ntoa(&ip.ip, out, size);
+#else
+    (void)size;
 #endif
-    return text;
 }
 
-#else // no lwIP: the functions exist and fail
+const ScriptNetPort lwipNetPort = {
+    lwipConnect, lwipListen, lwipAccept, lwipUdp, lwipSend, lwipRecv,
+    lwipSendTo,  lwipClose,  lwipPing,   lwipReady, lwipLocalIP,
+};
 
-void scriptNetCloseAll(executable *ex) { (void)ex; }
-void scriptNetFree(executable *ex) { (void)ex; }
-static int32_t noNet()
-{
-    printf("net: no network on this platform\r\n");
-    return -1;
-}
-static int32_t artiNetConnect(char *host, int32_t port, uint32_t handle) { return (void)host, (void)port, (void)handle, noNet(); }
-static int32_t artiNetConnectTLS(char *host, int32_t port, uint32_t handle) { return (void)host, (void)port, (void)handle, noNet(); }
-static int32_t artiNetListen(int32_t port, uint32_t handle) { return (void)port, (void)handle, noNet(); }
-static int32_t artiNetAccept(int32_t server, int32_t timeoutMs, uint32_t handle) { return (void)server, (void)timeoutMs, (void)handle, -1; }
-static int32_t artiNetUdp(int32_t localPort, uint32_t handle) { return (void)localPort, (void)handle, noNet(); }
-static int32_t artiNetSend(int32_t id, char *data, int32_t len, uint32_t handle) { return (void)id, (void)data, (void)len, (void)handle, -1; }
-static int32_t artiNetPrint(int32_t id, char *text, uint32_t handle) { return (void)id, (void)text, (void)handle, -1; }
-static int32_t artiNetRecv(int32_t id, char *buf, int32_t max, int32_t timeoutMs, uint32_t handle) { return (void)id, (void)buf, (void)max, (void)timeoutMs, (void)handle, -1; }
-static int32_t artiNetSendTo(int32_t id, char *host, int32_t port, char *data, int32_t len, uint32_t handle) { return (void)id, (void)host, (void)port, (void)data, (void)len, (void)handle, -1; }
-static char *artiNetRemoteIP(int32_t id, uint32_t handle) { return (void)id, (void)handle, (char *)""; }
-static int32_t artiNetRemotePort(int32_t id, uint32_t handle) { return (void)id, (void)handle, -1; }
-static void artiNetClose(int32_t id, uint32_t handle) { (void)id, (void)handle; }
-static int32_t artiNetPing(char *host, int32_t timeoutMs) { return (void)host, (void)timeoutMs, noNet(); }
-static int32_t artiNetReady() { return 0; }
-static char *artiNetLocalIP() { return (char *)""; }
-
-#endif
+#endif // SCRIPT_NET_LWIP
 
 void registerNetworkBuiltins()
 {

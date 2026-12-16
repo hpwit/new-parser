@@ -32,7 +32,38 @@
 #define SCRIPT_NET_CONNECT_TIMEOUT_MS 5000
 #define SCRIPT_NET_TLS_TIMEOUT_MS 10000
 
+// room for a peer's address (a dotted IPv4 address, or a TLS server's name)
+#define SCRIPT_NET_PEER_SIZE 48
+
 struct executable;
+
+// What does the network, under the net... functions (which keep each
+// script's sockets): lwIP's sockets by default on the ESP32; a host whose
+// network is not lwIP's to use (SolarOS's native modules: LiveScript) gives
+// its own with scriptSetNetPort(), once, before any script runs. A
+// connection is a number >= 0 of the port's; -1 is a failure. NULL for
+// listen/accept: no TCP server (netListen() gives -1).
+struct ScriptNetPort
+{
+    // a TCP connection (tls: verified TLS); peer gets the server's address
+    int (*connect)(const char *host, int port, int tls, char *peer, int peerSize);
+    int (*listen)(int port);
+    // the next client within timeoutMs, -1 if none came
+    int (*accept)(int server, int timeoutMs, char *peer, int peerSize, int *peerPort);
+    int (*udp)(int localPort);
+    // all the bytes sent, or -1
+    int (*send)(int conn, int tls, const char *data, int len);
+    // bytes received, 0 if none came within timeoutMs, -1 when closed; on
+    // UDP, the sender in peer and *peerPort
+    int (*recv)(int conn, int tls, char *buf, int max, int timeoutMs, char *peer, int peerSize, int *peerPort);
+    int (*sendTo)(int conn, const char *host, int port, const char *data, int len);
+    void (*close)(int conn);
+    // the round trip in ms, -1 if no reply came within timeoutMs
+    int (*ping)(const char *host, int timeoutMs);
+    int (*ready)(void);
+    void (*localIP)(char *out, int size);
+};
+void scriptSetNetPort(const ScriptNetPort *port);
 
 // Binds the net... functions. Nothing on a platform without lwIP: there the
 // functions exist and fail (-1).

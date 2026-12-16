@@ -58,6 +58,30 @@ void scriptTasksStopAll(executable *ex);
 // scriptTasksStopAll(), then frees the tasks' table: freeExecutable().
 void scriptTasksFree(executable *ex);
 
+// A host's own threads, for a host where FreeRTOS's tasks are not the
+// script's to create and delete (SolarOS's native modules: LiveScript).
+// With one, a task asked to stop -- stopTask(), the end of main() -- ends at
+// the next call of a host function that checks scriptTaskStopRequested()
+// and then longjmp()s to scriptCurrentUnwind(); waitTask() and lock() wait a
+// millisecond at a time, calling scriptTaskWaitHook (where the host makes
+// that check). Set it once, before any script runs.
+struct ScriptTaskPort
+{
+    // runs entry(arg) on a thread of its own; NULL: could not. core: 0, 1,
+    // or -1 for any.
+    void *(*start)(void (*entry)(void *arg), void *arg, uint32_t stackBytes, int priority, int core);
+    // waits until that thread's entry has returned, and frees the thread
+    void (*join)(void *thread);
+    // the arg start() gave the calling thread's entry, NULL on other threads
+    void *(*current)(void);
+    void (*sleep)(uint32_t ms);
+};
+void scriptSetTaskPort(const ScriptTaskPort *port);
+
+// true when the calling thread is one of the script's tasks and was asked
+// to stop (only with a ScriptTaskPort: FreeRTOS's tasks are deleted)
+bool scriptTaskStopRequested(executable *ex);
+
 // Called about every 10 ms while waitTask() waits, from the waiting task:
 // a host can stop the script there (e.g. longjmp to scriptCurrentUnwind()
 // on Ctrl+C). NULL: none.

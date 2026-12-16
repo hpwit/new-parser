@@ -35,7 +35,7 @@ struct Slot
 {
     TaskHandle_t handle = NULL;
     // what the task's own entries into the script come back to on a
-    // safe_mode error (scriptUnwindSlot())
+    // safe_mode error (nativeUnwindSlot())
     void *unwind = NULL;
     volatile SlotState state = slotFree;
     // given once when the task has returned or was stopped: waitTask()
@@ -97,16 +97,16 @@ static Slot *currentSlot(executable *ex)
     return NULL;
 }
 
-void **scriptUnwindSlot(executable *ex)
+static void **nativeUnwindSlot(executable *ex)
 {
     Slot *s = currentSlot(ex);
     return s != NULL ? &s->unwind : &ex->runtimeUnwind;
 }
 
-bool scriptInTask(executable *ex) { return currentSlot(ex) != NULL; }
+static bool nativeInTask(executable *ex) { return currentSlot(ex) != NULL; }
 
 // The task: the function, then the slot back. Deleted by itself, or by
-// stopTask()/scriptTasksStopAll() while it runs.
+// stopTask()/nativeStopAll() while it runs.
 static void taskEntry(void *param)
 {
     Slot *s = (Slot *)param;
@@ -178,7 +178,7 @@ static bool stopSlot(ScriptTasks *t, Slot *s)
     return true;
 }
 
-void scriptTasksStopAll(executable *ex)
+static void nativeStopAll(executable *ex)
 {
     ScriptTasks *t = tasksOf(ex, false);
     if (t == NULL)
@@ -189,12 +189,12 @@ void scriptTasksStopAll(executable *ex)
     releaseLocksOf(t, NULL);
 }
 
-void scriptTasksFree(executable *ex)
+static void nativeFree(executable *ex)
 {
     ScriptTasks *t = tasksOf(ex, false);
     if (t == NULL)
         return;
-    scriptTasksStopAll(ex);
+    nativeStopAll(ex);
     for (int i = 0; i < SCRIPT_TASKS_MAX; i++)
         if (t->slots[i].done != NULL)
             vSemaphoreDelete(t->slots[i].done);
@@ -207,7 +207,7 @@ void scriptTasksFree(executable *ex)
 
 // startTask(f, arg) / startTaskOn(f, arg, core, priority, stack): the task's
 // number, or -1 (no such function, all the slots taken, no memory).
-static int32_t artiStartTaskOn(char *name, int32_t arg, int32_t core, int32_t priority, int32_t stack,
+static int32_t nativeStartTaskOn(char *name, int32_t arg, int32_t core, int32_t priority, int32_t stack,
                                uint32_t handle)
 {
     executable *ex = executableOf(handle);
@@ -250,7 +250,7 @@ static int32_t artiStartTaskOn(char *name, int32_t arg, int32_t core, int32_t pr
     (void)xSemaphoreTake(s->done, 0); // a give left from the slot's last task
     const int id = s->generation * SCRIPT_TASKS_MAX + (int)(s - t->slots);
     // xTaskCreatePinnedToCore() stores the handle before the task can run,
-    // so the task finds its slot (scriptUnwindSlot()) from its first entry.
+    // so the task finds its slot (nativeUnwindSlot()) from its first entry.
     if (xTaskCreatePinnedToCore(taskEntry, s->name, (uint32_t)stack, s, (UBaseType_t)priority, &s->handle,
                                 onCore) != pdPASS)
     {
@@ -265,7 +265,7 @@ static int32_t artiStartTaskOn(char *name, int32_t arg, int32_t core, int32_t pr
 }
 
 // waitTask(t): until task t has returned or was stopped
-static void artiWaitTask(int32_t id, uint32_t handle)
+static void nativeWaitTask(int32_t id, uint32_t handle)
 {
     executable *ex = executableOf(handle);
     ScriptTasks *t = tasksOf(ex, false);
@@ -285,14 +285,14 @@ static void artiWaitTask(int32_t id, uint32_t handle)
 }
 
 // taskRunning(t): 1 while task t runs
-static int32_t artiTaskRunning(int32_t id, uint32_t handle)
+static int32_t nativeTaskRunning(int32_t id, uint32_t handle)
 {
     Slot *s = slotOf(tasksOf(executableOf(handle), false), id);
     return s != NULL && s->state == slotRunning ? 1 : 0;
 }
 
 // stopTask(t): stops task t at once (it may be in the middle of anything)
-static void artiStopTask(int32_t id, uint32_t handle)
+static void nativeStopTask(int32_t id, uint32_t handle)
 {
     ScriptTasks *t = tasksOf(executableOf(handle), false);
     Slot *s = slotOf(t, id);
@@ -303,7 +303,7 @@ static void artiStopTask(int32_t id, uint32_t handle)
 // lock(n) / unlock(n): n from 0 to 7. A task may take a lock it holds
 // again, and gives it back as many times. unlock() of a lock the task does
 // not hold does nothing.
-static void artiLock(int32_t n, uint32_t handle)
+static void nativeLock(int32_t n, uint32_t handle)
 {
     ScriptTasks *t = tasksOf(executableOf(handle), true);
     if (t == NULL || n < 0 || n >= SCRIPT_TASK_LOCKS)
@@ -324,7 +324,7 @@ static void artiLock(int32_t n, uint32_t handle)
     portEXIT_CRITICAL(&t->lock);
 }
 
-static void artiUnlock(int32_t n, uint32_t handle)
+static void nativeUnlock(int32_t n, uint32_t handle)
 {
     ScriptTasks *t = tasksOf(executableOf(handle), false);
     if (t == NULL || n < 0 || n >= SCRIPT_TASK_LOCKS)
@@ -341,33 +341,356 @@ static void artiUnlock(int32_t n, uint32_t handle)
 
 #else // no FreeRTOS: no tasks
 
-void **scriptUnwindSlot(executable *ex) { return &ex->runtimeUnwind; }
-bool scriptInTask(executable *ex)
+static void **nativeUnwindSlot(executable *ex) { return &ex->runtimeUnwind; }
+static bool nativeInTask(executable *ex)
 {
     (void)ex;
     return false;
 }
-void scriptTasksStopAll(executable *ex) { (void)ex; }
-void scriptTasksFree(executable *ex) { (void)ex; }
+static void nativeStopAll(executable *ex) { (void)ex; }
+static void nativeFree(executable *ex) { (void)ex; }
 
-static int32_t artiStartTaskOn(char *name, int32_t arg, int32_t core, int32_t priority, int32_t stack,
+static int32_t nativeStartTaskOn(char *name, int32_t arg, int32_t core, int32_t priority, int32_t stack,
                                uint32_t handle)
 {
     (void)arg, (void)core, (void)priority, (void)stack, (void)handle;
     printf("startTask(%s): no tasks on this platform\r\n", name != NULL ? name : "?");
     return -1;
 }
-static void artiWaitTask(int32_t id, uint32_t handle) { (void)id, (void)handle; }
-static int32_t artiTaskRunning(int32_t id, uint32_t handle)
+static void nativeWaitTask(int32_t id, uint32_t handle) { (void)id, (void)handle; }
+static int32_t nativeTaskRunning(int32_t id, uint32_t handle)
 {
     (void)id, (void)handle;
     return 0;
 }
-static void artiStopTask(int32_t id, uint32_t handle) { (void)id, (void)handle; }
-static void artiLock(int32_t n, uint32_t handle) { (void)n, (void)handle; }
-static void artiUnlock(int32_t n, uint32_t handle) { (void)n, (void)handle; }
+static void nativeStopTask(int32_t id, uint32_t handle) { (void)id, (void)handle; }
+static void nativeLock(int32_t n, uint32_t handle) { (void)n, (void)handle; }
+static void nativeUnlock(int32_t n, uint32_t handle) { (void)n, (void)handle; }
 
 #endif
+
+
+// ---- a host's own threads (scriptSetTaskPort()) ----
+//
+// For a host whose tasks are not FreeRTOS's to create and delete as above:
+// SolarOS's native modules (LiveScript) have joinable workers that cannot be
+// killed. A task asked to stop (stopTask(), the end of main()) ends at its
+// next call of a host function that checks scriptTaskStopRequested(), which
+// unwinds it to scriptCurrentUnwind(); waits (waitTask(), lock()) sleep a
+// millisecond at a time and call scriptTaskWaitHook, where the host does
+// that check. The slots and locks use atomics, not FreeRTOS.
+
+static const ScriptTaskPort *g_port = NULL;
+
+void scriptSetTaskPort(const ScriptTaskPort *port) { g_port = port; }
+
+namespace
+{
+enum PortState
+{
+    portFree = 0,    // never used, or joined
+    portRunning = 1, // its thread runs the function
+    portEnded = 2,   // returned (or unwound): to join
+    portJoining = 3, // being joined
+};
+
+struct PortSlot
+{
+    void *thread = NULL;
+    void *unwind = NULL;
+    int state = portFree;      // atomic
+    int stopRequested = 0;     // atomic
+    uint16_t generation = 0;
+    char name[48];
+    int32_t arg = 0;
+    executable *ex = NULL;
+};
+
+struct PortLock
+{
+    void *holder = NULL; // atomic: the slot, or &portMain
+    int depth = 0;
+};
+
+struct PortTasks
+{
+    int spin = 0; // atomic: the table's lock
+    PortSlot slots[SCRIPT_TASKS_MAX];
+    PortLock locks[SCRIPT_TASK_LOCKS];
+};
+} // namespace
+
+// main() and the host's other entries, for the locks
+static char portMain;
+
+static int loadInt(int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+static void storeInt(int *p, int v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
+
+static void portSpinLock(PortTasks *t)
+{
+    for (int tries = 0; __atomic_exchange_n(&t->spin, 1, __ATOMIC_ACQUIRE) != 0; tries++)
+        if (tries > 100)
+            g_port->sleep(1);
+}
+
+static void portSpinUnlock(PortTasks *t) { __atomic_store_n(&t->spin, 0, __ATOMIC_RELEASE); }
+
+static PortTasks *portTasksOf(executable *ex, bool create)
+{
+    if (ex == NULL)
+        return NULL;
+    if (ex->tasks == NULL && create)
+        ex->tasks = new PortTasks();
+    return (PortTasks *)ex->tasks;
+}
+
+static PortSlot *portCurrentSlot(executable *ex)
+{
+    PortTasks *t = portTasksOf(ex, false);
+    if (t == NULL)
+        return NULL;
+    PortSlot *me = (PortSlot *)g_port->current();
+    return me >= t->slots && me < t->slots + SCRIPT_TASKS_MAX ? me : NULL;
+}
+
+static PortSlot *portSlotOf(PortTasks *t, int id)
+{
+    if (t == NULL || id < 0)
+        return NULL;
+    PortSlot *s = &t->slots[id % SCRIPT_TASKS_MAX];
+    return s->generation == (uint16_t)(id / SCRIPT_TASKS_MAX) ? s : NULL;
+}
+
+// the locks a task held, free again: it ended (NULL: every lock)
+static void portReleaseLocks(PortTasks *t, void *holder)
+{
+    for (int i = 0; i < SCRIPT_TASK_LOCKS; i++)
+    {
+        PortLock *l = &t->locks[i];
+        void *h = __atomic_load_n(&l->holder, __ATOMIC_ACQUIRE);
+        if (h != NULL && (holder == NULL || h == holder))
+        {
+            l->depth = 0;
+            __atomic_store_n(&l->holder, (void *)NULL, __ATOMIC_RELEASE);
+        }
+    }
+}
+
+// The thread: the function, its locks given back, then ended (joined by
+// whoever looks at it next).
+static void portEntry(void *param)
+{
+    PortSlot *s = (PortSlot *)param;
+    int32_t arg = s->arg;
+    // false when a safe_mode error or a stop unwound it
+    (void)callFunction(s->ex, s->name, &arg, 1, NULL);
+    portReleaseLocks((PortTasks *)s->ex->tasks, s);
+    storeInt(&s->state, portEnded);
+}
+
+// joins an ended task's thread and frees its slot
+static void portReap(PortSlot *s)
+{
+    int ended = portEnded;
+    if (!__atomic_compare_exchange_n(&s->state, &ended, (int)portJoining, false, __ATOMIC_ACQ_REL,
+                                     __ATOMIC_ACQUIRE))
+        return;
+    g_port->join(s->thread);
+    s->thread = NULL;
+    s->unwind = NULL;
+    storeInt(&s->stopRequested, 0);
+    storeInt(&s->state, portFree);
+}
+
+// until the slot's task (of that generation) has ended; host's check on the way
+static void portAwait(executable *ex, PortSlot *s, uint16_t generation, bool hook)
+{
+    while (s->generation == generation && loadInt(&s->state) == portRunning)
+    {
+        g_port->sleep(1);
+        if (hook && scriptTaskWaitHook != NULL)
+            scriptTaskWaitHook(ex);
+    }
+    if (s->generation == generation)
+        portReap(s);
+}
+
+static void portStopAll(executable *ex)
+{
+    PortTasks *t = portTasksOf(ex, false);
+    if (t == NULL)
+        return;
+    for (int i = 0; i < SCRIPT_TASKS_MAX; i++)
+        if (loadInt(&t->slots[i].state) == portRunning)
+            storeInt(&t->slots[i].stopRequested, 1);
+    // each ends at its next check (a task that never calls the host can't)
+    for (int i = 0; i < SCRIPT_TASKS_MAX; i++)
+        portAwait(ex, &t->slots[i], t->slots[i].generation, false);
+    portReleaseLocks(t, NULL);
+}
+
+static int32_t portStartTaskOn(char *name, int32_t arg, int32_t core, int32_t priority, int32_t stack,
+                               uint32_t handle)
+{
+    executable *ex = executableOf(handle);
+    if (ex == NULL || name == NULL || scriptFunctionArgs(ex, name) != 1)
+    {
+        printf("startTask: no function void %s(int) in the script\r\n", name != NULL ? name : "?");
+        return -1;
+    }
+    PortTasks *t = portTasksOf(ex, true);
+    if (stack < SCRIPT_TASK_MIN_STACK)
+        stack = SCRIPT_TASK_MIN_STACK;
+    if (stack > SCRIPT_TASK_MAX_STACK)
+        stack = SCRIPT_TASK_MAX_STACK;
+    for (int i = 0; i < SCRIPT_TASKS_MAX; i++)
+        portReap(&t->slots[i]); // the ended ones, free again
+    PortSlot *s = NULL;
+    portSpinLock(t);
+    for (int i = 0; i < SCRIPT_TASKS_MAX && s == NULL; i++)
+        if (loadInt(&t->slots[i].state) == portFree)
+        {
+            s = &t->slots[i];
+            storeInt(&s->state, portRunning);
+            s->generation++;
+        }
+    portSpinUnlock(t);
+    if (s == NULL)
+    {
+        printf("startTask: %d tasks run already\r\n", SCRIPT_TASKS_MAX);
+        return -1;
+    }
+    strncpy(s->name, name, sizeof(s->name) - 1);
+    s->name[sizeof(s->name) - 1] = 0;
+    s->arg = arg;
+    s->ex = ex;
+    s->unwind = NULL;
+    storeInt(&s->stopRequested, 0);
+    const int id = s->generation * SCRIPT_TASKS_MAX + (int)(s - t->slots);
+    s->thread = g_port->start(portEntry, s, (uint32_t)stack, priority, core == 0 || core == 1 ? core : -1);
+    if (s->thread == NULL)
+    {
+        storeInt(&s->state, portFree);
+        printf("startTask: no thread for a %d-byte task\r\n", (int)stack);
+        return -1;
+    }
+    return id;
+}
+
+static void portWaitTask(int32_t id, uint32_t handle)
+{
+    executable *ex = executableOf(handle);
+    PortSlot *s = portSlotOf(portTasksOf(ex, false), id);
+    if (s != NULL && s != portCurrentSlot(ex))
+        portAwait(ex, s, (uint16_t)(id / SCRIPT_TASKS_MAX), true);
+}
+
+static int32_t portTaskRunning(int32_t id, uint32_t handle)
+{
+    PortSlot *s = portSlotOf(portTasksOf(executableOf(handle), false), id);
+    return s != NULL && loadInt(&s->state) == portRunning ? 1 : 0;
+}
+
+// stopTask(t): asks t to stop; it ends at its next check. From t itself: at
+// its next check too.
+static void portStopTask(int32_t id, uint32_t handle)
+{
+    executable *ex = executableOf(handle);
+    PortSlot *s = portSlotOf(portTasksOf(ex, false), id);
+    if (s == NULL || loadInt(&s->state) != portRunning)
+        return;
+    storeInt(&s->stopRequested, 1);
+    if (s != portCurrentSlot(ex))
+        portAwait(ex, s, (uint16_t)(id / SCRIPT_TASKS_MAX), true);
+}
+
+static void portLock(int32_t n, uint32_t handle)
+{
+    executable *ex = executableOf(handle);
+    PortTasks *t = portTasksOf(ex, true);
+    if (t == NULL || n < 0 || n >= SCRIPT_TASK_LOCKS)
+        return;
+    PortLock *l = &t->locks[n];
+    PortSlot *slot = portCurrentSlot(ex);
+    void *me = slot != NULL ? (void *)slot : (void *)&portMain;
+    if (__atomic_load_n(&l->holder, __ATOMIC_ACQUIRE) == me)
+    {
+        l->depth++;
+        return;
+    }
+    for (;;)
+    {
+        void *none = NULL;
+        if (__atomic_compare_exchange_n(&l->holder, &none, me, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            break;
+        g_port->sleep(1);
+        if (scriptTaskWaitHook != NULL)
+            scriptTaskWaitHook(ex); // a stop ends the wait
+    }
+    l->depth = 1;
+}
+
+static void portUnlock(int32_t n, uint32_t handle)
+{
+    executable *ex = executableOf(handle);
+    PortTasks *t = portTasksOf(ex, false);
+    if (t == NULL || n < 0 || n >= SCRIPT_TASK_LOCKS)
+        return;
+    PortLock *l = &t->locks[n];
+    PortSlot *slot = portCurrentSlot(ex);
+    void *me = slot != NULL ? (void *)slot : (void *)&portMain;
+    if (__atomic_load_n(&l->holder, __ATOMIC_ACQUIRE) == me && --l->depth == 0)
+        __atomic_store_n(&l->holder, (void *)NULL, __ATOMIC_RELEASE);
+}
+
+// ---- the public functions: the host's threads when it gave them, FreeRTOS's otherwise ----
+
+void **scriptUnwindSlot(executable *ex)
+{
+    if (g_port == NULL)
+        return nativeUnwindSlot(ex);
+    PortSlot *s = portCurrentSlot(ex);
+    return s != NULL ? &s->unwind : &ex->runtimeUnwind;
+}
+
+bool scriptInTask(executable *ex) { return g_port != NULL ? portCurrentSlot(ex) != NULL : nativeInTask(ex); }
+
+bool scriptTaskStopRequested(executable *ex)
+{
+    if (g_port == NULL)
+        return false; // FreeRTOS's tasks are deleted instead
+    PortSlot *s = portCurrentSlot(ex);
+    return s != NULL && loadInt(&s->stopRequested) != 0;
+}
+
+void scriptTasksStopAll(executable *ex)
+{
+    if (g_port != NULL)
+        portStopAll(ex);
+    else
+        nativeStopAll(ex);
+}
+
+void scriptTasksFree(executable *ex)
+{
+    if (g_port == NULL)
+    {
+        nativeFree(ex);
+        return;
+    }
+    if (portTasksOf(ex, false) == NULL)
+        return;
+    portStopAll(ex);
+    delete (PortTasks *)ex->tasks;
+    ex->tasks = NULL;
+}
+
+static int32_t artiStartTaskOn(char *name, int32_t arg, int32_t core, int32_t priority, int32_t stack,
+                               uint32_t handle)
+{
+    return g_port != NULL ? portStartTaskOn(name, arg, core, priority, stack, handle)
+                          : nativeStartTaskOn(name, arg, core, priority, stack, handle);
+}
 
 void *scriptCurrentUnwind(executable *ex) { return ex != NULL ? *scriptUnwindSlot(ex) : NULL; }
 
@@ -377,21 +700,22 @@ void *scriptCurrentUnwind(executable *ex) { return ex != NULL ? *scriptUnwindSlo
 // in memory during each compile.
 static int32_t artiTaskOp(int32_t op, int32_t value, uint32_t handle)
 {
+    const bool port = g_port != NULL;
     switch (op)
     {
     case SCRIPT_TASK_OP_WAIT:
-        artiWaitTask(value, handle);
+        port ? portWaitTask(value, handle) : nativeWaitTask(value, handle);
         return 0;
     case SCRIPT_TASK_OP_RUNNING:
-        return artiTaskRunning(value, handle);
+        return port ? portTaskRunning(value, handle) : nativeTaskRunning(value, handle);
     case SCRIPT_TASK_OP_STOP:
-        artiStopTask(value, handle);
+        port ? portStopTask(value, handle) : nativeStopTask(value, handle);
         return 0;
     case SCRIPT_TASK_OP_LOCK:
-        artiLock(value, handle);
+        port ? portLock(value, handle) : nativeLock(value, handle);
         return 0;
     case SCRIPT_TASK_OP_UNLOCK:
-        artiUnlock(value, handle);
+        port ? portUnlock(value, handle) : nativeUnlock(value, handle);
         return 0;
     }
     return 0;
