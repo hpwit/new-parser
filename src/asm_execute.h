@@ -106,6 +106,10 @@ bool runExecutableWithArgs(executable *ex, const int32_t *args, int nargs);
 bool runExecutableWithArgs(executable *ex, Arguments *args);
 
 // Releases the memory createExecutableFromBinary allocated.
+// The number of parameters of the script's function `name`, -1 if it has
+// none of that name (script_tasks.cpp checks a task function with it).
+int scriptFunctionArgs(executable *ex, const char *name);
+
 void freeExecutable(executable *ex);
 
 // Where scripts' machine code goes. By default it is

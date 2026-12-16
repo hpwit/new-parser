@@ -1,3 +1,4 @@
+#include "script_tasks.h"
 #include "runtime_functions.h"
 #include "binding.h"
 #include "asm_types.h"
@@ -173,8 +174,11 @@ static void artiSafeModeError(const char *name, uint32_t size, uint32_t index, u
         printf("Execution error: index %d is out of bounds for array '%s' (size %u)\r\n",
                (int)info.index, info.array, (unsigned)info.size);
 
-    if (ex != NULL && ex->runtimeUnwind != NULL)
-        longjmp(*(jmp_buf *)ex->runtimeUnwind, 1);
+    // the current task's own unwind point: one of the script's tasks
+    // (startTask()) or the host's entry
+    void *unwind = ex != NULL ? scriptCurrentUnwind(ex) : NULL;
+    if (unwind != NULL)
+        longjmp(*(jmp_buf *)unwind, 1);
 }
 
 void registerBuiltinRuntimeFunctions()
@@ -207,4 +211,5 @@ void registerBuiltinRuntimeFunctions()
         bindFunction((char *)"void", (char *)"safeModeError", (char *)"char*,uint32_t,uint32_t,uint32_t",
                      (void *)artiSafeModeError);
     registerVectorBuiltins();
+    registerScriptTaskBuiltins();
 }

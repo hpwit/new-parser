@@ -1,3 +1,4 @@
+#include "script_tasks.h"
 #include "script_executable.h"
 #include "shader.h"
 #include "parser.h"
@@ -303,6 +304,9 @@ bool ScriptExecutable::kill()
     portEXIT_CRITICAL(&taskLock);
     if (task == NULL)
         return false;
+    // the tasks the script started itself (startTask()) go with it; before
+    // vTaskDelete(), which does not return if the task is the caller
+    scriptTasksStopAll(&exe);
     // enterScript() (asm_execute.cpp) left its unwind point for a
     // safe_mode error on the task's stack, which is going away.
     exe.runtimeUnwind = NULL;

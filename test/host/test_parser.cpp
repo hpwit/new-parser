@@ -5219,6 +5219,45 @@ int main()
             "void main(){doesNotExist();}",
             functionnotfound, NULL, false,
         },
+        // the script's own tasks (script_tasks.h): parser.cpp's
+        // rewriteTaskCall() turns them into the __ built-ins
+        {
+            "tasks: startTask, startTaskOn, waitTask, taskRunning, stopTask, lock, unlock",
+            "int counter; void worker(int id){lock(0); counter = counter + id; unlock(0);}\n"
+            "int main(){int t = startTask(worker, 1); int u = startTaskOn(worker, 2, 1, 3, 4096);\n"
+            "waitTask(t); if (taskRunning(u) == 1) stopTask(u); waitTask(startTask(worker, 3)); return counter;}",
+            noError, "__startTaskOn", false,
+        },
+        {
+            "tasks: lock() and unlock() become the built-ins",
+            "int c; void main(){lock(3); c = 1; unlock(3);}",
+            noError, "__taskOp", false,
+        },
+        {
+            "tasks: startTask() of a function the script does not have is an error",
+            "void main(){int t = startTask(nothing, 1);}",
+            taskFunction, NULL, false,
+        },
+        {
+            "tasks: a task function returning a value is an error",
+            "int f(int a){return a;} void main(){int t = startTask(f, 1);}",
+            taskFunction, NULL, false,
+        },
+        {
+            "tasks: a task function without the int parameter is an error",
+            "void f(){} void main(){int t = startTaskOn(f, 1, 0, 1, 4096);}",
+            taskFunction, NULL, false,
+        },
+        {
+            "tasks: lock() inside a function whose name starts with lock",
+            "int c; int lockAndCount(){lock(1); c = c + 1; unlock(1); return c;} void main(){lockAndCount();}",
+            noError, "__taskOp", false,
+        },
+        {
+            "tasks: a script's own lock() is called, not the built-in",
+            "int c; void lock(int n){c = c + n;} void main(){lock(2);}",
+            noError, NULL, false,
+        },
         // This test only exercises Parser::parse() (checked below via
         // mustContainAsm), not createBinary() -- with the float-division
         // and FP-opcode-dispatch gaps fixed (see visitnode.cpp's _div[]

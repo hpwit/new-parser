@@ -171,6 +171,7 @@ For the speed of the code itself, see [Performance](#performance).
   * [Vector instructions in assembly](#vector-instructions-in-assembly)
 - [Running scripts in the background](#running-scripts-in-the-background)
   * [Parameters for a task](#parameters-for-a-task)
+  * [Tasks started by the script](#tasks-started-by-the-script)
   * [The script scheduler](#the-script-scheduler)
 - [Interrupts](#interrupts)
 - [Performance](#performance)
@@ -2156,6 +2157,53 @@ exec.executeAsTask("main", raw, 2);       // main(int n, float speed)
 ```
 
 See [TaskPointerParameters](examples/TaskPointerParameters), [TaskParameters](examples/TaskParameters) (commands typed in the Serial Monitor start `fibTask(35)`, `countTask(5, 0.5)` or `helloTask("Yves")`) and [matouch/BouncingBalls](examples/matouch/BouncingBalls).
+
+## Tasks started by the script
+
+A script can start its own functions as FreeRTOS tasks (esp32 only), to keep something going while `main()` goes on, or to share work between the two cores. A task function is `void f(int)`: it gets one `int`, and returns nothing. Globals are shared by all the script's tasks; each task has its own stack.
+
+```c
+int counter = 0;
+
+void worker(int id)                   // a task function: void, one int
+{
+   for (int i = 0; i < 1000; i++)
+   {
+      lock(0);                        // one task at a time between lock(0) and unlock(0)
+      counter = counter + 1;
+      unlock(0);
+   }
+}
+
+int main()
+{
+   int t1 = startTask(worker, 1);                // worker(1) on a task of its own
+   int t2 = startTaskOn(worker, 2, 0, 2, 4096);  // worker(2) on core 0, priority 2, 4 KB of stack
+   waitTask(t1);
+   waitTask(t2);
+   printfln("counter = %d", counter);            // 2000
+   return 0;
+}
+```
+
+|Call|What it does|
+|:----|:----|
+|`int startTask(f, arg)`|runs `f(arg)` on a new task: any core, priority 1, 8 KB of stack. Returns the task's number, or -1 (all 8 tasks taken, no memory)|
+|`int startTaskOn(f, arg, core, priority, stack)`|the same, on core `0` or `1` (another value: any core), at that priority, with that stack in bytes (2048 to 65536)|
+|`waitTask(t)`|waits until task `t` has returned or was stopped|
+|`int taskRunning(t)`|1 while task `t` runs, else 0|
+|`stopTask(t)`|stops task `t` at once, wherever it is|
+|`lock(n)`, `unlock(n)`|8 locks, `n` from 0 to 7: one task at a time between `lock(n)` and `unlock(n)`. A task may take a lock it holds again, and gives it back as many times|
+
+- **`f` is the function's name**, not a string. It must be a function of the script, `void f(int)`, defined before the call: anything else is a compile error, *A task runs a function of the script: void f(int), defined before the call*.
+- **8 tasks of a script at once.** A task's number names that task only: once it has ended, `waitTask()` and `taskRunning()` of it return at once.
+- **No task outlives its script**: they all stop when `main()` returns (or is stopped), when `kill()` stops the script and before `free()` frees it. A lock a stopped task held is given back.
+- **`safe_mode`**: an out-of-bounds write in a task ends that task only, and is reported as in `main()`.
+- **Sharing the work between the cores**: the caller does half, a task on the other core the other half, then `waitTask()`. Arduino's `setup()` and `loop()` run on core 1, so start the task on core 0. On the MaTouch's ESP32-S3, a loop split in two this way took 23 ms instead of 35.
+- If the script or the sketch has a function of one of these names itself, that one is called.
+- As for any task: a loop that never waits (a bound `delay()`...) keeps its core, and the watchdog may reset the board.
+
+For a sketch whose `waitTask()` should end when the user stops the script, `scriptTaskWaitHook` (in `script_tasks.h`) is called about every 10 ms while it waits. Tests: the `ScriptTasks` sketch in `test/qemu_full` (QEMU's ESP32, and the MaTouch's ESP32-S3).
 
 ## The script scheduler
 

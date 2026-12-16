@@ -33,6 +33,7 @@ public:
     void parseVariableForCreation();
     void parseFactor();
     void parseFunctionCall();
+    void rewriteTaskCall();
     void parseDefFunction();
     void parseExpr();
     void parseExprConditionnal();

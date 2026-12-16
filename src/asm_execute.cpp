@@ -5,6 +5,7 @@
 #include "runtime_functions.h"
 #include "asm_serialize.h"
 #include <setjmp.h>
+#include "script_tasks.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -853,11 +854,20 @@ static void fillHandleWord(executable *ex)
 // unwind point is saved and put back; a failure unwinds only the
 // innermost entry. ex->runtimeError is cleared when entering from
 // outside, so it always describes the most recent outermost call.
-static bool enterScript(executable *ex, void *entry, const int32_t *args, int nargs, int32_t *result)
+//
+// Each of the script's own tasks (startTask(), script_tasks.cpp) has its
+// own unwind point: scriptUnwindSlot() gives the current task's. When the
+// host's outermost entry into main() is over -- returned or abandoned --
+// the tasks main() started are stopped (stopTasks).
+static bool enterScript(executable *ex, void *entry, const int32_t *args, int nargs, int32_t *result,
+                        bool isMain)
 {
     jmp_buf unwind;
-    void *outer = ex->runtimeUnwind;
-    if (outer == NULL)
+    void **slot = scriptUnwindSlot(ex);
+    void *outer = *slot;
+    const bool inTask = slot != &ex->runtimeUnwind;
+    const bool stopTasks = isMain && outer == NULL && !inTask;
+    if (outer == NULL && !inTask)
         ex->runtimeError = runtime_error_struct();
 
     // Written after setjmp() and read after a possible longjmp().
@@ -865,11 +875,13 @@ static bool enterScript(executable *ex, void *entry, const int32_t *args, int na
     volatile int32_t value = 0;
     if (setjmp(unwind) == 0)
     {
-        ex->runtimeUnwind = &unwind;
+        *slot = &unwind;
         value = callXtensaDirect(entry, args, nargs);
         completed = true;
     }
-    ex->runtimeUnwind = outer;
+    *slot = outer;
+    if (stopTasks)
+        scriptTasksStopAll(ex);
 
     if (completed && result != NULL)
         *result = value;
@@ -909,7 +921,7 @@ bool callFunction(executable *ex, const char *name, const int32_t *args, int nar
 #ifdef ASM_PARSER_DEBUG
     int64_t __debugStart = debugNowMicros();
 #endif
-    bool completed = enterScript(ex, entry, args, nargs, result);
+    bool completed = enterScript(ex, entry, args, nargs, result, functionNameMatches(target->name, "main"));
 #ifdef ASM_PARSER_DEBUG
     printf("ASM_PARSER_DEBUG: %s() took %lld us\n", name, (long long)(debugNowMicros() - __debugStart));
 #endif
@@ -958,7 +970,7 @@ bool runExecutableWithArgs(executable *ex, const int32_t *args, int nargs)
     fillHandleWord(ex);
 
     uint8_t *entry = (uint8_t *)ex->start_program + target->address;
-    return enterScript(ex, entry, args, nargs, NULL);
+    return enterScript(ex, entry, args, nargs, NULL, true);
 }
 
 void runExecutable(executable *ex)
@@ -972,8 +984,23 @@ ScriptCodeMemory executableCodeMemory(const executable *ex)
     return ex->code_data != NULL && ex->code_data != ex->start_program ? SCRIPT_CODE_PSRAM : SCRIPT_CODE_IRAM;
 }
 
+int scriptFunctionArgs(executable *ex, const char *name)
+{
+    if (ex == NULL || name == NULL)
+        return -1;
+    for (int i = 0; i < ex->functions.size(); i++)
+    {
+        globalcall *gc = ex->functions.getptr(i);
+        if (!isWrapperRecord(gc) && functionNameMatches(gc->name, name))
+            return gc->args_num;
+    }
+    return -1;
+}
+
 void freeExecutable(executable *ex)
 {
+    // the script's own tasks run its code: stopped before it goes
+    scriptTasksFree(ex);
     if (ex->start_program != NULL)
     {
         freeExecutableCodeIn(ex->code_data != NULL ? ex->code_data : ex->start_program,

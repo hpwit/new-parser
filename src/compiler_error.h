@@ -61,6 +61,7 @@ shaderError,
 expressionTooDeep,
 tooManyStructs,
 crgbCompare,
+taskFunction,
 };
 struct error_message_struct
 {

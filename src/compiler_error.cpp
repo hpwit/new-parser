@@ -60,7 +60,8 @@ const char *error_messages[]=
     "Shader",
     "Expression too deep for the registers: put part of it in a variable first",
     "Too many structures: 256 at most, the host's included",
-    "Two CRGB can't be compared yet: compare their members (a.red == b.red && a.green == b.green && a.blue == b.blue)"
+    "Two CRGB can't be compared yet: compare their members (a.red == b.red && a.green == b.green && a.blue == b.blue)",
+    "A task runs a function of the script: void f(int), defined before the call"
 
 };
 char error_detail[240] = "";

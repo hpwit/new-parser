@@ -257,6 +257,9 @@ struct executable
     // so a failed bounds check can abandon the script and come straight
     // back to it. NULL whenever no host call is in progress.
     void *runtimeUnwind = NULL;
+    // The tasks the script started itself (startTask(), lock()...): a
+    // ScriptTasks, made at the first use (script_tasks.cpp). NULL: none.
+    void *tasks = NULL;
 };
 
 #endif

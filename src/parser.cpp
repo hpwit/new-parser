@@ -2370,6 +2370,8 @@ void Parser::parseFunctionCall()
     pushToConsole(string_format("functions:%s", __FUNCTION__));
     updateMem();
 #endif
+    rewriteTaskCall();
+    RETURN_IF_ERROR
     // printf("calling  function yves %s\r\n", current()->getText());
 
     sav_t.push_back(*current());
@@ -2667,6 +2669,114 @@ void Parser::parseFunctionCall()
     current_node = current_node->parent;
 
     return;
+}
+
+// The script's own tasks (script_tasks.h). The calls
+//   startTask(f, a)                          startTaskOn(f, a, core, priority, stack)
+//   waitTask(t)  taskRunning(t)  stopTask(t)  lock(n)  unlock(n)
+// become calls of the built-ins
+//   __startTaskOn("f", a, 255, 1, 8192, _handle_)   __startTaskOn("f", a, core, priority, stack, _handle_)
+//   __taskOp(1, t, _handle_) ...  (the operations: script_tasks.h's SCRIPT_TASK_OP_...)
+// with the function by its name (checked here: the script's own void f(int),
+// defined before) and the script's _handle_ word, through which the built-in
+// finds the executable the script runs in. Left alone when the script or the
+// host has a function of that name itself.
+__attribute__((noinline)) void Parser::rewriteTaskCall()
+{
+    // the name, and for the five others __taskOp()'s operation
+    static const char *const names[][2] = {
+        {"startTask", NULL}, {"startTaskOn", NULL}, {"waitTask", "1"},
+        {"taskRunning", "2"}, {"stopTask", "3"},    {"lock", "4"},
+        {"unlock", "5"}};
+    if (_tks != &__allTokens) // a binding's declaration
+        return;
+    // a copy: the inserts below can move the tokens
+    Token atCopy = *current();
+    Token *at = &atCopy;
+    const char *text = at->getText();
+    int which = -1;
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]) && which < 0; i++)
+        if (strcmp(text, names[i][0]) == 0)
+            which = (int)i;
+    if (which < 0)
+        return;
+    const char *op = names[which][1];
+    // the script's own function of that name (exactly: findCandidate() also
+    // takes lockAll() for lock())
+    const size_t len = strlen(text);
+    for (int i = 0; i < functions.children_size(); i++)
+    {
+        const char *own = functions.getChildPtr(i)->getText();
+        if (own != NULL && strncmp(own, text, len) == 0 && own[len] == '(')
+            return;
+    }
+    for (int i = 0; i < binded_assets.size(); i++)
+    {
+        const char *sig = extern_text.getText(binded_assets[i].sign_ref);
+        if (binded_assets[i].type == function && strncmp(sig, text, len) == 0 && sig[len] == '(')
+            return;
+    }
+    const bool start = strcmp(text, "startTask") == 0, startOn = strcmp(text, "startTaskOn") == 0;
+    if (_tks->peek(1)->getType() != TokenOpenParenthesis)
+        return;
+    // the call's closing parenthesis
+    int close = -1;
+    for (int i = 2, depth = 1; close < 0; i++)
+    {
+        tokenType t = _tks->peek(i)->getType();
+        if (t == TokenEndOfFile)
+            return; // the normal parsing reports it
+        if (t == TokenOpenParenthesis)
+            depth++;
+        else if (t == TokenCloseParenthesis && --depth == 0)
+            close = i;
+    }
+    Token *first = _tks->peek(2);
+    if (start || startOn)
+    {
+        // startTask(f, ...): f, a function of the script, void f(int)
+        bool ok = first->getType() == TokenIdentifier && _tks->peek(3)->getType() == TokenComma;
+        // its key in `functions`: an integer parameter is "num" there
+        char *function = string_format("%s(num)", first->getText());
+        if (ok)
+        {
+            findFunction(&functions, function);
+            ok = search_result != NULL && search_result->_nodetype != defExtFunctionNode &&
+                 search_result->children_size() > 0 && search_result->getChildPtr(0)->_vartype == __void__;
+        }
+        free(function);
+        if (!ok)
+        {
+            snprintf(error_detail, sizeof(error_detail), "%s(%s, ...)", text, first->getText());
+            Error.error = taskFunction;
+            Error.token = first;
+            return;
+        }
+        char *quoted = string_format("\"%s\"", first->getText());
+        Token name = madeToken(first, TokenString, EOF_VARTYPE, quoted);
+        free(quoted);
+        _tks->remove(2);
+        _tks->insert(2, name);
+        if (start)
+        {
+            // startTask's defaults: any core, priority 1, 8 KB of stack
+            static const char *const defaults[] = {"255", "1", "8192"};
+            for (int k = 0; k < 3; k++)
+            {
+                _tks->insert(close++, madeToken(at, TokenComma, EOF_VARTYPE, ","));
+                _tks->insert(close++, madeToken(at, TokenNumber, __int__, defaults[k]));
+            }
+        }
+    }
+    _tks->insert(close++, madeToken(at, TokenComma, EOF_VARTYPE, ","));
+    _tks->insert(close++, madeToken(at, TokenIdentifier, EOF_VARTYPE, _handle_));
+    if (op != NULL)
+    {
+        // __taskOp(op, value, _handle_): the operation first
+        _tks->insert(2, madeToken(at, TokenNumber, __int__, op));
+        _tks->insert(3, madeToken(at, TokenComma, EOF_VARTYPE, ","));
+    }
+    current()->addText(op != NULL ? "__taskOp" : "__startTaskOn");
 }
 
 // for (x in a), before the body: the body in a block of its own, behind
