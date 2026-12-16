@@ -2277,7 +2277,7 @@ int main()
 {
    printfln("address %s, ping %d ms", netLocalIP(), netPing("8.8.8.8", 1000));
    int s = netConnectTLS("example.com", 443);          // or netConnect(host, 80)
-   netPrint(s, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n");
+   netPrint(s, "GET / HTTP/1.1\nHost: example.com\nConnection: close\n\n");
    int n = netRecv(s, buf, 256, 5000);                 // up to 5 s
    while (n > 0)
    {
@@ -2306,6 +2306,7 @@ int main()
 |`int netReady()`, `char *netLocalIP()`|1 once the board has an address, and which|
 
 - A timeout of 0 only looks: a loop can poll several sockets (the telnet chat does).
+- **`\n` in a script's string is already a carriage return and a line feed**, the end of an HTTP or telnet line: write `"Host: x\n"`, not `"\r\n"`, which sends a carriage return too many (a server may answer *400 Bad Request*).
 - **8 sockets of a script at once.** They are closed when `main()` returns, when the script is killed and before it is freed. A socket's number names that socket only: once closed, the functions refuse it (-1).
 - The calls that take a socket find the script's own sockets through its `_handle_`, which the parser adds to each call (`addHandleFunction()` in `runtime_functions.h`; a sketch can use it for its own bound functions).
 - **127.0.0.1** for a script talking to itself: lwIP does not bring the board's own Wi-Fi address back to it.

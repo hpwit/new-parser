@@ -55,7 +55,7 @@ int get(int s)
 {
    if (s < 0)
       return -1;
-   netPrint(s, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n");
+   netPrint(s, "GET / HTTP/1.1\nHost: example.com\nConnection: close\n\n");
    int n = netRecv(s, buf, 64, 8000);
    int ok = startsWith("HTTP/1.", n);
    netClose(s);

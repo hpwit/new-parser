@@ -22,9 +22,9 @@ int get(int s, char *host)
 {
    if (s < 0)
       return -1;
-   netPrint(s, "GET / HTTP/1.1\r\nHost: ");
+   netPrint(s, "GET / HTTP/1.1\nHost: ");
    netPrint(s, host);
-   netPrint(s, "\r\nConnection: close\r\n\r\n");
+   netPrint(s, "\nConnection: close\n\n");
    int total = 0;
    int n = netRecv(s, buf, 256, 5000);
    while (n > 0)

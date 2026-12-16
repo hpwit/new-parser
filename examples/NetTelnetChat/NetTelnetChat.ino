@@ -57,13 +57,13 @@ void main()
             {
                clients[i] = c;
                placed = 1;
-               netPrint(c, "welcome to the chat\r\n");
+               netPrint(c, "welcome to the chat\n");
                printfln("chat: %s joined", netRemoteIP(c));
             }
          }
          if (placed == 0)
          {
-            netPrint(c, "the chat is full\r\n");
+            netPrint(c, "the chat is full\n");
             netClose(c);
          }
       }
