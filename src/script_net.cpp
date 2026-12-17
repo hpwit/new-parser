@@ -5,6 +5,7 @@
 // does the network: lwIP's sockets by default on the ESP32, or the host's
 // own (scriptSetNetPort(): SolarOS's net service for LiveScript).
 #include "script_net.h"
+#include <new>
 #include "asm_types.h"
 #include "binding.h"
 #include "runtime_functions.h"
@@ -85,19 +86,38 @@ static ScriptNet *netOf(executable *ex, bool create)
 {
     if (ex == NULL)
         return NULL;
+    // Publish the lazily allocated table under the host's lock when tasks
+    // can open sockets from different cores.
+    const bool hostLock = g_net != NULL && g_net->lockSlots != NULL;
+    if (hostLock)
+        g_net->lockSlots();
     if (ex->net == NULL && create)
-        ex->net = new ScriptNet();
-    return (ScriptNet *)ex->net;
+        ex->net = new (std::nothrow_t{}) ScriptNet();
+    ScriptNet *table = (ScriptNet *)ex->net;
+    if (hostLock)
+        g_net->unlockSlots();
+    return table;
 }
 
 static void spinLock(ScriptNet *n)
 {
+    if (g_net != NULL && g_net->lockSlots != NULL)
+    {
+        g_net->lockSlots();
+        return;
+    }
     while (__atomic_exchange_n(&n->spin, 1, __ATOMIC_ACQUIRE) != 0)
     {
     }
 }
 
-static void spinUnlock(ScriptNet *n) { __atomic_store_n(&n->spin, 0, __ATOMIC_RELEASE); }
+static void spinUnlock(ScriptNet *n)
+{
+    if (g_net != NULL && g_net->unlockSlots != NULL)
+        g_net->unlockSlots();
+    else
+        __atomic_store_n(&n->spin, 0, __ATOMIC_RELEASE);
+}
 
 // A free slot, taken (its connection still to make); its number in *id.
 // NULL: all taken, or no network.
@@ -130,8 +150,14 @@ static NetSlot *takeSlot(uint32_t handle, NetKind kind, int *id)
     return s;
 }
 
-// the slot back: its connection could not be made
-static void dropSlot(NetSlot *s) { s->kind = netFree; }
+// Return a slot to the pool under the same lock used to reserve it.
+static void dropSlot(ScriptNet *n, NetSlot *s)
+{
+    spinLock(n);
+    s->conn = -1;
+    s->kind = netFree;
+    spinUnlock(n);
+}
 
 static NetSlot *slotOf(uint32_t handle, int id)
 {
@@ -142,12 +168,11 @@ static NetSlot *slotOf(uint32_t handle, int id)
     return s->kind != netFree && s->generation == (uint16_t)(id / SCRIPT_NET_MAX) ? s : NULL;
 }
 
-static void closeSlot(NetSlot *s)
+static void closeSlot(ScriptNet *n, NetSlot *s)
 {
     if (s->conn >= 0 && g_net != NULL)
         g_net->close(s->conn);
-    s->conn = -1;
-    s->kind = netFree;
+    dropSlot(n, s);
 }
 
 void scriptNetCloseAll(executable *ex)
@@ -157,7 +182,7 @@ void scriptNetCloseAll(executable *ex)
         return;
     for (int i = 0; i < SCRIPT_NET_MAX; i++)
         if (n->slots[i].kind != netFree)
-            closeSlot(&n->slots[i]);
+            closeSlot(n, &n->slots[i]);
 }
 
 void scriptNetFree(executable *ex)
@@ -182,7 +207,7 @@ static int32_t connectAs(char *host, int32_t port, NetKind kind, uint32_t handle
     s->conn = g_net->connect(host, (int)port, kind == netTls, s->peer, sizeof(s->peer));
     if (s->conn < 0)
     {
-        dropSlot(s);
+        dropSlot(netOf(executableOf(handle), false), s);
         return -1;
     }
     s->peerPort = port;
@@ -207,7 +232,7 @@ static int32_t artiNetListen(int32_t port, uint32_t handle)
     {
         if (g_net->listen == NULL)
             printf("net: no TCP server on this platform\r\n");
-        dropSlot(s);
+        dropSlot(netOf(executableOf(handle), false), s);
         return -1;
     }
     return id;
@@ -245,7 +270,7 @@ static int32_t artiNetUdp(int32_t localPort, uint32_t handle)
     s->conn = g_net->udp((int)localPort);
     if (s->conn < 0)
     {
-        dropSlot(s);
+        dropSlot(netOf(executableOf(handle), false), s);
         return -1;
     }
     return id;
@@ -305,7 +330,7 @@ static void artiNetClose(int32_t id, uint32_t handle)
 {
     NetSlot *s = slotOf(handle, id);
     if (s != NULL)
-        closeSlot(s);
+        closeSlot(netOf(executableOf(handle), false), s);
 }
 
 static int32_t artiNetPing(char *host, int32_t timeoutMs)

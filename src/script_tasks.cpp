@@ -450,6 +450,8 @@ static PortTasks *portTasksOf(executable *ex, bool create)
     {
         // where the host wants the atomic words (internal RAM on the S3)
         void *memory = g_port->allocShared != NULL ? g_port->allocShared(sizeof(PortTasks)) : NULL;
+        if (g_port->allocShared != NULL && memory == NULL)
+            return NULL;
         PortTasks *t = memory != NULL ? new (memory) PortTasks() : new PortTasks();
         t->shared = memory != NULL;
         if (g_port->mutexCreate != NULL)
@@ -554,12 +556,10 @@ static void portStopAll(executable *ex)
     for (int i = 0; i < SCRIPT_TASKS_MAX; i++)
         if (loadInt(&t->slots[i].state) == portRunning)
             storeInt(&t->slots[i].stopRequested, 1);
-    // each ends at its next check (a task that never calls the host can't),
-    // giving its locks back
+    // Release main's locks before waiting for any worker blocked on them.
+    portReleaseLocks(t, &portMain);
     for (int i = 0; i < SCRIPT_TASKS_MAX; i++)
         portAwait(ex, &t->slots[i], t->slots[i].generation, false);
-    // the ones main() left taken: this is main()'s thread
-    portReleaseLocks(t, &portMain);
 }
 
 static int32_t portStartTaskOn(char *name, int32_t arg, int32_t core, int32_t priority, int32_t stack,
@@ -572,6 +572,11 @@ static int32_t portStartTaskOn(char *name, int32_t arg, int32_t core, int32_t pr
         return -1;
     }
     PortTasks *t = portTasksOf(ex, true);
+    if (t == NULL)
+    {
+        printf("startTask: no memory for the task table\r\n");
+        return -1;
+    }
     if (stack < SCRIPT_TASK_MIN_STACK)
         stack = SCRIPT_TASK_MIN_STACK;
     if (stack > SCRIPT_TASK_MAX_STACK)
@@ -643,6 +648,8 @@ static void portLock(int32_t n, uint32_t handle)
     PortTasks *t = portTasksOf(ex, true);
     if (t == NULL || n < 0 || n >= SCRIPT_TASK_LOCKS)
         return;
+    if (scriptTaskWaitHook != NULL)
+        scriptTaskWaitHook(ex);
     PortLock *l = &t->locks[n];
     PortSlot *slot = portCurrentSlot(ex);
     void *me = slot != NULL ? (void *)slot : (void *)&portMain;

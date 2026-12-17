@@ -4,6 +4,10 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### Fixed
+
+- **Tasks and the network on a host (from solaros-livescript 0.11.0's patches, by its maintainer):** `startTask()` fails (-1, with a message) instead of using the ordinary heap when the host's shared memory for the task table is exhausted; `lock(n)` calls the host's wait hook first, so a stop request reaches a task waiting there; when `main()` ends, its locks are given back before waiting for the tasks, so a task blocked on one of them can end. `ScriptNetPort` has an optional `lockSlots()` / `unlockSlots()` pair for hosts whose heap cannot hold an atomic lock (used instead of the spin lock), the socket table is created with `new (std::nothrow)`, and a slot is given back under the same lock that took it.
+
 ### Added
 
 - **The network for scripts** (esp32, opt in with `registerNetworkBuiltins()`): `netConnect()`, `netConnectTLS()` (the certificate checked against ESP-IDF's bundle), `netListen()`, `netAccept()`, `netUdp()`, `netSend()`, `netPrint()`, `netRecv()` and `netSendTo()` with timeouts in ms, `netRemoteIP()`, `netRemotePort()`, `netClose()`, `netPing()`, `netReady()`, `netLocalIP()`, through lwIP's sockets. 8 sockets per script, closed when `main()` returns, at `kill()` and before `free()`. The parser adds the script's `_handle_` to the calls of bound functions named with `addHandleFunction()`, so that a host function knows which script called it (here, to find its sockets). Opt in, because every binding's declaration takes memory during each compile: the large-script test's compile is unchanged. Tests: 3 parser cases (test/host), and `test/board_s3/NetTest` on the MaTouch 5" over Wi-Fi (ping, DNS, HTTP, HTTPS, an expired certificate refused, TCP and UDP to the board itself, timeouts, the ninth socket refused, sockets closed at the end of `main()`): it passes. Examples: NetHttpPing, NetTelnetChat, NetUdp. README: [The network](README.md#the-network-tcp-tls-udp-ping).

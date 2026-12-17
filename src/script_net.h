@@ -28,6 +28,8 @@
 // addHandleFunction()), through which they find the script's sockets.
 // Timeouts are in ms; 0 only looks.
 
+#include <stddef.h>
+
 #define SCRIPT_NET_MAX 8
 #define SCRIPT_NET_CONNECT_TIMEOUT_MS 5000
 #define SCRIPT_NET_TLS_TIMEOUT_MS 10000
@@ -62,6 +64,9 @@ struct ScriptNetPort
     int (*ping)(const char *host, int timeoutMs);
     int (*ready)(void);
     void (*localIP)(char *out, int size);
+    // Optional pair for hosts whose heap cannot hold an atomic lock.
+    void (*lockSlots)() = NULL;
+    void (*unlockSlots)() = NULL;
 };
 void scriptSetNetPort(const ScriptNetPort *port);
 
