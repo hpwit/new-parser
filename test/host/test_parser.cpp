@@ -4914,6 +4914,12 @@ static void runUiTest()
             noError, "uiDropdown", false,
         },
         {
+            "ui: the console look, its room from uiWidth()",
+            "int main(){ uiTheme(1); uiBegin(\"Panel\"); int w = uiWidth();\n"
+            "  int b = uiButton(0, 34, w / 2, 48, \"Lights\"); b.backColor = 0xFF9900; uiTheme(0); return b.x; }",
+            noError, "uiTheme", false,
+        },
+        {
             "ui: a number has no other member",
             "int main(){ uiBegin(\"a\"); int b = uiButton(0, 0, 10, 10, \"ok\"); int t = b.nothing; return t; }",
             memberdoesnotexist, NULL, false,

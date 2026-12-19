@@ -1,6 +1,6 @@
 # Applications with buttons: a tutorial
 
-This tutorial builds small applications in ESPLiveScript, one step at a time: a button, a message, a text box, a counter, options, colours, a calculator, and finally a paint application with menus and dropdown lists. Each step is a complete script of its own in [docs/ui](ui), and each one adds one idea to the step before.
+This tutorial builds small applications in ESPLiveScript, one step at a time: a button, a message, a text box, a counter, options, colours, a calculator, a paint application with menus and dropdown lists, and finally a second look for all of them. Each step is a complete script of its own in [docs/ui](ui), and each one adds one idea to the step before.
 
 You need to know how to write and run a script. You don't need to know anything about drawing: the widgets draw themselves, and they work with a touch screen, a keyboard, or both.
 
@@ -14,7 +14,8 @@ You need to know how to write and run a script. You don't need to know anything 
 6. [Colours and other properties](#6-colours-and-other-properties)
 7. [A calculator](#7-a-calculator)
 8. [A paint application: menus, lists, a picture](#8-a-paint-application-menus-lists-a-picture)
-9. [Reference](#reference)
+9. [Another look: the console theme](#9-another-look-the-console-theme)
+10. [Reference](#reference)
 
 ## Before you start
 
@@ -514,6 +515,78 @@ void onQuit(int id)
 }
 ```
 
+## 9. Another look: the console theme
+
+[9_console.sc](ui/9_console.sc)
+
+![A home-control panel in the console look, 800 x 480](ui/9_console_800.png)
+
+Every application so far has had the look of a classic desktop. One line before `uiBegin()` gives all of them another one:
+
+```c
+   uiTheme(1);                       // the console look
+   uiBegin("Home control");
+```
+
+The **console look** is a black screen framed by flat coloured bars, in the style of the LCARS screens of 1980s science fiction:
+
+- a bar down the left side, joined to a bar along the top by a rounded **elbow**, with the title in capitals at the end of the top bar;
+- blocks of colour down the side bar, each with a code number, for decoration;
+- **pill-shaped buttons**, coloured in turn orange, lavender, blue, peach..., with their labels in black capitals at their right end;
+- capitals everywhere, no shadows and no gradients.
+
+`uiTheme(0)` gives back the classic look. The theme applies from the next `uiBegin()`, so call it first.
+
+### Nothing else changes
+
+The widgets are the same ones, and so are their functions, their keys and their properties: a button's `backColor` is the colour of its pill, a label with a `backColor` or a `borderColor` becomes a rounded box. The calculator and the paint application of steps 7 and 8 run in the console look with only `uiTheme(1);` added:
+
+![The calculator in the console look](ui/9_console_calculator_800.png)
+
+![The paint application, its File menu open](ui/9_console_paint_800.png)
+
+Messages and dropdown lists follow the look too:
+
+![A question in the console look, 480 x 320](ui/9_console_exit.png)
+
+### Layouts that fit both looks
+
+In the console look the side bar takes the left of the screen. So that a script does not have to know it, **a widget's `x` counts from the frame's right edge**, and **`uiWidth()` is the room right of it**. A layout computed from `uiWidth()` and `uiHeight()` fits both looks and every screen:
+
+```c
+   int w = uiWidth();
+   int h = uiHeight();
+   int left = w * 2 / 5;             // the rooms' column
+   int bh = (h - top - m * 5) / 4;
+   for (int k = 0; k < 4; k++)
+      rooms[k] = uiButton(0, top + k * (bh + m), left - m, bh, "");
+```
+
+![The same panel on a 480 x 320 screen](ui/9_console.png)
+
+The scripts of steps 1 to 6 place their widgets at fixed positions for a 480-pixel-wide screen: in the console look on such a screen, the widgets near the right edge are cut off. On an 800-pixel screen they fit.
+
+### State shown by colour
+
+The panel shows each room's state by its button's colour, set from the script: orange when on, grey when off, red at night. One function, `showRoom()`, does it for any room:
+
+```c
+void showRoom(int k)
+{
+   roomText(k);
+   rooms[k].text = text;             // "LIGHTS ON" or "LIGHTS OFF"
+   if (state[k] == 1)
+   {
+      rooms[k].backColor = 0xFF9900;     // orange
+      if (night.value == 1)
+         rooms[k].backColor = 0xCC6666;  // red at night
+   }
+   else
+      rooms[k].backColor = 0x444444;     // grey
+   ...
+}
+```
+
 ## Reference
 
 **The application**
@@ -521,10 +594,11 @@ void onQuit(int id)
 | | |
 |---|---|
 | `uiBegin(char *title)` | opens the window (no title bar for `""`) |
+| `uiTheme(int theme)` | the look of the next `uiBegin()`: 0 classic, 1 console |
 | `uiRun()` | shows it and waits, calling the widgets' functions, until `uiQuit()` |
 | `uiQuit()` | makes `uiRun()` return |
 | `int uiUpdate()` | one round of input and drawing, for a script that has a loop of its own instead of `uiRun()`; returns the widget pressed in that round, or -1 |
-| `int uiWidth()`, `int uiHeight()` | the screen's size |
+| `int uiWidth()`, `int uiHeight()` | the room for the widgets: the screen's size, less the frame's side bar in the console look |
 
 **The widgets.** Each returns the widget's number, or -1 when there are already 32.
 

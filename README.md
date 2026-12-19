@@ -2318,7 +2318,7 @@ Examples: [NetHttpPing](examples/NetHttpPing) (HTTP, HTTPS and ping), [NetTelnet
 
 # Applications with buttons
 
-Buttons, labels, text boxes, checkboxes, sliders, dropdown lists, menus, message boxes and pictures to draw in, that the host draws and runs with the look of a classic Windows application, their actions functions of the script. **[The tutorial](docs/ui_tutorial.md)** builds eight small applications step by step, up to a calculator and a paint application, each a script of its own in [docs/ui](docs/ui). Optional: a sketch asks for it with a `#define` before the header, and gives its screen and input (`scriptSetUiPort()`):
+Buttons, labels, text boxes, checkboxes, sliders, dropdown lists, menus, message boxes and pictures to draw in, that the host draws and runs with the look of a classic Windows application, or a console look in the style of LCARS (`uiTheme(1)`), their actions functions of the script. **[The tutorial](docs/ui_tutorial.md)** builds nine small applications step by step, up to a calculator, a paint application and a panel in the console look, each a script of its own in [docs/ui](docs/ui). Optional: a sketch asks for it with a `#define` before the header, and gives its screen and input (`scriptSetUiPort()`):
 
 ```cpp
 #define USE_SCRIPT_UI            // before the include: the ui... functions for scripts
@@ -2336,6 +2336,7 @@ The tutorial's eight applications, on a 480 x 320 screen (each picture is drawn 
 | ![5. A checkbox and a slider](docs/ui/5_options.png)<br>**5. A checkbox and a slider** · [5_options.sc](docs/ui/5_options.sc) | ![6. Colours and other properties](docs/ui/6_colors.png)<br>**6. Colours and other properties** · [6_colors.sc](docs/ui/6_colors.sc) |
 | ![7. A calculator](docs/ui/7_calculator.png)<br>**7. A calculator** · [7_calculator.sc](docs/ui/7_calculator.sc) | ![8. A paint application](docs/ui/8_paint_drawing.png)<br>**8. A paint application** · [8_paint.sc](docs/ui/8_paint.sc) |
 | ![Its File menu](docs/ui/8_paint_menu.png)<br>**Its File menu** | ![Its list of shapes](docs/ui/8_paint_list.png)<br>**Its list of shapes** |
+| ![9. The console look](docs/ui/9_console_800.png)<br>**9. The console look** · [9_console.sc](docs/ui/9_console.sc) | ![The calculator in the console look](docs/ui/9_console_calculator_800.png)<br>**The calculator in the console look** |
 
 A counter, for instance:
 
@@ -2366,6 +2367,7 @@ int main()
 |Function| |
 |---|---|
 |`void uiBegin(char *title)`|starts an application: the screen cleared, a title bar (none for `""`)|
+|`void uiTheme(int theme)`|the look of the next `uiBegin()`: 0 classic, 1 console (a black screen framed by coloured bars joined by a rounded elbow, pill buttons, capitals). In the console look a widget's `x` counts from the frame's right edge|
 |`int uiButton(int x, int y, int w, int h, char *text)`|a button; the widget's number, -1 if there are 32 already|
 |`int uiLabel(int x, int y, int w, int h, char *text)`|a text|
 |`int uiCheckbox(int x, int y, int w, int h, char *text)`|a box to tick: `uiValue()` 0 or 1|
@@ -2385,7 +2387,7 @@ int main()
 |`int uiValue(int widget)`, `void uiSetValue(int widget, int value)`|a checkbox's or a slider's value (setting it does not call its function)|
 |`void uiRun()`, `void uiQuit()`|draws, waits and calls the functions until `uiQuit()`|
 |`int uiUpdate()`|one round of input and drawing, for a script with a loop of its own; the widget pressed in that round, or -1|
-|`int uiWidth()`, `int uiHeight()`|the screen's size, to place the widgets|
+|`int uiWidth()`, `int uiHeight()`|the room for the widgets (less the console's frame), to place them|
 
 - **Touch and keyboard do the same.** A button is pressed by a touch released on it, by its key, or from the keyboard: the arrows (to the nearest widget that way) or Tab move a dotted frame from widget to widget, Enter or the space bar presses the one it is on. On a slider, left and right move it. A text box takes what is typed once it is touched or the frame is on it.
 - **`f` is the function's name**, as for `startTask()`: checked at compile time, a compile error if the script has no `void f(int)` of that name. One function can serve several widgets: it gets the widget's number.

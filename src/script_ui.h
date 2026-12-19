@@ -78,6 +78,14 @@
 // uiCanvasClear(), uiCanvasSave(canvas, "name") and uiCanvasLoad() (0, or
 // -1). uiInput("Save", "File name:", "drawing") asks for a line of text.
 //
+// uiTheme(1) before uiBegin() gives the console look: a black screen framed
+// on the left and at the top by flat coloured bars joined by a rounded
+// elbow, pill buttons in turn orange, lavender, blue..., capitals,
+// decorative codes down the frame (in the style of the LCARS screens of
+// 1980s science fiction). The widgets' x then counts from the frame's
+// right edge, and uiWidth() is the room right of it: a layout computed from
+// uiWidth() and uiHeight() fits either look. uiTheme(0) is the classic one.
+//
 // One application at a time (the screen is one): uiBegin() starts anew.
 // At most SCRIPT_UI_MAX widgets (a menu and each of its lines is one),
 // texts of SCRIPT_UI_TEXT - 1 characters.
@@ -96,6 +104,10 @@
 #define SCRIPT_UI_KEY_DOWN 129
 #define SCRIPT_UI_KEY_LEFT 130
 #define SCRIPT_UI_KEY_RIGHT 131
+
+// uiTheme()'s looks
+#define SCRIPT_UI_THEME_CLASSIC 0
+#define SCRIPT_UI_THEME_CONSOLE 1
 
 // uiDraw()'s shapes
 #define SCRIPT_UI_LINE 1
@@ -195,5 +207,10 @@ int scriptUiGet(int id, int property);
 int scriptUiUpdate();
 void scriptUiRun();
 void scriptUiQuit();
+// the look of the next uiBegin(): SCRIPT_UI_THEME_CLASSIC or _CONSOLE
+void scriptUiTheme(int theme);
+// the room for the widgets (less the console's frame), the screen's height
+int scriptUiWidth();
+int scriptUiHeight();
 
 #endif
