@@ -1275,6 +1275,13 @@ static void call(int i)
 
 static void setFocus(int i);
 
+// something was pressed: the host's sound, if it has one
+static void feedback()
+{
+    if (g_ui->feedback != NULL)
+        g_ui->feedback(ui.theme);
+}
+
 // A window over the application (a message, a line asked for): its face
 // and its title. Classic: grey, raised, a navy title bar. Console: black, a
 // lavender rounded border, an orange bar with the title in capitals.
@@ -1464,6 +1471,8 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
     }
     ui.wasDown = false;
     ui.captured = -1;
+    if (result >= 0)
+        feedback(); // a line was chosen
     return result;
 }
 
@@ -1556,11 +1565,18 @@ static void activate(int i)
     }
     if (w->kind == uiMenuKind)
     {
+        feedback();
         openMenu(i);
         return;
     }
-    if (w->kind == uiDropdownKind && !openDropdown(i))
-        return;
+    if (w->kind == uiDropdownKind)
+    {
+        feedback();
+        if (!openDropdown(i))
+            return;
+    }
+    else
+        feedback();
     if (w->kind == uiCheckboxKind)
         w->value = w->value != 0 ? 0 : 1;
     w->dirty = true;
@@ -2348,6 +2364,7 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
         if (result < 0)
             g_ui->wait(10);
     }
+    feedback();
     if (result != 0)
         typed[0] = 0;
     ui.wasDown = false;
@@ -2704,6 +2721,7 @@ int scriptUiMessage(const char *title, const char *text, const char *buttons)
             g_ui->wait(10);
     }
     // the application again, as it was
+    feedback();
     ui.wasDown = false;
     ui.captured = -1;
     drawWindow();

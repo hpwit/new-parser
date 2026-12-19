@@ -192,6 +192,11 @@ struct ScriptUiPort
     // give -1.
     int (*saveFile)(const char *name, const void *data, int size) = NULL;
     int (*loadFile)(const char *name, void *data, int max) = NULL;
+    // Optional: a widget was pressed (a button, a line of a menu or of a
+    // list, a button of a message), by a finger or a key, before its
+    // function is called: for a sound, a vibration. theme: the look in use
+    // (SCRIPT_UI_THEME_...). It must not wait.
+    void (*feedback)(int theme) = NULL;
 };
 void scriptSetUiPort(const ScriptUiPort *port);
 
