@@ -2336,8 +2336,8 @@ The tutorial's eight applications, on a 480 x 320 screen (each picture is drawn 
 | ![5. A checkbox and a slider](docs/ui/5_options.png)<br>**5. A checkbox and a slider** · [5_options.sc](docs/ui/5_options.sc) | ![6. Colours and other properties](docs/ui/6_colors.png)<br>**6. Colours and other properties** · [6_colors.sc](docs/ui/6_colors.sc) |
 | ![7. A calculator](docs/ui/7_calculator.png)<br>**7. A calculator** · [7_calculator.sc](docs/ui/7_calculator.sc) | ![8. A paint application](docs/ui/8_paint_drawing.png)<br>**8. A paint application** · [8_paint.sc](docs/ui/8_paint.sc) |
 | ![Its File menu](docs/ui/8_paint_menu.png)<br>**Its File menu** | ![Its list of shapes](docs/ui/8_paint_list.png)<br>**Its list of shapes** |
-| ![9. The console look](docs/ui/c800_9_console.png)<br>**9. The console look** · [9_console.sc](docs/ui/9_console.sc) | ![A panel in the console look](docs/ui/c800_9_panel.png)<br>**A panel in it** · [9_panel.sc](docs/ui/9_panel.sc) |
-| ![A message in the console look](docs/ui/c800_2_quit_question.png)<br>**Step 2 in the console look** | ![The paint application in the console look](docs/ui/c800_8_paint_menu.png)<br>**Step 8 in the console look** |
+| ![9. The console look](docs/ui/c800_7_calculator.png)<br>**9. The console look** · every example again in [docs/ui/console](docs/ui/console) | ![A panel in the console look](docs/ui/c800_9_panel.png)<br>**A panel in it** · [9_panel.sc](docs/ui/console/9_panel.sc) |
+| ![A question in the console look](docs/ui/c800_2_quit_question.png)<br>**Step 2 in the console look** · [2_quit.sc](docs/ui/console/2_quit.sc) | ![The paint application in the console look](docs/ui/c800_8_paint_menu.png)<br>**Step 8 in the console look** · [8_paint.sc](docs/ui/console/8_paint.sc) |
 
 A counter, for instance:
 

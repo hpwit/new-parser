@@ -174,12 +174,16 @@ static const ScriptUiConsoleFace *consoleFace(int size, int *scale)
     return &scriptUiConsoleFaces[faces[n]];
 }
 
-// a character's place in a face: its own, a capital for a small letter the
-// face does not have, '?' for anything else
+// The console look writes in capitals, measured and drawn alike; what is
+// typed (a text box, a line asked for) keeps its small letters.
+static bool consoleTyped = false;
+
+// a character's place in a face: a capital for a small letter (unless it
+// is typed text and the face has small letters), '?' for anything else
 static int consoleGlyph(const ScriptUiConsoleFace *face, char c)
 {
     int g = (uint8_t)c >= 32 && (uint8_t)c < 127 ? (uint8_t)c - 32 : '?' - 32;
-    if (face->advance[g] == 0 && c >= 'a' && c <= 'z')
+    if (c >= 'a' && c <= 'z' && (!consoleTyped || face->advance[g] == 0))
         g = c - 'a' + 'A' - 32;
     return g;
 }
@@ -429,16 +433,8 @@ static void pillRing(int x, int y, int w, int h, int t, uint32_t rgb)
     pill(x + t, y + t, w - 2 * t, h - 2 * t, 0x000000);
 }
 
-// a text in capitals
-static void drawCaps(int x, int y, const char *s, uint32_t rgb, int size)
-{
-    char up[SCRIPT_UI_TEXT * 2];
-    size_t n = 0;
-    for (; s[n] != 0 && n + 1 < sizeof(up); n++)
-        up[n] = s[n] >= 'a' && s[n] <= 'z' ? (char)(s[n] - 32) : s[n];
-    up[n] = 0;
-    drawText(x, y, up, rgb, size);
-}
+// a text of the console look: in capitals (see consoleGlyph())
+static void drawCaps(int x, int y, const char *s, uint32_t rgb, int size) { drawText(x, y, s, rgb, size); }
 
 // a code to decorate the frame with: "47-1173", the same each time
 static void frameCode(int n, char *out, size_t size)
@@ -836,6 +832,7 @@ static void drawConsoleWidget(int i, bool pressed)
         int size = 3;
         while (size > 1 && textHeight(size) > w->h - 8)
             size--;
+        consoleTyped = true; // as typed, with its small letters
         const char *shown = w->text;
         while (*shown != 0 && textWidth(shown, size) > w->w - 2 * bar - 12 - 4 * size)
             shown++;
@@ -846,6 +843,7 @@ static void drawConsoleWidget(int i, bool pressed)
         if (focused && (ui.ticks / 40) % 2 == 0)
             g_ui->fill(w->x + bar + 6 + textWidth(shown, size) + (*shown != 0 ? size : 0), ty, 3 * size,
                        textHeight(size) - textDrop(size), typed);
+        consoleTyped = false;
         break;
     }
     case uiMenuKind:
@@ -1260,6 +1258,11 @@ static void dialogFrame(int bx, int by, int boxW, int boxH, int titleH, const ch
         // a top bar (the title at its end) and a bottom bar
         const int L = 12, T = 8;
         g_ui->fill(bx, by, boxW, boxH, 0x000000);
+        // the title is taller than the bar: the bracket starts lower, so
+        // that it stays inside the window
+        const int over = (textHeight(size) - textDrop(size) - T) / 2 > 0 ? (textHeight(size) - textDrop(size) - T) / 2 + 1 : 0;
+        by += over;
+        boxH -= over;
         roundRect(bx, by, L * 2, boxH, L, conBlue, 1 | 4);
         g_ui->fill(bx + L, by + T, L, boxH - 2 * T, 0x000000);
         g_ui->fill(bx, by + boxH / 3, L, boxH / 3, conLavender);
@@ -1268,7 +1271,7 @@ static void dialogFrame(int bx, int by, int boxW, int boxH, int titleH, const ch
         const int titleX = bx + boxW - 18 - 6 - tw;
         if (titleX - 6 > bx + L + boxW * 3 / 10 + 4)
             g_ui->fill(bx + L + boxW * 3 / 10 + 4, by, titleX - 6 - (bx + L + boxW * 3 / 10 + 4), T, conLavender);
-        drawCaps(titleX, by + T / 2 - textHeight(size) / 2 + textDrop(size) / 2, title, conBlue, size);
+        drawCaps(titleX, by + T / 2 - (textHeight(size) - textDrop(size)) / 2, title, conBlue, size);
         roundRect(bx + boxW - 14, by, 14, T, T / 2, conBlue, 2 | 8);
         g_ui->fill(bx + L, by + boxH - T, boxW * 3 / 10, T, conBlue);
         g_ui->fill(bx + L + boxW * 3 / 10 + 4, by + boxH - T, boxW - L - boxW * 3 / 10 - 4 - 18, T, conLavender);
@@ -2240,6 +2243,7 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
             const int in = console() ? 30 : 16; // the console's bracket on the left
             dialogText(bx + in, by + 4 + titleH + 12, label, size);
             const uint32_t typedColor = console() ? conOrange : colText;
+            consoleTyped = true; // as typed
             const char *shown = typed;
             while (*shown != 0 && textWidth(shown, size) > boxW - in - 16 - 12 - 4 * size)
                 shown++;
@@ -2265,6 +2269,7 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
                     g_ui->fill(bx + 22 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 5, 2,
                                textHeight(size), typedColor);
             }
+            consoleTyped = false;
             for (int i = 0; i < 2; i++)
                 // (the console look shows OK as the one Enter presses)
                 dialogButton(buttonsX + i * (buttonW + gap), buttonsY, buttonW, buttonH, labels[i], down == i,

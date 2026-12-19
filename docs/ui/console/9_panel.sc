@@ -1,4 +1,4 @@
-// 9_panel.sc: a home-control panel in the console look.
+// 9_panel.sc (console look): a home-control panel.
 //
 // The four rooms' buttons switch their equipment on and off (their colour
 // and text follow), the slider sets the heating's temperature, Night mode

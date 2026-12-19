@@ -517,9 +517,9 @@ void onQuit(int id)
 
 ## 9. Another look: the console theme
 
-[9_console.sc](ui/9_console.sc) · [9_panel.sc](ui/9_panel.sc)
+Every example of this tutorial has a version in the console look, in [docs/ui/console](ui/console): the same names, [1_hello.sc](ui/console/1_hello.sc) to [8_paint.sc](ui/console/8_paint.sc), and a panel of controls, [9_panel.sc](ui/console/9_panel.sc).
 
-![The calculator in the console look, 800 x 480](ui/c800_9_console.png)
+![The calculator in the console look, 800 x 480](ui/c800_7_calculator.png)
 
 Every application so far has had the look of a classic desktop. One line before `uiBegin()` gives any of them another one, in the style of the LCARS screens of 1980s science fiction:
 
@@ -538,15 +538,17 @@ Every application so far has had the look of a classic desktop. One line before 
 
 ### The same widgets, another look
 
-Nothing else changes: the same widgets, functions, keys and properties. Here are the scripts of steps 1 to 8 with only `uiTheme(1);` added, on an 800 x 480 screen:
+Nothing else changes: the same widgets, functions, keys and properties. Each console version differs from its classic one in three ways only: `uiTheme(1);` before `uiBegin()`, the widgets placed from `uiTop()` instead of a fixed row, and Quit moved to the frame's side bar. Here they are on an 800 x 480 screen:
 
 | | |
 |---|---|
-| ![A button](ui/c800_1_hello.png)<br>**1.** A button | ![A message](ui/c800_1_hello_message.png)<br>**1.** Its message: a bracket, the title at its top |
-| ![A question](ui/c800_2_quit_question.png)<br>**2.** A question | ![A text box](ui/c800_3_textbox.png)<br>**3.** A text box: a line under it, a block caret |
-| ![A counter](ui/c800_4_counter.png)<br>**4.** A counter | ![A switch and a slider](ui/c800_5_options.png)<br>**5.** The checkbox is a switch, the slider a row of cells |
-| ![Greyed](ui/c800_5_options_off.png)<br>**5.** The switch off, the slider greyed | ![Colours](ui/c800_6_colors_green.png)<br>**6.** A label with a colour is a flat block |
-| ![Paint](ui/c800_8_paint_drawing.png)<br>**8.** The paint application | ![Its menu](ui/c800_8_paint_menu.png)<br>**8.** Its menus are tabs in the top bar |
+| ![A button](ui/c800_1_hello.png)<br>**1.** [1_hello.sc](ui/console/1_hello.sc): a button | ![A message](ui/c800_1_hello_message.png)<br>**1.** Its message: a bracket, the title in its top bar |
+| ![Quit in the side bar](ui/c800_2_quit.png)<br>**2.** [2_quit.sc](ui/console/2_quit.sc): Quit in the side bar | ![A question](ui/c800_2_quit_question.png)<br>**2.** Its question |
+| ![A text box](ui/c800_3_textbox.png)<br>**3.** [3_textbox.sc](ui/console/3_textbox.sc): a line under the text, a block caret | ![A counter](ui/c800_4_counter.png)<br>**4.** [4_counter.sc](ui/console/4_counter.sc): the number large, at the right |
+| ![A switch and a slider](ui/c800_5_options.png)<br>**5.** [5_options.sc](ui/console/5_options.sc): the checkbox is a switch, the slider a row of cells | ![Greyed](ui/c800_5_options_off.png)<br>**5.** The switch off, the slider greyed |
+| ![Colours](ui/c800_6_colors.png)<br>**6.** [6_colors.sc](ui/console/6_colors.sc): a label with a colour is a flat block | ![Green](ui/c800_6_colors_green.png)<br>**6.** After Green was pressed |
+| ![The calculator](ui/c800_7_calculator.png)<br>**7.** [7_calculator.sc](ui/console/7_calculator.sc) | ![An error](ui/c800_7_calculator_error.png)<br>**7.** Dividing by 0 |
+| ![Paint](ui/c800_8_paint_drawing.png)<br>**8.** [8_paint.sc](ui/console/8_paint.sc) | ![Its menu](ui/c800_8_paint_menu.png)<br>**8.** Its menus are tabs in the top bar |
 | ![Its list](ui/c800_8_paint_list.png)<br>**8.** A dropdown list | ![Save](ui/c800_8_paint_save.png)<br>**8.** The name asked for |
 
 ### Laying out for both looks
@@ -571,9 +573,9 @@ A widget's `x` counts from the left of that room, so `0` is right of the side ba
    int cellH = (h - gridTop - m * 3) / 4;
 ```
 
-The scripts of steps 1 to 6 place their widgets at fixed positions: they fit on an 800-pixel screen, as above, but on a 480-pixel one the widgets near the right edge are cut off.
+The console versions take at most the width they have, so they also fit a 480 x 320 screen:
 
-![The calculator on a 480 x 320 screen](ui/c_9_console.png)
+![The calculator on a 480 x 320 screen](ui/c_7_calculator.png)
 
 ### Buttons in the side bar
 
@@ -603,7 +605,7 @@ The number's size comes from its label's height: a label as tall as a sixth of t
 
 ### A panel of controls
 
-[9_panel.sc](ui/9_panel.sc) is a home-control panel: the rooms' buttons switch their equipment on and off, their colour showing the state (orange on, grey off, red at night), and All off and Exit are side buttons.
+[9_panel.sc](ui/console/9_panel.sc) is a home-control panel: the rooms' buttons switch their equipment on and off, their colour showing the state (orange on, grey off, red at night), and All off and Exit are side buttons.
 
 ![The home-control panel](ui/c800_9_panel.png)
 

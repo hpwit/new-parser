@@ -564,7 +564,7 @@ static void paint()
 
 // ---- the console look ----
 
-// docs/ui/9_console.sc: the calculator, its layout from uiTop(),
+// docs/ui/console/7_calculator.sc: the calculator, its layout from uiTop(),
 // uiWidth() and uiHeight(), after 1234.5 x was typed
 static void consoleCalculator()
 {
@@ -614,11 +614,11 @@ static void consoleCalculator()
     // the keyboard's frame on 5
     keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_RIGHT};
     scriptUiUpdate();
-    save("9_console");
-    messageShot("9_console_error", "Calculator", "Cannot divide by 0.", "OK");
+    save("7_calculator");
+    messageShot("7_calculator_error", "Calculator", "Cannot divide by 0.", "OK");
 }
 
-// docs/ui/9_panel.sc: the home-control panel
+// docs/ui/console/9_panel.sc: the home-control panel
 static void consolePanel()
 {
     static const char *const roomNames[4] = {"LIGHTS", "HEATING", "DOORS", "ALARM"};
@@ -654,6 +654,198 @@ static void consolePanel()
     save("9_panel");
 }
 
+// docs/ui/console/1_hello.sc to 6_colors.sc and 8_paint.sc: the scripts'
+// own layouts, from uiTop() and uiWidth()
+static int sideQuit()
+{
+    int quitButton = scriptUiSideButton("Quit");
+    scriptUiSet(quitButton, SCRIPT_UI_BACK_COLOR, 0xCC6666);
+    return quitButton;
+}
+
+static void consoleHello()
+{
+    scriptUiBegin("Hello", 0);
+    const int top = scriptUiTop();
+    scriptUiButton(0, top, 180, 44, "Press me");
+    scriptUiUpdate();
+    save("1_hello");
+    touch(60, top + 20);
+    save("1_hello_pressed");
+    lift();
+    messageShot("1_hello_message", "Hello", "You pressed the button.", "OK");
+}
+
+static void consoleQuit()
+{
+    scriptUiBegin("Two buttons", 0);
+    sideQuit();
+    scriptUiButton(0, scriptUiTop(), 180, 44, "Press me");
+    scriptUiUpdate();
+    save("2_quit");
+    messageShot("2_quit_question", "Quit", "Leave the application?", "Yes|No");
+}
+
+static void consoleTextbox()
+{
+    scriptUiBegin("Text box", 0);
+    sideQuit();
+    const int top = scriptUiTop(), w = scriptUiWidth(), boxW = w < 300 ? w : 300;
+    scriptUiLabel(0, top, 200, 24, "Your name:");
+    int name = scriptUiTextBox(0, top + 28, boxW, 40, "");
+    int greet = scriptUiButton(0, top + 84, 140, 44, "Greet");
+    int clear = scriptUiButton(150, top + 84, 140, 44, "Clear");
+    scriptUiSet(greet, SCRIPT_UI_BACK_COLOR, 0xFF9900);
+    scriptUiSet(clear, SCRIPT_UI_BACK_COLOR, 0xCC9966);
+    scriptUiUpdate();
+    touch(60, top + 40);
+    lift();
+    keys = {'Y', 'v', 'e', 's'};
+    scriptUiUpdate();
+    save("3_textbox");
+    messageShot("3_textbox_message", "Hello", scriptUiText(name), "OK");
+}
+
+static void consoleCounter()
+{
+    scriptUiBegin("Counter", 0);
+    sideQuit();
+    const int top = scriptUiTop(), w = scriptUiWidth(), wide = w < 340 ? w : 340;
+    int caption = scriptUiLabel(0, top - 10, 100, 18, "Count");
+    scriptUiSet(caption, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    int shown = scriptUiLabel(0, top + 8, wide, 56, "12");
+    scriptUiSet(shown, SCRIPT_UI_ALIGN, SCRIPT_UI_ALIGN_RIGHT);
+    scriptUiSet(shown, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    int line = scriptUiLabel(0, top + 66, wide, 3, "");
+    scriptUiSet(line, SCRIPT_UI_BACK_COLOR, 0xFF9900);
+    const int bw = (wide - 20) / 3;
+    scriptUiButton(0, top + 82, bw, 44, "+1");
+    scriptUiButton(bw + 10, top + 82, bw, 44, "-1");
+    int reset = scriptUiButton((bw + 10) * 2, top + 82, bw, 44, "Reset");
+    scriptUiSet(reset, SCRIPT_UI_BACK_COLOR, 0xFFEEDD);
+    scriptUiUpdate();
+    save("4_counter");
+}
+
+static void consoleOptions()
+{
+    scriptUiBegin("Options", 0);
+    sideQuit();
+    const int top = scriptUiTop(), w = scriptUiWidth(), wide = w < 420 ? w : 420;
+    int sound = scriptUiCheckbox(0, top, 200, 30, "Sound");
+    scriptUiLabel(0, top + 44, 90, 30, "Volume");
+    int volume = scriptUiSlider(100, top + 44, wide - 170, 30, 0, 100);
+    int shown = scriptUiLabel(wide - 56, top + 44, 56, 30, "40");
+    scriptUiSet(shown, SCRIPT_UI_ALIGN, SCRIPT_UI_ALIGN_RIGHT);
+    scriptUiSet(shown, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    scriptUiSetValue(sound, 1);
+    scriptUiSetValue(volume, 40);
+    scriptUiUpdate();
+    save("5_options");
+    scriptUiSetValue(sound, 0);
+    scriptUiSet(volume, SCRIPT_UI_ENABLED, 0);
+    scriptUiSet(shown, SCRIPT_UI_ENABLED, 0);
+    scriptUiUpdate();
+    save("5_options_off");
+}
+
+static void consoleColors()
+{
+    scriptUiBegin("Colours", 0);
+    sideQuit();
+    const int top = scriptUiTop(), w = scriptUiWidth(), wide = w < 440 ? w : 440;
+    int sample = scriptUiLabel(0, top, wide, 44, "Choose a colour");
+    scriptUiSet(sample, SCRIPT_UI_BACK_COLOR, 0xFFCC99);
+    const int bw = (wide - 20) / 3;
+    int red = scriptUiButton(0, top + 58, bw, 44, "Red");
+    int green = scriptUiButton(bw + 10, top + 58, bw, 44, "Green");
+    int blue = scriptUiButton((bw + 10) * 2, top + 58, bw, 44, "Blue");
+    scriptUiSet(red, SCRIPT_UI_BACK_COLOR, 0xDD4444);
+    scriptUiSet(green, SCRIPT_UI_BACK_COLOR, 0x66CC88);
+    scriptUiSet(blue, SCRIPT_UI_BACK_COLOR, 0x5566FF);
+    scriptUiSet(blue, SCRIPT_UI_TEXT_COLOR, 0xFFFF80);
+    scriptUiCheckbox(0, top + 116, 180, 30, "Hide it");
+    int off = scriptUiButton(wide - 200, top + 112, 200, 38, "Greyed");
+    scriptUiSet(off, SCRIPT_UI_ENABLED, 0);
+    scriptUiUpdate();
+    save("6_colors");
+    scriptUiSet(sample, SCRIPT_UI_BACK_COLOR, 0x66CC88);
+    scriptUiSetText(sample, "Green");
+    scriptUiUpdate();
+    save("6_colors_green");
+}
+
+static void consolePaint()
+{
+    scriptUiBegin("Paint", 0);
+    int file = scriptUiMenu("File");
+    scriptUiMenuItem(file, "New");
+    scriptUiMenuItem(file, "Open...");
+    scriptUiMenuItem(file, "Save...");
+    scriptUiMenuItem(file, "Quit");
+    int help = scriptUiMenu("Help");
+    scriptUiMenuItem(help, "About...");
+    const int w = scriptUiWidth(), h = scriptUiHeight(), top = scriptUiTop() - 6, third = (w - 12) / 3;
+    int shape = scriptUiDropdown(0, top, third, 28, "Pen|Line|Box|Oval|Full box|Full oval");
+    int size = scriptUiDropdown(third + 6, top, third, 28, "1 px|2 px|4 px|8 px|12 px");
+    int colour = scriptUiDropdown(third * 2 + 12, top, w - third * 2 - 12, 28,
+                                  "Black|Red|Green|Blue|Yellow|Orange|Purple|White");
+    scriptUiSetValue(size, 1);
+    int canvas = scriptUiCanvas(0, top + 34, w, h - top - 38);
+    // the drawing, in proportion to the picture
+    const int cw = w - 4, ch = h - top - 42;
+    scriptUiPen(0x1E4FA3, 3);
+    scriptUiDraw(canvas, SCRIPT_UI_RECTANGLE, cw / 16, ch * 3 / 10, cw * 5 / 16, ch * 7 / 10);
+    scriptUiPen(0xD32F2F, 3);
+    scriptUiDraw(canvas, SCRIPT_UI_LINE, cw / 16, ch * 3 / 10, cw * 3 / 16, ch * 2 / 10);
+    scriptUiDraw(canvas, SCRIPT_UI_LINE, cw * 3 / 16, ch * 2 / 10, cw * 5 / 16, ch * 3 / 10);
+    scriptUiPen(0x000000, 2);
+    scriptUiDraw(canvas, SCRIPT_UI_RECTANGLE, cw * 5 / 32, ch / 2, cw * 7 / 32, ch * 7 / 10);
+    scriptUiPen(0xFBC02D, 2);
+    scriptUiDraw(canvas, SCRIPT_UI_FILLED_ELLIPSE, cw * 12 / 16, ch / 10, cw * 14 / 16, ch * 4 / 10);
+    scriptUiPen(0x2E7D32, 4);
+    scriptUiDraw(canvas, SCRIPT_UI_FILLED_RECTANGLE, 0, ch * 7 / 10, cw, ch);
+    scriptUiPen(0x7B1FA2, 2);
+    for (int i = 0; i < 60; i++)
+        scriptUiDraw(canvas, SCRIPT_UI_LINE, cw * 6 / 16 + i * 2, ch / 2 + (int)(ch / 12 * sin(i * 0.3)),
+                     cw * 6 / 16 + 2 + i * 2, ch / 2 + (int)(ch / 12 * sin((i + 1) * 0.3)));
+    scriptUiSetValue(shape, 3);
+    scriptUiSetValue(colour, 5);
+    scriptUiPen(0xEF6C00, 3);
+    scriptUiPreview(canvas, SCRIPT_UI_ELLIPSE, cw * 8 / 16, ch / 10, cw * 11 / 16, ch * 4 / 10);
+    scriptUiUpdate();
+    save("8_paint_drawing");
+    scriptUiDraw(canvas, SCRIPT_UI_ELLIPSE, cw * 8 / 16, ch / 10, cw * 11 / 16, ch * 4 / 10);
+    scriptUiUpdate();
+    // the File menu: a tab of the top bar
+    shotAtWait = "8_paint_menu";
+    keyAtWait = SCRIPT_UI_KEY_ESCAPE;
+    touch(W / 8 + 4 - W / 16 + 12, H / 32);
+    lift();
+    shotAtWait = "8_paint_list";
+    keyAtWait = SCRIPT_UI_KEY_ESCAPE;
+    touch(20, top + 10);
+    lift();
+    shotAtWait = "8_paint_save";
+    keyAtWait = SCRIPT_UI_KEY_ESCAPE;
+    scriptUiInput("Save", "File name:", "drawing");
+    scriptUiUpdate();
+}
+
+// every console script, at the frame's current size
+static void consoleScenes()
+{
+    consoleHello();
+    consoleQuit();
+    consoleTextbox();
+    consoleCounter();
+    consoleOptions();
+    consoleColors();
+    consoleCalculator();
+    consolePaint();
+    consolePanel();
+}
+
 static void pWait(int)
 {
     if (shotAtWait != NULL)
@@ -686,31 +878,23 @@ int main(int argc, char **argv)
     colors();
     calculator();
     paint();
-    // the console look: every example again, on an 800 x 480 screen,
-    // and the console calculator and panel at both sizes
+    // the console look: docs/ui/console's scripts, at this size (c_) and
+    // on an 800 x 480 screen (c800_)
     const int w0 = W, h0 = H;
     scriptUiTheme(SCRIPT_UI_THEME_CONSOLE);
     consoleLook = true;
     prefix = "c_";
-    consoleCalculator();
-    consolePanel();
+    consoleScenes();
     W = 800;
     H = 480;
     frame.assign((size_t)W * H * 3, 0);
     prefix = "c800_";
-    hello();
-    quit();
-    textbox();
-    counter();
-    options();
-    colors();
-    paint();
-    consoleCalculator();
-    consolePanel();
+    consoleScenes();
     scriptUiTheme(SCRIPT_UI_THEME_CLASSIC);
     consoleLook = false;
     prefix = "";
     W = w0;
     H = h0;
+    frame.assign((size_t)W * H * 3, 0);
     return 0;
 }

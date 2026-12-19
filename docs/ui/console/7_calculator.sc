@@ -1,4 +1,4 @@
-// 9_console.sc: the calculator in the console look.
+// 7_calculator.sc (console look): the calculator of step 7.
 //
 // uiTheme(1) before uiBegin(): a black panel in a frame of flat coloured
 // bars, pill keys, tall capitals. Clear and Quit are buttons of the frame's
