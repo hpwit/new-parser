@@ -1926,6 +1926,7 @@ void Parser::parseFactor()
         addressOf = true;
         next();
     }
+    rewriteProperty(false); // w.value of a widget
     if (current()->getType() == TokenEndOfFile)
     {
 
@@ -2834,6 +2835,98 @@ __attribute__((noinline)) void Parser::rewriteTaskCall()
     current()->addText(op != NULL ? "__taskOp" : "__startTaskOn");
 }
 
+// A property (runtime_functions.h's addProperty(): the widgets' textColor,
+// value, text...): for an int variable w, at the start of a statement
+//   w.prop = expr;     ->  setter(w, id, expr);
+// and in an expression
+//   w.prop             ->  getter(w, id)
+// w may be an element of an array of int: keys[i].backColor = c. Done on
+// the tokens, as rewriteTaskCall() is; an int has no members, so nothing a
+// script could write before changes its meaning.
+__attribute__((noinline)) void Parser::rewriteProperty(bool statement)
+{
+    if (_tks != &__allTokens || current()->getType() != TokenIdentifier)
+        return;
+    // past the variable, and its index if it has one
+    int n = 1;
+    if (_tks->peek(1)->getType() == TokenOpenBracket)
+    {
+        int depth = 0;
+        for (;; n++)
+        {
+            tokenType t = _tks->peek(n)->getType();
+            if (t == TokenEndOfFile || t == TokenSemicolon)
+                return;
+            if (t == TokenOpenBracket)
+                depth++;
+            else if (t == TokenCloseBracket && --depth == 0)
+                break;
+        }
+        n++;
+    }
+    if (_tks->peek(n)->getType() != TokenMember || _tks->peek(n + 1)->getType() != TokenIdentifier ||
+        _tks->peek(n + 2)->getType() == TokenOpenParenthesis)
+        return;
+    const ScriptProperty *property = scriptProperty(_tks->peek(n + 1)->getText());
+    if (property == NULL)
+        return;
+    const bool set = _tks->peek(n + 2)->getType() == TokenEqual;
+    if (set != statement || (!set && property->getter == NULL))
+        return;
+    // a number, not a structure (whose members are its own)
+    findVariable(current_cntx, current(), false);
+    // (a structure's variable has its type's number there, which can be
+    // __int__'s: its node says which it is)
+    if (search_result == NULL || search_result->_vartype != __int__ ||
+        search_result->type == TokenUserDefinedVariable)
+        return;
+    Token atCopy = *current();
+    Token *at = &atCopy;
+    char id[12];
+    snprintf(id, sizeof(id), "%d", property->id);
+    if (set)
+    {
+        // the end of the value: the statement's semicolon
+        int end = -1;
+        for (int i = n + 3, depth = 0; end < 0; i++)
+        {
+            tokenType t = _tks->peek(i)->getType();
+            if (t == TokenEndOfFile)
+                return; // the normal parsing reports it
+            if (t == TokenOpenParenthesis || t == TokenOpenBracket)
+                depth++;
+            else if (t == TokenCloseParenthesis || t == TokenCloseBracket)
+                depth--;
+            else if (t == TokenSemicolon && depth == 0)
+                end = i;
+        }
+        _tks->insert(end, madeToken(at, TokenCloseParenthesis, EOF_VARTYPE, ")"));
+        // ". prop =" becomes ", id," (or "," alone)
+        _tks->remove(n + 2);
+        _tks->remove(n + 1);
+        _tks->remove(n);
+        _tks->insert(n, madeToken(at, TokenComma, EOF_VARTYPE, ","));
+        if (property->id >= 0)
+        {
+            _tks->insert(n + 1, madeToken(at, TokenNumber, __int__, id));
+            _tks->insert(n + 2, madeToken(at, TokenComma, EOF_VARTYPE, ","));
+        }
+    }
+    else
+    {
+        // ". prop" becomes ", id)"
+        _tks->remove(n + 1);
+        _tks->remove(n);
+        _tks->insert(n, madeToken(at, TokenComma, EOF_VARTYPE, ","));
+        _tks->insert(n + 1, madeToken(at, TokenNumber, __int__, id));
+        _tks->insert(n + 2, madeToken(at, TokenCloseParenthesis, EOF_VARTYPE, ")"));
+    }
+    // the variable's name becomes the function's, the name after its "("
+    _tks->insert(1, madeToken(at, TokenOpenParenthesis, EOF_VARTYPE, "("));
+    _tks->insert(2, madeToken(at, TokenIdentifier, EOF_VARTYPE, at->getText()));
+    current()->addText(set ? property->setter : property->getter);
+}
+
 // for (x in a), before the body: the body in a block of its own, behind
 // x = a[__forinN]; for a number, the alias active for a structure (see
 // rewriteForIn()). Out of parseStatement(), whose frame is on the stack
@@ -3400,6 +3493,7 @@ void Parser::parseStatement()
     NodeToken marker(statementNode);
     marker.stack_pos = current()->line;
     current_node->addChild(marker);
+    rewriteProperty(true); // w.textColor = c; of a widget
     //  updateMem();
     if (Match(TokenString))
     {
@@ -5338,11 +5432,14 @@ void Parser::getVariable(bool isStore)
         }
         else
         {
+            // a number has no member (n.text of an int): its type's number
+            // is not a structure's, and reading the table there asserted
+            if (current_node->type != TokenUserDefinedVariable)
+                RETURN_ERROR(memberdoesnotexist)
             i = findMember(current_node->_vartype, current()->getText());
-            v = _userDefinedTypes.getptr(current_node->_vartype); //  &_userDefinedTypes[current_node->_vartype];
-
             if (i < 0)
                 RETURN_ERROR(memberdoesnotexist)
+            v = _userDefinedTypes.getptr(current_node->_vartype); //  &_userDefinedTypes[current_node->_vartype];
         }
         // next();
         // current_node->addTargetText(string(current()->getText()));

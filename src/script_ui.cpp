@@ -32,6 +32,9 @@ struct Widget
     int16_t x = 0, y = 0, w = 0, h = 0;
     int value = 0, min = 0, max = 0;
     int key = 0;               // presses it, 0: none
+    // its own colours, 0xRRGGBB; -1: the application's
+    int32_t textColor = -1, backColor = -1, borderColor = -1;
+    bool visible = true, enabled = true;
     char text[SCRIPT_UI_TEXT] = "";
     char function[32] = "";    // the script's, "" : none
 };
@@ -78,7 +81,10 @@ static Widget *widgetOf(int id)
     return ui.begun && id >= 0 && id < ui.count ? &ui.widgets[id] : NULL;
 }
 
-static bool focusable(const Widget *w) { return w->kind != uiNone && w->kind != uiLabelKind; }
+static bool focusable(const Widget *w)
+{
+    return w->kind != uiNone && w->kind != uiLabelKind && w->visible && w->enabled;
+}
 
 static bool inside(const Widget *w, int x, int y)
 {
@@ -148,25 +154,40 @@ static void frame(int x, int y, int w, int h, int t, uint32_t rgb)
 static void drawWidget(int i, bool pressed)
 {
     Widget *w = &ui.widgets[i];
+    if (!w->visible)
+    {
+        g_ui->fill(w->x, w->y, w->w, w->h, colBack);
+        w->dirty = false;
+        ui.drawn = true;
+        return;
+    }
     const bool focused = ui.focusShown && ui.focus == i;
     const int edge = focused ? 3 : 1;
-    const uint32_t edgeColour = focused ? colAccent : colEdge;
+    // the widget's own colours, or the application's
+    const uint32_t text = !w->enabled ? colDim : w->textColor >= 0 ? (uint32_t)w->textColor : colText;
+    const uint32_t face = w->backColor >= 0 ? (uint32_t)w->backColor : colFace;
+    const uint32_t border = w->borderColor >= 0 ? (uint32_t)w->borderColor : colEdge;
+    const uint32_t edgeColour = focused ? colAccent : border;
     switch (w->kind)
     {
     case uiButtonKind:
     {
-        g_ui->fill(w->x, w->y, w->w, w->h, pressed ? colAccent : colFace);
+        g_ui->fill(w->x, w->y, w->w, w->h, pressed ? colAccent : face);
         frame(w->x, w->y, w->w, w->h, edge, pressed ? colText : edgeColour);
         const int size = fitSize(w->text, w->w - 10, w->h - 8);
         drawText(w->x + (w->w - textWidth(w->text, size)) / 2,
-                 w->y + (w->h - textHeight(size)) / 2 + size / 2, w->text, colText, size);
+                 w->y + (w->h - textHeight(size)) / 2 + size / 2, w->text, pressed ? colText : text, size);
         break;
     }
     case uiLabelKind:
     {
-        g_ui->fill(w->x, w->y, w->w, w->h, colBack);
-        const int size = fitSize(w->text, w->w, w->h);
-        drawText(w->x, w->y + (w->h - textHeight(size)) / 2, w->text, colText, size);
+        // a label has no face of its own: the application's background
+        g_ui->fill(w->x, w->y, w->w, w->h, w->backColor >= 0 ? (uint32_t)w->backColor : colBack);
+        if (w->borderColor >= 0)
+            frame(w->x, w->y, w->w, w->h, 1, border);
+        const int pad = w->backColor >= 0 || w->borderColor >= 0 ? 6 : 0;
+        const int size = fitSize(w->text, w->w - 2 * pad, w->h);
+        drawText(w->x + pad, w->y + (w->h - textHeight(size)) / 2, w->text, text, size);
         break;
     }
     case uiCheckboxKind:
@@ -174,12 +195,13 @@ static void drawWidget(int i, bool pressed)
         g_ui->fill(w->x, w->y, w->w, w->h, colBack);
         const int box = w->h - 8 > 8 ? w->h - 8 : 8;
         const int by = w->y + (w->h - box) / 2;
-        g_ui->fill(w->x, by, box, box, pressed ? colAccent : colFace);
+        g_ui->fill(w->x, by, box, box, pressed ? colAccent : face);
         frame(w->x, by, box, box, edge, edgeColour);
         if (w->value != 0)
-            g_ui->fill(w->x + box / 4, by + box / 4, box - 2 * (box / 4), box - 2 * (box / 4), colAccent);
+            g_ui->fill(w->x + box / 4, by + box / 4, box - 2 * (box / 4), box - 2 * (box / 4),
+                       w->enabled ? colAccent : colDim);
         const int size = fitSize(w->text, w->w - box - 8, w->h);
-        drawText(w->x + box + 8, w->y + (w->h - textHeight(size)) / 2, w->text, colText, size);
+        drawText(w->x + box + 8, w->y + (w->h - textHeight(size)) / 2, w->text, text, size);
         break;
     }
     case uiSliderKind:
@@ -192,9 +214,11 @@ static void drawWidget(int i, bool pressed)
         const int range = w->max - w->min;
         const int at = range > 0 ? (int)((int64_t)(w->value - w->min) * span / range) : 0;
         g_ui->fill(w->x, ty, w->w, track, colTrack);
-        g_ui->fill(w->x, ty, at + knob / 2, track, colAccent);
-        frame(w->x, ty, w->w, track, 1, colEdge);
-        g_ui->fill(w->x + at, w->y, knob, w->h, pressed ? colAccent : colFace);
+        // the part done: the text colour if the slider has one
+        g_ui->fill(w->x, ty, at + knob / 2, track,
+                   !w->enabled ? colDim : w->textColor >= 0 ? (uint32_t)w->textColor : colAccent);
+        frame(w->x, ty, w->w, track, 1, border);
+        g_ui->fill(w->x + at, w->y, knob, w->h, pressed ? colAccent : face);
         frame(w->x + at, w->y, knob, w->h, edge, edgeColour);
         break;
     }
@@ -543,6 +567,101 @@ void scriptUiSetValue(int id, int value)
     }
 }
 
+// ---- properties: w.textColor = c; in a script (the parser's
+// rewriteProperty()) is __uiSet(w, property, c) ----
+
+void scriptUiSet(int id, int property, int value)
+{
+    Widget *w = widgetOf(id);
+    if (w == NULL)
+        return;
+    int old = scriptUiGet(id, property);
+    if (property == SCRIPT_UI_VALUE)
+    {
+        scriptUiSetValue(id, value);
+        return;
+    }
+    if (old == value)
+        return;
+    // moved, resized or hidden: what it covered goes back to the background
+    const bool placed = property >= SCRIPT_UI_X && property <= SCRIPT_UI_HEIGHT;
+    if (g_ui != NULL && (placed || (property == SCRIPT_UI_VISIBLE && value == 0)))
+    {
+        g_ui->fill(w->x, w->y, w->w, w->h, colBack);
+        ui.drawn = true;
+    }
+    switch (property)
+    {
+    case SCRIPT_UI_TEXT_COLOR:
+        w->textColor = value;
+        break;
+    case SCRIPT_UI_BACK_COLOR:
+        w->backColor = value;
+        break;
+    case SCRIPT_UI_BORDER_COLOR:
+        w->borderColor = value;
+        break;
+    case SCRIPT_UI_VISIBLE:
+        w->visible = value != 0;
+        break;
+    case SCRIPT_UI_ENABLED:
+        w->enabled = value != 0;
+        break;
+    case SCRIPT_UI_X:
+        w->x = (int16_t)value;
+        break;
+    case SCRIPT_UI_Y:
+        w->y = (int16_t)value;
+        break;
+    case SCRIPT_UI_WIDTH:
+        w->w = (int16_t)(value > 4 ? value : 4);
+        break;
+    case SCRIPT_UI_HEIGHT:
+        w->h = (int16_t)(value > 4 ? value : 4);
+        break;
+    default:
+        return;
+    }
+    // the keyboard's frame leaves a widget that can no longer have it
+    if (ui.focus == id && !focusable(w))
+        ui.focus = -1;
+    if (ui.captured == id && !focusable(w))
+        ui.captured = -1;
+    w->dirty = true;
+}
+
+int scriptUiGet(int id, int property)
+{
+    Widget *w = widgetOf(id);
+    if (w == NULL)
+        return 0;
+    switch (property)
+    {
+    case SCRIPT_UI_VALUE:
+        return w->value;
+    case SCRIPT_UI_TEXT_COLOR:
+        return w->textColor;
+    case SCRIPT_UI_BACK_COLOR:
+        return w->backColor;
+    case SCRIPT_UI_BORDER_COLOR:
+        return w->borderColor;
+    case SCRIPT_UI_VISIBLE:
+        return w->visible ? 1 : 0;
+    case SCRIPT_UI_ENABLED:
+        return w->enabled ? 1 : 0;
+    case SCRIPT_UI_X:
+        return w->x;
+    case SCRIPT_UI_Y:
+        return w->y;
+    case SCRIPT_UI_WIDTH:
+        return w->w;
+    case SCRIPT_UI_HEIGHT:
+        return w->h;
+    default:
+        return 0;
+    }
+}
+
 int scriptUiUpdate()
 {
     if (!ready("uiUpdate"))
@@ -603,6 +722,9 @@ void registerUiBuiltins()
         {"void", "uiQuit", NULL, (void *)scriptUiQuit},
         {"int", "uiWidth", NULL, (void *)artiUiWidth},
         {"int", "uiHeight", NULL, (void *)artiUiHeight},
+        // the properties' (w.textColor = c;): see addProperty() below
+        {"void", "__uiSet", "int,int,int", (void *)scriptUiSet},
+        {"int", "__uiGet", "int,int", (void *)scriptUiGet},
     };
     for (unsigned i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++)
     {
@@ -613,4 +735,20 @@ void registerUiBuiltins()
     }
     addHandleFunction("uiBegin");   // which script's functions to call
     addCallbackFunction("uiOnPress", 1);
+    // w.text = "..."; is uiSetText(w, "..."); the others __uiSet(w, id, v)
+    // and __uiGet(w, id)
+    addProperty("text", -1, "uiSetText", NULL);
+    static const struct
+    {
+        const char *name;
+        int id;
+    } numbers[] = {
+        {"value", SCRIPT_UI_VALUE},     {"textColor", SCRIPT_UI_TEXT_COLOR},
+        {"backColor", SCRIPT_UI_BACK_COLOR}, {"borderColor", SCRIPT_UI_BORDER_COLOR},
+        {"visible", SCRIPT_UI_VISIBLE}, {"enabled", SCRIPT_UI_ENABLED},
+        {"x", SCRIPT_UI_X},             {"y", SCRIPT_UI_Y},
+        {"width", SCRIPT_UI_WIDTH},     {"height", SCRIPT_UI_HEIGHT},
+    };
+    for (unsigned i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++)
+        addProperty(numbers[i].name, numbers[i].id, "__uiSet", "__uiGet");
 }

@@ -2318,7 +2318,14 @@ Examples: [NetHttpPing](examples/NetHttpPing) (HTTP, HTTPS and ping), [NetTelnet
 
 # Applications with buttons
 
-Buttons, labels, checkboxes and sliders that the host draws and runs, their actions functions of the script. Opt in: the sketch gives its screen and input (`scriptSetUiPort()`) and calls `registerUiBuiltins()` once, before compiling.
+Buttons, labels, checkboxes and sliders that the host draws and runs, their actions functions of the script. Optional: a sketch asks for it with a `#define` before the header, and gives its screen and input (`scriptSetUiPort()`):
+
+```cpp
+#define USE_SCRIPT_UI            // before the include: the ui... functions for scripts
+#include "script_executable.h"
+```
+
+Without the `#define`, nothing of it is declared or registered and the linker leaves it out of the program (10.6 KB less on an ESP32-S3). A host that builds the library's sources itself can call `registerUiBuiltins()` instead.
 
 ![The counter below, on a 480 x 320 screen](docs/ui_counter.png)
 
@@ -2366,6 +2373,33 @@ int main()
 - **Only what changed is redrawn.** The text takes the largest of three sizes that fits its widget.
 - **Without functions:** `if (uiUpdate() == plus) count++;` in the script's own loop does the same as `uiOnPress()`.
 - One application at a time; `uiBegin()` starts anew. At most 32 widgets, texts of 39 characters.
+
+**Properties**, as in Visual Basic, on the `int` that holds a widget's number:
+
+```c
+plus.text = "Add";
+plus.textColor = 0xFFFFFF;        // colours: 0xRRGGBB, -1 for the application's
+plus.backColor = 0x2E7D32;
+plus.borderColor = 0x81C784;
+quit.enabled = 0;                 // greyed, cannot be pressed
+hint.visible = 0;                 // hidden
+if (box.value == 1)
+   level.value = 50;
+keys[i].backColor = 0x8A5A00;     // an element of an array of widgets
+```
+
+![Widgets with their own colours, one greyed, one hidden](docs/ui_properties.png)
+
+|Property| |
+|---|---|
+|`text`|the widget's text (set only)|
+|`value`|a checkbox's 0 or 1, a slider's position|
+|`textColor`, `backColor`, `borderColor`|its colours. A label with a `backColor` or a `borderColor` is a box around its text; a slider's `textColor` is the colour of its filled part|
+|`enabled`|0: greyed, neither touch nor keyboard presses it|
+|`visible`|0: not drawn, not pressed|
+|`x`, `y`, `width`, `height`|where it is: a widget can be moved and resized|
+
+A property is read (`plus.x + plus.width`) and assigned (`=`), on a variable or an array element of type `int`; a structure's own members keep their meaning. The parser turns `w.backColor = c;` into a call, so it costs what `uiSetText()` costs. A host adds properties of its own with `addProperty()` ([runtime_functions.h](src/runtime_functions.h)).
 
 **The sketch's side** is a `ScriptUiPort` ([script_ui.h](src/script_ui.h)): `width()`, `height()`, `fill(x, y, w, h, rgb)`, `present()`, `pointer(&x, &y)` (1 while a finger is down), `key()` (the next key, 0 for none; 128 to 131 for up, down, left, right) and `wait(ms)`. The texts are drawn with `fill()` in a built-in 5x7 font, unless the port has a `text()` of its own. The same calls exist in C++ (`scriptUiButton()`...), which `test/host/ui_preview.cpp` uses to draw the widgets into pictures on a computer (`make ui_preview`): the picture above.
 

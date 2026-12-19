@@ -18,6 +18,21 @@
 #include "compile_progress.h"
 #include "arguments.h"
 
+// Options, each a #define before this header is included (in the sketch):
+//
+//   #define USE_SCRIPT_UI          // applications with buttons: script_ui.h
+//   #include "script_executable.h"
+//
+// With it, the ui... functions and the widgets' properties are registered
+// for scripts before the first compile; the sketch still gives its screen
+// with scriptSetUiPort(). Without it, none of this is declared, and the
+// linker leaves script_ui.cpp out of the program.
+#ifdef USE_SCRIPT_UI
+#include "script_ui.h"
+#include "runtime_functions.h"
+static const bool scriptUiOption __attribute__((unused)) = scriptEnableOption(registerUiBuiltins);
+#endif
+
 #if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"

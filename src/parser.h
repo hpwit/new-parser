@@ -34,6 +34,7 @@ public:
     void parseFactor();
     void parseFunctionCall();
     void rewriteTaskCall();
+    void rewriteProperty(bool statement);
     void parseDefFunction();
     void parseExpr();
     void parseExprConditionnal();

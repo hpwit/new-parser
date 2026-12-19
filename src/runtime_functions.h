@@ -63,6 +63,28 @@ void addCallbackFunction(const char *name, int argument);
 // the position of the function argument, or -1: not such a function
 int callbackArgument(const char *name);
 
+// Properties, as in Visual Basic: for an int variable w (a widget's number,
+// or any number a host gives out), `w.textColor = c;` is compiled as
+// setter(w, id, c); and `w.textColor` in an expression as getter(w, id).
+// id < 0: no id argument (setter(w, c): uiSetText()). getter NULL: the
+// property cannot be read. Bind the setter and the getter as usual. Up to
+// 24 properties; the names must stay valid.
+struct ScriptProperty
+{
+    const char *name;
+    int id;
+    const char *setter;
+    const char *getter;
+};
+void addProperty(const char *name, int id, const char *setter, const char *getter);
+const ScriptProperty *scriptProperty(const char *name);
+
+// An optional set of built-ins (script_ui.h's with USE_SCRIPT_UI): its
+// registration function, called with the other built-ins' before the first
+// compile. What script_executable.h's options use; safe from a static
+// initializer. Returns true.
+bool scriptEnableOption(void (*registration)(void));
+
 struct runtime_error_struct;
 extern void (*onScriptRuntimeError)(const runtime_error_struct *error);
 

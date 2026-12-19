@@ -40,6 +40,15 @@
 // (or -1) returned -- so a script can also do without functions:
 //   if (uiUpdate() == plus) count++;
 //
+// Properties, as in Visual Basic, on the int that holds a widget's number:
+//   plus.text = "Add";            plus.textColor = 0xFFFFFF;
+//   plus.backColor = 0x2E7D32;    plus.borderColor = 0x81C784;
+//   label.visible = 0;            quit.enabled = 0;     // greyed, not pressable
+//   if (box.value == 1) slider.value = 50;
+//   plus.x = 10; plus.y = 40; plus.width = 100; plus.height = 50;
+// Colours are 0xRRGGBB; -1 gives the application's back. On an element of
+// an array too: keys[i].backColor = 0x303030;
+//
 // One application at a time (the screen is one): uiBegin() starts anew.
 // At most SCRIPT_UI_MAX widgets, texts of SCRIPT_UI_TEXT - 1 characters.
 
@@ -57,6 +66,19 @@
 #define SCRIPT_UI_KEY_DOWN 129
 #define SCRIPT_UI_KEY_LEFT 130
 #define SCRIPT_UI_KEY_RIGHT 131
+
+// The properties' numbers: w.textColor = c; in a script is
+// scriptUiSet(w, SCRIPT_UI_TEXT_COLOR, c).
+#define SCRIPT_UI_VALUE 0
+#define SCRIPT_UI_TEXT_COLOR 1
+#define SCRIPT_UI_BACK_COLOR 2
+#define SCRIPT_UI_BORDER_COLOR 3
+#define SCRIPT_UI_VISIBLE 4
+#define SCRIPT_UI_ENABLED 5
+#define SCRIPT_UI_X 6
+#define SCRIPT_UI_Y 7
+#define SCRIPT_UI_WIDTH 8
+#define SCRIPT_UI_HEIGHT 9
 
 // The screen and the input, the host's: a display driver in an Arduino
 // sketch, SolarOS's services for LiveScript. Colours are 0xRRGGBB.
@@ -101,6 +123,9 @@ void scriptUiSetText(int id, const char *text);
 void scriptUiSetNumber(int id, int n);
 int scriptUiValue(int id);
 void scriptUiSetValue(int id, int value);
+// a property by its number (SCRIPT_UI_TEXT_COLOR...)
+void scriptUiSet(int id, int property, int value);
+int scriptUiGet(int id, int property);
 int scriptUiUpdate();
 void scriptUiRun();
 void scriptUiQuit();

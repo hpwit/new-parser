@@ -4851,6 +4851,42 @@ static void runUiTest()
             taskFunction, NULL, false,
         },
         {
+            "ui: properties on the int that holds a widget, set and read",
+            "int keys[4];\n"
+            "int main(){\n"
+            "  uiBegin(\"Colours\");\n"
+            "  int plus = uiButton(20, 50, 120, 50, \"+1\");\n"
+            "  int box = uiCheckbox(20, 110, 200, 30, \"Fast\");\n"
+            "  plus.text = \"Add\"; plus.textColor = 0xFFFFFF; plus.backColor = 0x2E7D32;\n"
+            "  plus.borderColor = plus.backColor + 16; plus.enabled = 1 - box.value;\n"
+            "  plus.x = plus.x + plus.width / 2; box.visible = 0;\n"
+            "  for (int i = 0; i < 4; i++) { keys[i] = uiButton(i * 60, 200, 50, 40, \"k\"); keys[i].backColor = 0x303030 + i; }\n"
+            "  if (box.value == 1 && keys[2].height > 10) box.value = 0;\n"
+            "  return plus.y;\n"
+            "}",
+            noError, "__uiSet", false,
+        },
+        {
+            "ui: a structure's own members keep their meaning",
+            "struct P { int x; int value; };\n"
+            "P p;\n"
+            "int main(){ p.x = 3; p.value = p.x + 1; return p.value; }",
+            noError, NULL, false,
+        },
+        {
+            "ui: the sixth structure of a script (its number is int's) keeps its members too",
+            "struct A { int a; }; struct B { int a; }; struct C { int a; }; struct D { int a; };\n"
+            "struct E { int a; }; struct F { int x; int value; int visible; }; struct G { int value; };\n"
+            "A a; B b; C c; D d; E e; F f; G g;\n"
+            "int main(){ a.a = 1; e.a = 2; f.x = 3; f.value = f.x + e.a; f.visible = 0; g.value = f.value; return g.value; }",
+            noError, NULL, false,
+        },
+        {
+            "ui: text cannot be read",
+            "int main(){ uiBegin(\"a\"); int b = uiButton(0, 0, 10, 10, \"ok\"); int t = b.text; return t; }",
+            memberdoesnotexist, NULL, false,
+        },
+        {
             "ui: a script's own uiOnPress() is left alone",
             "int uiOnPress(int a, int b){return a + b;}\n"
             "int main(){int onX = 3; return uiOnPress(1, onX);}",

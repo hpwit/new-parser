@@ -123,7 +123,20 @@ static void calculator()
         char one[2] = {faces[i], 0};
         keyIds[i] = scriptUiButton(m + (i % 4) * (cellW + m), gridTop + (i / 4) * (cellH + m), cellW, cellH, one);
         scriptUiKey(keyIds[i], faces[i]);
+        // the colours a script gives with keys[i].backColor = ...
+        if (faces[i] == '=')
+            scriptUiSet(keyIds[i], SCRIPT_UI_BACK_COLOR, 0x2E7D32);
+        else if (faces[i] == 'c')
+            scriptUiSet(keyIds[i], SCRIPT_UI_BACK_COLOR, 0xB23A3A);
+        else if (faces[i] < '0' || faces[i] > '9')
+        {
+            scriptUiSet(keyIds[i], SCRIPT_UI_BACK_COLOR, 0x8A5A00);
+            scriptUiSet(keyIds[i], SCRIPT_UI_TEXT_COLOR, 0xFFE0A0);
+        }
     }
+    scriptUiSet(result, SCRIPT_UI_BACK_COLOR, 0x0B1F14);
+    scriptUiSet(result, SCRIPT_UI_TEXT_COLOR, 0x7CFC9A);
+    scriptUiSet(result, SCRIPT_UI_BORDER_COLOR, 0x2E7D32);
     scriptUiButton(m, H - quitH - m, W - m * 2, quitH, "Quit");
     scriptUiUpdate();
     save("5_calculator");
@@ -137,6 +150,35 @@ static void calculator()
     scriptUiSetNumber(result, 84);
     scriptUiUpdate();
     save("7_calculator_keyboard");
+}
+
+// the properties: colours, a widget greyed, one hidden, one moved
+static void properties()
+{
+    scriptUiBegin("Properties", 0);
+    int title = scriptUiLabel(20, 40, 440, 40, "label.backColor = 0x3A1F5C");
+    scriptUiSet(title, SCRIPT_UI_BACK_COLOR, 0x3A1F5C);
+    scriptUiSet(title, SCRIPT_UI_BORDER_COLOR, 0xB388FF);
+    scriptUiSet(title, SCRIPT_UI_TEXT_COLOR, 0xE9DDFF);
+    int ok = scriptUiButton(20, 100, 130, 56, "OK");
+    scriptUiSet(ok, SCRIPT_UI_BACK_COLOR, 0x2E7D32);
+    int cancel = scriptUiButton(165, 100, 130, 56, "Cancel");
+    scriptUiSet(cancel, SCRIPT_UI_BACK_COLOR, 0xB23A3A);
+    scriptUiSet(cancel, SCRIPT_UI_BORDER_COLOR, 0xFF9E9E);
+    int off = scriptUiButton(310, 100, 150, 56, "enabled=0");
+    scriptUiSet(off, SCRIPT_UI_ENABLED, 0);
+    int warn = scriptUiButton(20, 172, 200, 50, "textColor");
+    scriptUiSet(warn, SCRIPT_UI_TEXT_COLOR, 0xFFD54F);
+    int hidden = scriptUiButton(240, 172, 220, 50, "hidden");
+    scriptUiSet(hidden, SCRIPT_UI_VISIBLE, 0);
+    int box = scriptUiCheckbox(20, 236, 200, 34, "checkbox");
+    scriptUiSet(box, SCRIPT_UI_TEXT_COLOR, 0x80DEEA);
+    scriptUiSetValue(box, 1);
+    int level = scriptUiSlider(20, 278, 300, 30, 0, 100);
+    scriptUiSet(level, SCRIPT_UI_TEXT_COLOR, 0xFF7043);
+    scriptUiSetValue(level, 70);
+    scriptUiUpdate();
+    save("8_properties");
 }
 
 int main(int argc, char **argv)
@@ -153,5 +195,6 @@ int main(int argc, char **argv)
     scriptSetUiPort(&port);
     counter();
     calculator();
+    properties();
     return 0;
 }

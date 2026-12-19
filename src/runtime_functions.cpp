@@ -219,12 +219,60 @@ int callbackArgument(const char *name)
     return -1;
 }
 
+static ScriptProperty properties[24];
+static int propertyCount = 0;
+
+void addProperty(const char *name, int id, const char *setter, const char *getter)
+{
+    if (name == NULL || setter == NULL || scriptProperty(name) != NULL || propertyCount >= 24)
+        return;
+    properties[propertyCount++] = {name, id, setter, getter};
+}
+
+const ScriptProperty *scriptProperty(const char *name)
+{
+    for (int i = 0; i < propertyCount; i++)
+        if (strcmp(properties[i].name, name) == 0)
+            return &properties[i];
+    return NULL;
+}
+
+// plain data, zero before any static initializer runs
+static void (*options[4])(void);
+static int optionCount = 0;
+static bool builtinsRegistered = false;
+
+bool scriptEnableOption(void (*registration)(void))
+{
+    for (int i = 0; i < optionCount; i++)
+        if (options[i] == registration)
+            return true;
+    if (registration != NULL && optionCount < 4)
+        options[optionCount++] = registration;
+    // enabled after the built-ins were registered: now
+    if (builtinsRegistered && registration != NULL)
+        registration();
+    return true;
+}
+
+static void registerCoreRuntimeFunctions();
+
 void registerBuiltinRuntimeFunctions()
 {
     static bool registered = false;
     if (registered)
         return;
     registered = true;
+    registerCoreRuntimeFunctions();
+    builtinsRegistered = true;
+    // the options the sketch asked for (USE_SCRIPT_UI...), after the
+    // built-ins, which keep their places
+    for (int i = 0; i < optionCount; i++)
+        options[i]();
+}
+
+static void registerCoreRuntimeFunctions()
+{
 
     // bindFunction() always appends (binding.cpp has no dedup-by-name
     // check), and findLink() -- what the assembler/loader actually use
