@@ -1,7 +1,8 @@
 // 2_quit.sc (console look): a button, and Quit in the frame's side bar,
 // which asks before leaving.
 //
-// uiSideButton() puts a button in the side bar: create it first.
+// uiSideButton() puts a button in the side bar: create it first. It takes
+// its colour from the look's colour scheme: no colour is written here.
 
 void onHello(int id)
 {
@@ -19,7 +20,6 @@ int main()
    uiTheme(1);
    uiBegin("Two buttons");
    int quit = uiSideButton("Quit");                // in the side bar
-   quit.backColor = 0xCC6666;
    int hello = uiButton(0, uiTop(), 180, 44, "Press me");
    uiOnPress(hello, onHello);
    uiOnPress(quit, onQuit);

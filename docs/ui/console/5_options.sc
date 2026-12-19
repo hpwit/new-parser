@@ -28,7 +28,6 @@ int main()
    uiTheme(1);
    uiBegin("Options");
    int quit = uiSideButton("Quit");
-   quit.backColor = 0xCC6666;
    int top = uiTop();
    int w = uiWidth();
    int wide = 420;
@@ -39,7 +38,7 @@ int main()
    volume = uiSlider(100, top + 44, wide - 170, 30, 0, 100);
    shown = uiLabel(wide - 56, top + 44, 56, 30, "40");
    shown.align = 3;
-   shown.textColor = 0xFF9900;
+   shown.textColor = uiColor(3);    // the scheme's accent
    sound.value = 1;
    volume.value = 40;
    uiOnPress(sound, onSound);

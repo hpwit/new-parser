@@ -4917,6 +4917,7 @@ static void runUiTest()
             "ui: the console look, its room from uiWidth()",
             "int main(){ uiTheme(1); uiBegin(\"Panel\"); int quit = uiSideButton(\"Quit\"); int w = uiWidth();\n"
             "  int b = uiButton(0, uiTop(), w / 2, 48, \"Lights\"); b.backColor = 0xFF9900; b.align = 3;\n"
+            "  b.textColor = uiColor(3); uiSetColor(3, uiColor(6));\n"
             "  uiTheme(0); return b.x + b.align + quit; }",
             noError, "uiTheme", false,
         },

@@ -1,9 +1,11 @@
 // 9_panel.sc (console look): a home-control panel.
 //
 // The four rooms' buttons switch their equipment on and off (their colour
-// and text follow), the slider sets the heating's temperature, Night mode
-// turns the lit buttons red. All off and Exit are buttons of the frame's
-// side bar. Keys: l, h, d, a for the rooms, q to exit.
+// and text follow) and the slider sets the heating's temperature. Night
+// mode changes the scheme's accent with uiSetColor(): the frame, the title
+// and everything that takes the accent turn red. All off and Exit are
+// buttons of the frame's side bar. Keys: l, h, d, a for the rooms, q to
+// exit.
 
 int rooms[4];            // the buttons
 int state[4];            // 1: on
@@ -13,6 +15,15 @@ int reading;             // its value, shown
 int night;               // the switch
 int status;              // the line at the bottom
 char text[24];
+int dayAccent;           // the scheme's accent, to put back after the night
+
+// the colour scheme's roles, for uiColor()
+#define ACCENT 3
+#define SECOND 4
+#define THIRD 5
+#define ALERT 6
+#define QUIET 7
+#define HIGHLIGHT 8
 
 // room k's name, then ON or OFF
 void roomText(int k)
@@ -47,18 +58,14 @@ void roomText(int k)
    }
 }
 
-// a room's button as its state: orange when on (red at night), grey off
+// a room's button as its state: the accent when on, grey off
 void showRoom(int k)
 {
    roomText(k);
    rooms[k].text = text;
    rooms[k].textColor = 0x000000;
    if (state[k] == 1)
-   {
-      rooms[k].backColor = 0xFF9900;
-      if (night > 0 && night.value == 1)
-         rooms[k].backColor = 0xCC6666;
-   }
+      rooms[k].backColor = uiColor(ACCENT);
    else
    {
       rooms[k].backColor = 0x4A4A52;
@@ -85,6 +92,12 @@ void onTemperature(int id)
 
 void onNight(int id)
 {
+   // the accent of the whole application: the alert colour at night
+   if (night.value == 1)
+      uiSetColor(ACCENT, uiColor(ALERT));
+   else
+      uiSetColor(ACCENT, dayAccent);
+   reading.textColor = uiColor(ACCENT);
    for (int k = 0; k < 4; k++)
       showRoom(k);
    if (night.value == 1)
@@ -113,10 +126,9 @@ int main()
 {
    uiTheme(1);
    uiBegin("Home control");
-   int all = uiSideButton("All off");
+   dayAccent = uiColor(ACCENT);
+   int all = uiSideButton("All off");   // the scheme's colours
    int quit = uiSideButton("Exit");
-   all.backColor = 0xCC6666;
-   quit.backColor = 0x9999FF;
    uiOnPress(all, onAllOff);
    uiOnPress(quit, onExit);
    uiKey(quit, 'q');
@@ -149,7 +161,7 @@ int main()
    uiLabel(x, top, rw, 24, "Temperature");
    temperature = uiSlider(x, top + 30, rw - 60, 30, 15, 28);
    reading = uiLabel(x + rw - 50, top + 30, 50, 30, "21");
-   reading.textColor = 0xFF9900;
+   reading.textColor = uiColor(ACCENT);
    temperature.value = 21;
    uiOnPress(temperature, onTemperature);
    night = uiCheckbox(x, top + 76, rw, 30, "Night mode");
@@ -159,7 +171,7 @@ int main()
 
    // the last thing done, on a block at the bottom
    status = uiLabel(x, h - 34, rw, 30, "Heating on");
-   status.backColor = 0x9999FF;
+   status.backColor = uiColor(THIRD);
 
    uiRun();
    return 0;

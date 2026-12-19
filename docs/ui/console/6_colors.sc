@@ -1,6 +1,7 @@
 // 6_colors.sc (console look): the widgets' properties. A label with a
 // background colour is a flat block with its text at its right; a button's
-// background colour is its pill's.
+// background colour is its pill's. Colours can be written (0xRRGGBB) or
+// taken from the look's scheme with uiColor().
 
 int sample;              // the block the buttons colour
 int hide;                // the switch that hides it
@@ -38,14 +39,13 @@ int main()
    uiTheme(1);
    uiBegin("Colours");
    int quit = uiSideButton("Quit");
-   quit.backColor = 0xCC6666;
    int top = uiTop();
    int w = uiWidth();
    int wide = 440;
    if (wide > w)
       wide = w;
    sample = uiLabel(0, top, wide, 44, "Choose a colour");
-   sample.backColor = 0xFFCC99;
+   sample.backColor = uiColor(2);   // the scheme's button colour
 
    int bw = (wide - 20) / 3;
    int red = uiButton(0, top + 58, bw, 44, "Red");

@@ -2370,6 +2370,7 @@ int main()
 |`void uiBegin(char *title)`|starts an application: the screen cleared, a title bar (none for `""`)|
 |`void uiTheme(int theme)`|the look of the next `uiBegin()`: 0 classic, 1 console (a black panel in a frame of flat coloured bars joined by rounded elbows, pill buttons, tall capitals). A widget's `x` counts from the left of the room for the widgets|
 |`int uiTop()`|the first row free for the widgets, under the title bar or the console's top bar|
+|`int uiColor(int role)`, `void uiSetColor(int role, int colour)`|a colour of the look's scheme (0 background, 1 text, 2 button, 3 accent, 4 second, 5 third, 6 alert, 7 quiet, 8 highlight), to colour widgets without writing colours; `uiSetColor()` changes one for the whole application, which is drawn again|
 |`int uiSideButton(char *text)`|a button in the console's side bar (up to 4), or in a row at the bottom in the classic look; create them first|
 |`int uiButton(int x, int y, int w, int h, char *text)`|a button; the widget's number, -1 if there are 32 already|
 |`int uiLabel(int x, int y, int w, int h, char *text)`|a text|

@@ -603,9 +603,63 @@ The **`align`** property places a widget's text: 0 automatic, 1 left, 2 centre, 
 
 The number's size comes from its label's height: a label as tall as a sixth of the screen gives large figures.
 
+### The colour scheme
+
+Each look comes with a **colour scheme**: a few colours with a role each. The widgets take their colours from it, so a script in the console look needs no colour at all: buttons are the scheme's button colour, the frame its accent, side buttons its alert colour, then its quiet one.
+
+`uiColor(role)` gives one of the scheme's colours, to colour a widget without writing a colour:
+
+| Role | | Classic look | Console look |
+|---|---|---|---|
+| 0 | background | grey | black |
+| 1 | text | black | near white |
+| 2 | button | grey | peach |
+| 3 | accent | navy | orange |
+| 4 | second | grey | lavender |
+| 5 | third | blue | periwinkle blue |
+| 6 | alert | red | red |
+| 7 | quiet | light grey | tan |
+| 8 | highlight | white | cream |
+
+The scripts give the roles names with `#define`, then use them. The calculator colours its keys this way:
+
+```c
+#define ACCENT 3
+#define SECOND 4
+#define THIRD 5
+```
+
+```c
+      if (c == '=')
+         keys[i].backColor = uiColor(THIRD);
+      else if (c == 'r' || c == 's' || c == 'o' || c == '%')
+         keys[i].backColor = uiColor(SECOND);
+      else if (c != '.' && (c < '0' || c > '9'))
+         keys[i].backColor = uiColor(ACCENT);
+```
+
+A widget's own `backColor` or `textColor` still takes any colour (`0xRRGGBB`), as in step 6.
+
+**`uiSetColor(role, colour)` changes a colour of the scheme for the whole application**: everything that takes it is drawn again in the new colour. The panel below uses it for its night mode, which makes the accent the alert colour, and puts the day's accent back afterwards:
+
+```c
+void onNight(int id)
+{
+   if (night.value == 1)
+      uiSetColor(ACCENT, uiColor(ALERT));
+   else
+      uiSetColor(ACCENT, dayAccent);     // dayAccent = uiColor(ACCENT); at the start
+   ...
+}
+```
+
+![Night mode: the accent is red](ui/c800_9_panel_night.png)
+
+`uiTheme()` puts a look's scheme back to its defaults. In the classic look the scheme's accent is the title bar and what is selected; its greys are drawn as they are.
+
 ### A panel of controls
 
-[9_panel.sc](ui/console/9_panel.sc) is a home-control panel: the rooms' buttons switch their equipment on and off, their colour showing the state (orange on, grey off, red at night), and All off and Exit are side buttons.
+[9_panel.sc](ui/console/9_panel.sc) is a home-control panel: the rooms' buttons switch their equipment on and off, their colour showing the state (the accent when on, grey when off), and All off and Exit are side buttons.
 
 ![The home-control panel](ui/c800_9_panel.png)
 
@@ -616,7 +670,9 @@ The number's size comes from its label's height: a label as tall as a sixth of t
 | | |
 |---|---|
 | `uiBegin(char *title)` | opens the window (no title bar for `""`) |
-| `uiTheme(int theme)` | the look of the next `uiBegin()`: 0 classic, 1 console |
+| `uiTheme(int theme)` | the look of the next `uiBegin()`: 0 classic, 1 console, with its colour scheme's defaults |
+| `int uiColor(int role)` | a colour of the look's scheme: 0 background, 1 text, 2 button, 3 accent, 4 second, 5 third, 6 alert, 7 quiet, 8 highlight |
+| `uiSetColor(int role, int colour)` | changes a colour of the scheme for the whole application |
 | `int uiTop()` | the first row free for the widgets, under the title bar or the console's top bar |
 | `uiSideButton(char *text)` | a button in the console's side bar (up to 4), or in a row at the bottom in the classic look; create them first |
 | `uiRun()` | shows it and waits, calling the widgets' functions, until `uiQuit()` |

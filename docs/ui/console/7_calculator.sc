@@ -10,6 +10,14 @@
 
 #define KEYS 20
 
+// the colour scheme's roles, for uiColor()
+#define ACCENT 3
+#define SECOND 4
+#define THIRD 5
+#define ALERT 6
+#define QUIET 7
+#define HIGHLIGHT 8
+
 // the keys, row by row: r is the root, s the sine, o the cosine
 char *faces = "789/r456*%123-s0.=+o";
 int keys[KEYS];
@@ -192,11 +200,10 @@ int main()
 {
    uiTheme(1);
    uiBegin("Calculator");
-   // the side bar's buttons first: they take room in the frame
+   // the side bar's buttons first: they take room in the frame (their
+   // colours are the scheme's)
    int clear = uiSideButton("Clear");
    int quit = uiSideButton("Quit");
-   clear.backColor = 0xCC6666;
-   quit.backColor = 0xCC9966;
    uiOnPress(clear, onClear);
    uiOnPress(quit, onQuit);
    uiKey(clear, 'c');
@@ -212,15 +219,15 @@ int main()
    int displayH = h / 6;
    int opW = displayH * 3 / 2;
    int caption = uiLabel(0, top - 10, 100, 18, "Entry");
-   caption.textColor = 0xFF9900;
+   caption.textColor = uiColor(ACCENT);
    int numberTop = top + 8;         // under the caption
    result = uiLabel(0, numberTop, w - opW - m * 2, displayH, "0");
    result.align = 3;
-   result.textColor = 0xFF9900;
+   result.textColor = uiColor(ACCENT);
    int line = uiLabel(0, numberTop + displayH + 2, w - opW - m * 2, 3, "");
-   line.backColor = 0xFF9900;
+   line.backColor = uiColor(ACCENT);
    pending = uiButton(w - opW, numberTop + displayH / 4, opW, displayH / 2, "");
-   pending.backColor = 0xFF9900;
+   pending.backColor = uiColor(ACCENT);
 
    // 4 rows of 5 keys
    int gridTop = numberTop + displayH + 16;
@@ -244,17 +251,18 @@ int main()
          keys[i].text = "sin";
       if (c == 'o')
          keys[i].text = "cos";
-      // the colours: digits peach (the default), operations orange,
-      // functions lavender with their name at the bottom right, = blue
+      // the colours, from the look's scheme: digits the default,
+      // operations the accent, functions the second colour with their
+      // name at the bottom right, = the third
       if (c == '=')
-         keys[i].backColor = 0x9999FF;
+         keys[i].backColor = uiColor(THIRD);
       else if (c == 'r' || c == 's' || c == 'o' || c == '%')
       {
-         keys[i].backColor = 0xCC99CC;
+         keys[i].backColor = uiColor(SECOND);
          keys[i].align = 3;
       }
       else if (c != '.' && (c < '0' || c > '9'))
-         keys[i].backColor = 0xFF9900;
+         keys[i].backColor = uiColor(ACCENT);
    }
 
    uiRun();

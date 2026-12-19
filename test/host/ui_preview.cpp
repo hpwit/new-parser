@@ -570,22 +570,20 @@ static void consoleCalculator()
 {
     static const char *faces = "789/r456*%123-s0.=+o";
     scriptUiBegin("Calculator", 0);
-    int clear = scriptUiSideButton("Clear");
-    int quitButton = scriptUiSideButton("Quit");
-    scriptUiSet(clear, SCRIPT_UI_BACK_COLOR, 0xCC6666);
-    scriptUiSet(quitButton, SCRIPT_UI_BACK_COLOR, 0xCC9966);
+    scriptUiSideButton("Clear");
+    scriptUiSideButton("Quit");
     const int w = scriptUiWidth(), h = scriptUiHeight(), top = scriptUiTop(), m = 8;
     const int displayH = h / 6, opW = displayH * 3 / 2;
     int caption = scriptUiLabel(0, top - 10, 100, 18, "Entry");
-    scriptUiSet(caption, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    scriptUiSet(caption, SCRIPT_UI_TEXT_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
     const int numberTop = top + 8;
     int result = scriptUiLabel(0, numberTop, w - opW - m * 2, displayH, "1234.5");
     scriptUiSet(result, SCRIPT_UI_ALIGN, SCRIPT_UI_ALIGN_RIGHT);
-    scriptUiSet(result, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    scriptUiSet(result, SCRIPT_UI_TEXT_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
     int line = scriptUiLabel(0, numberTop + displayH + 2, w - opW - m * 2, 3, "");
-    scriptUiSet(line, SCRIPT_UI_BACK_COLOR, 0xFF9900);
+    scriptUiSet(line, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
     int pending = scriptUiButton(w - opW, numberTop + displayH / 4, opW, displayH / 2, "x");
-    scriptUiSet(pending, SCRIPT_UI_BACK_COLOR, 0xFF9900);
+    scriptUiSet(pending, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
     const int gridTop = numberTop + displayH + 16, cellW = (w - m * 4) / 5, cellH = (h - gridTop - m * 3) / 4;
     for (int i = 0; i < 20; i++)
     {
@@ -602,14 +600,14 @@ static void consoleCalculator()
         if (c == 'o')
             scriptUiSetText(b, "cos");
         if (c == '=')
-            scriptUiSet(b, SCRIPT_UI_BACK_COLOR, 0x9999FF);
+            scriptUiSet(b, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_THIRD));
         else if (c == 'r' || c == 's' || c == 'o' || c == '%')
         {
-            scriptUiSet(b, SCRIPT_UI_BACK_COLOR, 0xCC99CC);
+            scriptUiSet(b, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_SECOND));
             scriptUiSet(b, SCRIPT_UI_ALIGN, SCRIPT_UI_ALIGN_RIGHT);
         }
         else if (c != '.' && (c < '0' || c > '9'))
-            scriptUiSet(b, SCRIPT_UI_BACK_COLOR, 0xFF9900);
+            scriptUiSet(b, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
     }
     // the keyboard's frame on 5
     keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_RIGHT};
@@ -624,43 +622,53 @@ static void consolePanel()
     static const char *const roomNames[4] = {"LIGHTS", "HEATING", "DOORS", "ALARM"};
     static const int on[4] = {1, 1, 0, 0};
     scriptUiBegin("Home control", 0);
-    int all = scriptUiSideButton("All off");
-    int quitButton = scriptUiSideButton("Exit");
-    scriptUiSet(all, SCRIPT_UI_BACK_COLOR, 0xCC6666);
-    scriptUiSet(quitButton, SCRIPT_UI_BACK_COLOR, 0x9999FF);
+    const int dayAccent = scriptUiColor(SCRIPT_UI_COLOR_ACCENT);
+    scriptUiSideButton("All off");
+    scriptUiSideButton("Exit");
     const int w = scriptUiWidth(), h = scriptUiHeight(), top = scriptUiTop(), m = 10, left = w * 2 / 5;
     int bh = (h - top - m * 3) / 4;
     if (bh > 60)
         bh = 60;
+    int rooms[4];
     for (int k = 0; k < 4; k++)
     {
         char text[24];
         snprintf(text, sizeof(text), "%s %s", roomNames[k], on[k] ? "ON" : "OFF");
-        int b = scriptUiButton(0, top + k * (bh + m), left - m, bh, text);
-        scriptUiSet(b, SCRIPT_UI_BACK_COLOR, on[k] ? 0xFF9900 : 0x4A4A52);
-        scriptUiSet(b, SCRIPT_UI_TEXT_COLOR, on[k] ? 0x000000 : 0xAAAAAA);
+        rooms[k] = scriptUiButton(0, top + k * (bh + m), left - m, bh, text);
+        scriptUiSet(rooms[k], SCRIPT_UI_BACK_COLOR, on[k] ? dayAccent : 0x4A4A52);
+        scriptUiSet(rooms[k], SCRIPT_UI_TEXT_COLOR, on[k] ? 0x000000 : 0xAAAAAA);
     }
     const int x = left + m, rw = w - x;
     scriptUiLabel(x, top, rw, 24, "Temperature");
     int t = scriptUiSlider(x, top + 30, rw - 60, 30, 15, 28);
     int reading = scriptUiLabel(x + rw - 50, top + 30, 50, 30, "21");
-    scriptUiSet(reading, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    scriptUiSet(reading, SCRIPT_UI_TEXT_COLOR, dayAccent);
     scriptUiSetValue(t, 21);
     int night = scriptUiCheckbox(x, top + 76, rw, 30, "Night mode");
-    (void)night;
     int status = scriptUiLabel(x, h - 34, rw, 30, "Heating on");
-    scriptUiSet(status, SCRIPT_UI_BACK_COLOR, 0x9999FF);
+    scriptUiSet(status, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_THIRD));
     scriptUiUpdate();
     save("9_panel");
+    // Night mode: the scheme's accent becomes its alert colour, for the
+    // frame and everything that takes it (the script's onNight())
+    scriptUiSetValue(night, 1);
+    scriptUiSetColor(SCRIPT_UI_COLOR_ACCENT, scriptUiColor(SCRIPT_UI_COLOR_ALERT));
+    scriptUiSet(reading, SCRIPT_UI_TEXT_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
+    for (int k = 0; k < 4; k++)
+        if (on[k])
+            scriptUiSet(rooms[k], SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
+    scriptUiSetText(status, "Night mode");
+    scriptUiUpdate();
+    save("9_panel_night");
+    scriptUiSetColor(SCRIPT_UI_COLOR_ACCENT, dayAccent);
 }
 
 // docs/ui/console/1_hello.sc to 6_colors.sc and 8_paint.sc: the scripts'
 // own layouts, from uiTop() and uiWidth()
 static int sideQuit()
 {
-    int quitButton = scriptUiSideButton("Quit");
-    scriptUiSet(quitButton, SCRIPT_UI_BACK_COLOR, 0xCC6666);
-    return quitButton;
+    // its colour is the scheme's
+    return scriptUiSideButton("Quit");
 }
 
 static void consoleHello()
@@ -695,8 +703,8 @@ static void consoleTextbox()
     int name = scriptUiTextBox(0, top + 28, boxW, 40, "");
     int greet = scriptUiButton(0, top + 84, 140, 44, "Greet");
     int clear = scriptUiButton(150, top + 84, 140, 44, "Clear");
-    scriptUiSet(greet, SCRIPT_UI_BACK_COLOR, 0xFF9900);
-    scriptUiSet(clear, SCRIPT_UI_BACK_COLOR, 0xCC9966);
+    scriptUiSet(greet, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
+    scriptUiSet(clear, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_QUIET));
     scriptUiUpdate();
     touch(60, top + 40);
     lift();
@@ -712,17 +720,17 @@ static void consoleCounter()
     sideQuit();
     const int top = scriptUiTop(), w = scriptUiWidth(), wide = w < 340 ? w : 340;
     int caption = scriptUiLabel(0, top - 10, 100, 18, "Count");
-    scriptUiSet(caption, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    scriptUiSet(caption, SCRIPT_UI_TEXT_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
     int shown = scriptUiLabel(0, top + 8, wide, 56, "12");
     scriptUiSet(shown, SCRIPT_UI_ALIGN, SCRIPT_UI_ALIGN_RIGHT);
-    scriptUiSet(shown, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    scriptUiSet(shown, SCRIPT_UI_TEXT_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
     int line = scriptUiLabel(0, top + 66, wide, 3, "");
-    scriptUiSet(line, SCRIPT_UI_BACK_COLOR, 0xFF9900);
+    scriptUiSet(line, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
     const int bw = (wide - 20) / 3;
     scriptUiButton(0, top + 82, bw, 44, "+1");
     scriptUiButton(bw + 10, top + 82, bw, 44, "-1");
     int reset = scriptUiButton((bw + 10) * 2, top + 82, bw, 44, "Reset");
-    scriptUiSet(reset, SCRIPT_UI_BACK_COLOR, 0xFFEEDD);
+    scriptUiSet(reset, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_HIGHLIGHT));
     scriptUiUpdate();
     save("4_counter");
 }
@@ -737,7 +745,7 @@ static void consoleOptions()
     int volume = scriptUiSlider(100, top + 44, wide - 170, 30, 0, 100);
     int shown = scriptUiLabel(wide - 56, top + 44, 56, 30, "40");
     scriptUiSet(shown, SCRIPT_UI_ALIGN, SCRIPT_UI_ALIGN_RIGHT);
-    scriptUiSet(shown, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    scriptUiSet(shown, SCRIPT_UI_TEXT_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
     scriptUiSetValue(sound, 1);
     scriptUiSetValue(volume, 40);
     scriptUiUpdate();
@@ -755,7 +763,7 @@ static void consoleColors()
     sideQuit();
     const int top = scriptUiTop(), w = scriptUiWidth(), wide = w < 440 ? w : 440;
     int sample = scriptUiLabel(0, top, wide, 44, "Choose a colour");
-    scriptUiSet(sample, SCRIPT_UI_BACK_COLOR, 0xFFCC99);
+    scriptUiSet(sample, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_BUTTON));
     const int bw = (wide - 20) / 3;
     int red = scriptUiButton(0, top + 58, bw, 44, "Red");
     int green = scriptUiButton(bw + 10, top + 58, bw, 44, "Green");

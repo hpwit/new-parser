@@ -4,6 +4,14 @@
 
 int name;                // the text box
 
+// the colour scheme's roles, for uiColor()
+#define ACCENT 3
+#define SECOND 4
+#define THIRD 5
+#define ALERT 6
+#define QUIET 7
+#define HIGHLIGHT 8
+
 void onGreet(int id)
 {
    uiMessage("Hello", name.text, "OK");
@@ -24,7 +32,6 @@ int main()
    uiTheme(1);
    uiBegin("Text box");
    int quit = uiSideButton("Quit");
-   quit.backColor = 0xCC6666;
    int top = uiTop();
    int w = uiWidth();
    int boxW = 300;                  // as wide as the room, 300 at most
@@ -34,8 +41,8 @@ int main()
    name = uiTextBox(0, top + 28, boxW, 40, "");
    int greet = uiButton(0, top + 84, 140, 44, "Greet");
    int clear = uiButton(150, top + 84, 140, 44, "Clear");
-   greet.backColor = 0xFF9900;
-   clear.backColor = 0xCC9966;
+   greet.backColor = uiColor(ACCENT);   // colours of the look's scheme
+   clear.backColor = uiColor(QUIET);
    uiOnPress(greet, onGreet);
    uiOnPress(name, onGreet);        // Enter in the box does the same
    uiOnPress(clear, onClear);

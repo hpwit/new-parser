@@ -86,7 +86,10 @@
 // button in the frame's side bar (a row at the bottom in the classic look):
 // create them first. uiTop(), uiWidth() and uiHeight() give the room for
 // the widgets, whose x counts from its left: a layout computed from them
-// fits both looks. The align property places a text: 0 automatic, 1 left,
+// fits both looks. Each look has a colour scheme: uiColor(role) gives one
+// of its colours (3 accent, 4 second, 5 third, 6 alert, 7 quiet...), to
+// colour a widget without writing a colour, and uiSetColor(role, colour)
+// changes one for the whole application. The align property places a text: 0 automatic, 1 left,
 // 2 centre, 3 right (a console button's label at its bottom right).
 //
 // One application at a time (the screen is one): uiBegin() starts anew.
@@ -111,6 +114,22 @@
 // uiTheme()'s looks
 #define SCRIPT_UI_THEME_CLASSIC 0
 #define SCRIPT_UI_THEME_CONSOLE 1
+
+// A look's colour scheme: the roles uiColor(role) gives and uiSetColor(role,
+// colour) changes. Their defaults, classic / console: background (grey /
+// black), text (black / near white), button (grey / peach), accent (navy /
+// orange), second (grey / lavender), third (blue / periwinkle), alert (red),
+// quiet (light grey / tan), highlight (white / cream).
+#define SCRIPT_UI_COLOR_BACKGROUND 0
+#define SCRIPT_UI_COLOR_TEXT 1
+#define SCRIPT_UI_COLOR_BUTTON 2
+#define SCRIPT_UI_COLOR_ACCENT 3
+#define SCRIPT_UI_COLOR_SECOND 4
+#define SCRIPT_UI_COLOR_THIRD 5
+#define SCRIPT_UI_COLOR_ALERT 6
+#define SCRIPT_UI_COLOR_QUIET 7
+#define SCRIPT_UI_COLOR_HIGHLIGHT 8
+#define SCRIPT_UI_COLORS 9
 
 // uiDraw()'s shapes
 #define SCRIPT_UI_LINE 1
@@ -224,6 +243,8 @@ void scriptUiTheme(int theme);
 // the room for the widgets (less the console's frame), the screen's height
 int scriptUiSideButton(const char *text);
 int scriptUiTop();
+int scriptUiColor(int role);
+void scriptUiSetColor(int role, int color);
 int scriptUiWidth();
 int scriptUiHeight();
 

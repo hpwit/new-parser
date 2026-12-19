@@ -53,11 +53,12 @@ struct Widget
 // The look, the one of a classic Windows application: a grey window, a navy
 // title bar, raised buttons, sunken white fields. 0xRRGGBB.
 uint32_t colBack = 0xC0C0C0;         // the window (black in the console theme)
+// the scheme's accent (uiSetColor()): the title bar, what is selected
+uint32_t colTitle = 0x000080, colSelect = 0x000080;
 const uint32_t colFace = 0xC0C0C0,   // the buttons' face
-               colTitle = 0x000080, colTitleText = 0xFFFFFF, colText = 0x000000,
+               colTitleText = 0xFFFFFF, colText = 0x000000,
                colDim = 0x808080,    // a greyed widget's text
                colField = 0xFFFFFF,  // where one types or ticks
-               colSelect = 0x000080, // a slider's part done
                colWhite = 0xFFFFFF, colLight = 0xDFDFDF, colShadow = 0x808080, colDark = 0x000000;
 
 // A canvas's picture: RGB565 pixels kept here, shown again whenever
@@ -79,10 +80,30 @@ const int canvasMax = 2;
 // The console theme: a black screen framed by flat coloured bars, pill
 // buttons, capitals (in the style of the LCARS screens of 1980s science
 // fiction). 0xRRGGBB.
-const uint32_t conOrange = 0xFF9900, conPeach = 0xFFCC99, conLavender = 0xCC99CC, conBlue = 0x9999FF,
-               conSky = 0x99CCFF, conRed = 0xCC6666, conGold = 0xFFCC66, conTan = 0xCC9966,
-               conCream = 0xFFEEDD, conGrey = 0x4A4A52, conDimText = 0x9A9A9A, conText = 0xEEEEEE,
-               conTrack = 0x5A4636, conOff = 0x555555;
+// The scheme's colours (uiColor(), uiSetColor()): named here after their
+// defaults.
+uint32_t conOrange = 0xFF9900,   // accent: the frame, titles, what is on
+         conPeach = 0xFFCC99,    // button: a button's face
+         conLavender = 0xCC99CC, // second
+         conBlue = 0x9999FF,     // third
+         conRed = 0xCC6666,      // alert
+         conTan = 0xCC9966,      // quiet
+         conCream = 0xFFEEDD,    // highlight: where the keyboard is
+         conText = 0xEEEEEE;     // text on the black
+const uint32_t conGold = 0xFFCC66, conGrey = 0x4A4A52, conDimText = 0x9A9A9A, conTrack = 0x5A4636,
+               conOff = 0x555555;
+
+// Each look's colour scheme: the roles of script_ui.h (SCRIPT_UI_COLOR_...)
+// and their defaults.
+const uint32_t schemeDefaults[2][SCRIPT_UI_COLORS] = {
+    // background, text, button, accent, second, third, alert, quiet, highlight
+    {0xC0C0C0, 0x000000, 0xC0C0C0, 0x000080, 0x808080, 0x1E4FA3, 0xB23A3A, 0xDFDFDF, 0xFFFFFF},
+    {0x000000, 0xEEEEEE, 0xFFCC99, 0xFF9900, 0xCC99CC, 0x9999FF, 0xCC6666, 0xCC9966, 0xFFEEDD},
+};
+uint32_t scheme[2][SCRIPT_UI_COLORS] = {
+    {0xC0C0C0, 0x000000, 0xC0C0C0, 0x000080, 0x808080, 0x1E4FA3, 0xB23A3A, 0xDFDFDF, 0xFFFFFF},
+    {0x000000, 0xEEEEEE, 0xFFCC99, 0xFF9900, 0xCC99CC, 0x9999FF, 0xCC6666, 0xCC9966, 0xFFEEDD},
+};
 
 struct Ui
 {
@@ -743,8 +764,15 @@ static void drawConsoleWidget(int i, bool pressed)
         break;
     case uiSideKind:
     {
-        // a block of the side bar: its label at its bottom right
-        uint32_t face = back >= 0 ? (uint32_t)back : conTan;
+        // a block of the side bar, its label at its bottom right. Without
+        // a colour of its own, the scheme's: alert for the first, then
+        // quiet, third, second
+        int nth = 0;
+        for (int k = 0; k < i; k++)
+            if (ui.widgets[k].kind == uiSideKind)
+                nth++;
+        const uint32_t turn[4] = {conRed, conTan, conBlue, conLavender};
+        uint32_t face = back >= 0 ? (uint32_t)back : turn[nth % 4];
         if (!w->enabled)
             face = conGrey;
         else if (pressed)
@@ -2718,10 +2746,51 @@ void scriptUiRun()
 
 void scriptUiQuit() { ui.quit = true; }
 
-// the look of the applications started after it (uiBegin())
+// The scheme's colours, to where the drawing takes them. The classic look
+// draws its greys as they are: its accent is its title bar and what is
+// selected.
+static void applyScheme()
+{
+    const uint32_t *classic = scheme[SCRIPT_UI_THEME_CLASSIC], *con = scheme[SCRIPT_UI_THEME_CONSOLE];
+    colTitle = colSelect = classic[SCRIPT_UI_COLOR_ACCENT];
+    conText = con[SCRIPT_UI_COLOR_TEXT];
+    conPeach = con[SCRIPT_UI_COLOR_BUTTON];
+    conOrange = con[SCRIPT_UI_COLOR_ACCENT];
+    conLavender = con[SCRIPT_UI_COLOR_SECOND];
+    conBlue = con[SCRIPT_UI_COLOR_THIRD];
+    conRed = con[SCRIPT_UI_COLOR_ALERT];
+    conTan = con[SCRIPT_UI_COLOR_QUIET];
+    conCream = con[SCRIPT_UI_COLOR_HIGHLIGHT];
+}
+
+// the look of the applications started after it (uiBegin()), with its
+// colour scheme's defaults
 void scriptUiTheme(int theme)
 {
     nextTheme = theme == SCRIPT_UI_THEME_CONSOLE ? SCRIPT_UI_THEME_CONSOLE : SCRIPT_UI_THEME_CLASSIC;
+    memcpy(scheme[nextTheme], schemeDefaults[nextTheme], sizeof(scheme[nextTheme]));
+    applyScheme();
+}
+
+// A colour of the scheme of the look in use (the next uiBegin()'s before
+// one): SCRIPT_UI_COLOR_ACCENT... 0xRRGGBB; -1 for a role there is not.
+int scriptUiColor(int role)
+{
+    if (role < 0 || role >= SCRIPT_UI_COLORS)
+        return -1;
+    return (int)scheme[ui.begun ? ui.theme : nextTheme][role];
+}
+
+// A colour of the scheme changed, for every widget that takes it from
+// there; the application is drawn again. The background is the look's own.
+void scriptUiSetColor(int role, int color)
+{
+    if (role <= SCRIPT_UI_COLOR_BACKGROUND || role >= SCRIPT_UI_COLORS)
+        return;
+    scheme[ui.begun ? ui.theme : nextTheme][role] = (uint32_t)color & 0xFFFFFF;
+    applyScheme();
+    if (ui.begun && g_ui != NULL)
+        drawWindow();
 }
 
 // the room for the widgets: the screen, less the console's frame
@@ -2792,6 +2861,8 @@ void registerUiBuiltins()
         {"void", "uiTheme", "int", (void *)scriptUiTheme},
         {"int", "uiSideButton", "char*", (void *)scriptUiSideButton},
         {"int", "uiTop", NULL, (void *)scriptUiTop},
+        {"int", "uiColor", "int", (void *)scriptUiColor},
+        {"void", "uiSetColor", "int,int", (void *)scriptUiSetColor},
         {"int", "uiWidth", NULL, (void *)scriptUiWidth},
         {"int", "uiHeight", NULL, (void *)scriptUiHeight},
         // the properties' (w.textColor = c;): see addProperty() below
