@@ -173,3 +173,8 @@ clean:
 	rm -rf $(BUILD_DIR) $(JSON_BUILD_DIR) $(SC_BUILD_DIR) $(LARGE_BUILD_DIR) $(OPT_BUILD_DIR) $(ASAN_BUILD_DIR)
 
 .PHONY: run run-json run-sc run-large check-optimized check-asan clean
+
+# ---- script_ui.cpp's widgets drawn into PPM pictures (no board) ----
+# make ui_preview && build/ui_preview <out_dir> [width height]
+ui_preview: $(OBJS)
+	$(CXX) $(CXXFLAGS) -o $(BUILD_DIR)/ui_preview ui_preview.cpp $(filter-out $(BUILD_DIR)/test_parser.o,$(OBJS))

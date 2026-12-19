@@ -2701,7 +2701,10 @@ __attribute__((noinline)) void Parser::rewriteTaskCall()
     // a bound function that takes the script's _handle_ (addHandleFunction():
     // netConnect()...): only the handle added
     const bool handleOnly = which < 0 && isHandleFunction(text);
-    if (which < 0 && !handleOnly)
+    // a bound function one of whose arguments is a function of the script
+    // (addCallbackFunction(): uiOnPress(button, onPlus))
+    const int callbackAt = which < 0 ? callbackArgument(text) : -1;
+    if (which < 0 && !handleOnly && callbackAt < 0)
         return;
     const char *op = which >= 0 ? names[which][1] : NULL;
     // the script's own function of that name (exactly: findCandidate() also
@@ -2717,7 +2720,7 @@ __attribute__((noinline)) void Parser::rewriteTaskCall()
         if (own != NULL && strncmp(own, text, len) == 0 && own[len] == '(')
             return;
     }
-    for (int i = 0; i < binded_assets.size() && !handleOnly; i++)
+    for (int i = 0; i < binded_assets.size() && which >= 0; i++)
     {
         const char *sig = extern_text.getText(binded_assets[i].sign_ref);
         if (binded_assets[i].type == function && strncmp(sig, text, len) == 0 && sig[len] == '(')
@@ -2737,6 +2740,48 @@ __attribute__((noinline)) void Parser::rewriteTaskCall()
             depth++;
         else if (t == TokenCloseParenthesis && --depth == 0)
             close = i;
+    }
+    if (callbackAt >= 0)
+    {
+        // the argument at that position: a function of the script, by name
+        int at2 = 2;
+        for (int n = 0, depth = 0; n < callbackAt && at2 < close; at2++)
+        {
+            tokenType t = _tks->peek(at2)->getType();
+            if (t == TokenOpenParenthesis)
+                depth++;
+            else if (t == TokenCloseParenthesis)
+                depth--;
+            else if (t == TokenComma && depth == 0)
+                n++;
+        }
+        Token *f = _tks->peek(at2);
+        tokenType after = _tks->peek(at2 + 1)->getType();
+        bool ok = at2 < close && f->getType() == TokenIdentifier &&
+                  (after == TokenComma || after == TokenCloseParenthesis);
+        char *function = string_format("%s(num)", f->getText());
+        if (ok)
+        {
+            findFunction(&functions, function);
+            ok = search_result != NULL && search_result->_nodetype != defExtFunctionNode &&
+                 search_result->children_size() > 0 && search_result->getChildPtr(0)->_vartype == __void__;
+        }
+        free(function);
+        if (!ok)
+        {
+            snprintf(error_detail, sizeof(error_detail), "%s(... %s ...)", text,
+                     at2 < close ? f->getText() : "");
+            Error.error = taskFunction;
+            Error.token = at2 < close ? f : current();
+            return;
+        }
+        char *quoted = string_format("\"%s\"", f->getText());
+        Token name = madeToken(f, TokenString, EOF_VARTYPE, quoted);
+        free(quoted);
+        _tks->remove(at2);
+        _tks->insert(at2, name);
+        if (!handleOnly)
+            return; // the name stays, no handle
     }
     Token *first = _tks->peek(2);
     if (start || startOn)

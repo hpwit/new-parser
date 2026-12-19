@@ -7,6 +7,7 @@
 //
 // Build/run with `make run` in this directory.
 #include "script_net.h"
+#include "script_ui.h"
 #include "shader.h"
 #include "vector_builtins.h"
 #include <string>
@@ -4805,6 +4806,61 @@ static void runNetworkTest()
         runTest(cases[i]);
 }
 
+// script_ui.h: the ui functions only once the sketch has called
+// registerUiBuiltins(); uiOnPress()'s second argument is a function of the
+// script, by name (addCallbackFunction()), and uiBegin() gets the handle
+static void runUiTest()
+{
+    TestCase before = {
+        "ui: without registerUiBuiltins(), uiButton() is not found",
+        "void main(){int b = uiButton(0, 0, 10, 10, \"ok\");}",
+        functionnotfound, NULL, false,
+    };
+    runTest(before);
+    registerUiBuiltins();
+    TestCase cases[] = {
+        {
+            "ui: every function, the action a function of the script by name",
+            "int label; int count = 0;\n"
+            "void onPlus(int id){count++; uiSetNumber(label, count);}\n"
+            "void onQuit(int id){uiQuit();}\n"
+            "int main(){\n"
+            "  uiBegin(\"Counter\");\n"
+            "  label = uiLabel(20, 50, 200, 40, \"0\");\n"
+            "  int plus = uiButton(20, 110, 120, 50, \"+1\");\n"
+            "  int quit = uiButton(160, 110, uiWidth() / 4, 50, \"Quit\");\n"
+            "  int box = uiCheckbox(20, 170, 200, 30, \"Fast\");\n"
+            "  int s = uiSlider(20, 210, 200, 30, 0, 100);\n"
+            "  uiOnPress(plus, onPlus); uiOnPress(quit, onQuit); uiKey(quit, 'q');\n"
+            "  uiSetText(plus, \"+\"); uiSetValue(s, 50);\n"
+            "  if (uiUpdate() == plus) count = uiValue(box) + uiHeight();\n"
+            "  uiRun();\n"
+            "  return count;\n"
+            "}",
+            noError, "uiOnPress", false,
+        },
+        {
+            "ui: the action must be a function of the script",
+            "void main(){uiBegin(\"a\"); int b = uiButton(0, 0, 10, 10, \"ok\"); uiOnPress(b, nothing);}",
+            taskFunction, NULL, false,
+        },
+        {
+            "ui: the action is void f(int), not int f(int)",
+            "int twice(int n){return n * 2;}\n"
+            "void main(){uiBegin(\"a\"); int b = uiButton(0, 0, 10, 10, \"ok\"); uiOnPress(b, twice);}",
+            taskFunction, NULL, false,
+        },
+        {
+            "ui: a script's own uiOnPress() is left alone",
+            "int uiOnPress(int a, int b){return a + b;}\n"
+            "int main(){int onX = 3; return uiOnPress(1, onX);}",
+            noError, NULL, false,
+        },
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        runTest(cases[i]);
+}
+
 int main()
 {
     registerBallEffectBindings();
@@ -5364,6 +5420,7 @@ int main()
     runCodeMemoryTest();
     runCompileProgressTest();
     runNetworkTest(); // last: it binds the net functions for every later compile
+    runUiTest();      // and the ui functions
     printf("\n%d passed, %d failed, %d known-crash (of %d)\n", passed, failed, knownCrashes, passed + failed + knownCrashes);
     return failed ? 1 : 0;
 }

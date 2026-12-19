@@ -174,6 +174,7 @@ For the speed of the code itself, see [Performance](#performance).
   * [Tasks started by the script](#tasks-started-by-the-script)
   * [The script scheduler](#the-script-scheduler)
 - [The network: TCP, TLS, UDP, ping](#the-network-tcp-tls-udp-ping)
+- [Applications with buttons](#applications-with-buttons)
 - [Interrupts](#interrupts)
 - [Performance](#performance)
 - [Examples](#examples)
@@ -2196,7 +2197,7 @@ int main()
 |`stopTask(t)`|stops task `t` at once, wherever it is|
 |`lock(n)`, `unlock(n)`|8 locks, `n` from 0 to 7: one task at a time between `lock(n)` and `unlock(n)`. A task may take a lock it holds again, and gives it back as many times|
 
-- **`f` is the function's name**, not a string. It must be a function of the script, `void f(int)`, defined before the call: anything else is a compile error, *A task runs a function of the script: void f(int), defined before the call*.
+- **`f` is the function's name**, not a string. It must be a function of the script, `void f(int)`, defined before the call: anything else is a compile error, *A task or a callback is a function of the script: void f(int), defined before the call*.
 - **8 tasks of a script at once.** A task's number names that task only: once it has ended, `waitTask()` and `taskRunning()` of it return at once.
 - **No task outlives its script**: they all stop when `main()` returns (or is stopped), when `kill()` stops the script and before `free()` frees it. A lock a stopped task held is given back.
 - **`safe_mode`**: an out-of-bounds write in a task ends that task only, and is reported as in `main()`.
@@ -2314,6 +2315,59 @@ int main()
 - Wi-Fi and the compiler take more than the default 1.3 MB app partition: a 3 MB one (*Huge APP*...).
 
 Examples: [NetHttpPing](examples/NetHttpPing) (HTTP, HTTPS and ping), [NetTelnetChat](examples/NetTelnetChat) (a telnet chat server for 4), [NetUdp](examples/NetUdp) (UDP broadcasts). Test: `test/board_s3/NetTest`, which asks for the Wi-Fi network on the serial port.
+
+# Applications with buttons
+
+Buttons, labels, checkboxes and sliders that the host draws and runs, their actions functions of the script. Opt in: the sketch gives its screen and input (`scriptSetUiPort()`) and calls `registerUiBuiltins()` once, before compiling.
+
+![The counter below, on a 480 x 320 screen](docs/ui_counter.png)
+
+```c
+int label;
+int count = 0;
+
+void onPlus(int id)  { count++; uiSetNumber(label, count); }
+void onReset(int id) { count = 0; uiSetNumber(label, count); }
+void onQuit(int id)  { uiQuit(); }
+
+int main()
+{
+   uiBegin("Counter");                            // the screen, a title bar
+   label = uiLabel(20, 50, 300, 50, "0");
+   int plus = uiButton(20, 120, 130, 60, "+1");   // x, y, width, height, text
+   int reset = uiButton(165, 120, 130, 60, "Reset");
+   int quit = uiButton(310, 120, 150, 60, "Quit");
+   uiOnPress(plus, onPlus);                       // a function of the script
+   uiOnPress(reset, onReset);
+   uiOnPress(quit, onQuit);
+   uiKey(quit, 'q');                              // a key that presses it
+   uiRun();                                       // until uiQuit()
+   return 0;
+}
+```
+
+|Function| |
+|---|---|
+|`void uiBegin(char *title)`|starts an application: the screen cleared, a title bar (none for `""`)|
+|`int uiButton(int x, int y, int w, int h, char *text)`|a button; the widget's number, -1 if there are 32 already|
+|`int uiLabel(int x, int y, int w, int h, char *text)`|a text|
+|`int uiCheckbox(int x, int y, int w, int h, char *text)`|a box to tick: `uiValue()` 0 or 1|
+|`int uiSlider(int x, int y, int w, int h, int min, int max)`|a slider: `uiValue()` from min to max|
+|`void uiOnPress(int widget, f)`|`f`, a function of the script, `void f(int widget)`: called when the button is pressed, the checkbox toggled, the slider moved|
+|`void uiKey(int widget, int key)`|a key that presses it|
+|`void uiSetText(int widget, char *text)`, `void uiSetNumber(int widget, int n)`|its text|
+|`int uiValue(int widget)`, `void uiSetValue(int widget, int value)`|a checkbox's or a slider's value (setting it does not call its function)|
+|`void uiRun()`, `void uiQuit()`|draws, waits and calls the functions until `uiQuit()`|
+|`int uiUpdate()`|one round of input and drawing, for a script with a loop of its own; the widget pressed in that round, or -1|
+|`int uiWidth()`, `int uiHeight()`|the screen's size, to place the widgets|
+
+- **Touch and keyboard do the same.** A button is pressed by a touch released on it, by its key, or from the keyboard: the arrows (to the nearest widget that way) or Tab move a frame from widget to widget, Enter or the space bar presses the one it is on. On a slider, left and right move it.
+- **`f` is the function's name**, as for `startTask()`: checked at compile time, a compile error if the script has no `void f(int)` of that name. One function can serve several widgets: it gets the widget's number.
+- **Only what changed is redrawn.** The text takes the largest of three sizes that fits its widget.
+- **Without functions:** `if (uiUpdate() == plus) count++;` in the script's own loop does the same as `uiOnPress()`.
+- One application at a time; `uiBegin()` starts anew. At most 32 widgets, texts of 39 characters.
+
+**The sketch's side** is a `ScriptUiPort` ([script_ui.h](src/script_ui.h)): `width()`, `height()`, `fill(x, y, w, h, rgb)`, `present()`, `pointer(&x, &y)` (1 while a finger is down), `key()` (the next key, 0 for none; 128 to 131 for up, down, left, right) and `wait(ms)`. The texts are drawn with `fill()` in a built-in 5x7 font, unless the port has a `text()` of its own. The same calls exist in C++ (`scriptUiButton()`...), which `test/host/ui_preview.cpp` uses to draw the widgets into pictures on a computer (`make ui_preview`): the picture above.
 
 # Interrupts
 

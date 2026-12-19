@@ -199,6 +199,26 @@ bool isHandleFunction(const char *name)
     return false;
 }
 
+static const char *callbackFunctions[8];
+static int8_t callbackArguments[8];
+static int callbackFunctionCount = 0;
+
+void addCallbackFunction(const char *name, int argument)
+{
+    if (name == NULL || argument < 0 || callbackArgument(name) >= 0 || callbackFunctionCount >= 8)
+        return;
+    callbackFunctions[callbackFunctionCount] = name;
+    callbackArguments[callbackFunctionCount++] = (int8_t)argument;
+}
+
+int callbackArgument(const char *name)
+{
+    for (int i = 0; i < callbackFunctionCount; i++)
+        if (strcmp(callbackFunctions[i], name) == 0)
+            return callbackArguments[i];
+    return -1;
+}
+
 void registerBuiltinRuntimeFunctions()
 {
     static bool registered = false;

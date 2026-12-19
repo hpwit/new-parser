@@ -53,6 +53,15 @@ void registerBuiltinRuntimeFunctions();
 // last, then name it here. Up to 32 names; the name must stay valid.
 void addHandleFunction(const char *name);
 bool isHandleFunction(const char *name);
+// Bound functions one of whose arguments is a function of the script,
+// written by its bare name as startTask()'s is: uiOnPress(button, onPlus).
+// The parser checks that it is a `void f(int)` of the script and passes its
+// name as a string (the host calls it with callFunction()). `argument` is
+// that argument's position, from 0. Bind the function with a char* there.
+// Up to 8 names; the name must stay valid.
+void addCallbackFunction(const char *name, int argument);
+// the position of the function argument, or -1: not such a function
+int callbackArgument(const char *name);
 
 struct runtime_error_struct;
 extern void (*onScriptRuntimeError)(const runtime_error_struct *error);
