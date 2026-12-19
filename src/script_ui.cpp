@@ -7,7 +7,9 @@
 #include "binding.h"
 #include "runtime_functions.h"
 #include "script_ui_font.h"
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const ScriptUiPort *g_ui = NULL;
@@ -24,6 +26,10 @@ enum UiKind : uint8_t
     uiCheckboxKind,
     uiSliderKind,
     uiTextBoxKind,
+    uiMenuKind,      // a title in the menu bar
+    uiMenuItemKind,  // a line of a menu: shown when its menu is open
+    uiDropdownKind,  // a choice among its text's options ("A|B|C"): value
+    uiCanvasKind,    // a picture the script draws in: value is its canvas
 };
 
 struct Widget
@@ -33,6 +39,7 @@ struct Widget
     int16_t x = 0, y = 0, w = 0, h = 0;
     int value = 0, min = 0, max = 0;
     int key = 0;               // presses it, 0: none
+    int16_t parent = -1;       // a menu item's menu
     // its own colours, 0xRRGGBB; -1: the application's
     int32_t textColor = -1, backColor = -1, borderColor = -1;
     bool visible = true, enabled = true;
@@ -48,6 +55,22 @@ const uint32_t colBack = 0xC0C0C0,   // the window and the buttons' face
                colField = 0xFFFFFF,  // where one types or ticks
                colSelect = 0x000080, // a slider's part done
                colWhite = 0xFFFFFF, colLight = 0xDFDFDF, colShadow = 0x808080, colDark = 0x000000;
+
+// A canvas's picture: RGB565 pixels kept here, shown again whenever
+// something was drawn over it (a menu, a message).
+struct Canvas
+{
+    uint16_t *pixels = NULL;
+    int w = 0, h = 0;
+    // what changed since it was last shown (x1 < x0: nothing)
+    int x0 = 0, y0 = 0, x1 = -1, y1 = -1;
+    // a shape shown over the picture while it is being placed
+    bool preview = false, previewChanged = false;
+    int shape = 0, px0 = 0, py0 = 0, px1 = 0, py1 = 0;
+    uint16_t previewColor = 0;
+    int previewSize = 1;
+};
+const int canvasMax = 2;
 
 struct Ui
 {
@@ -65,6 +88,13 @@ struct Ui
     int top = 0;               // under the title bar
     char title[SCRIPT_UI_TEXT] = "";
     int ticks = 0;             // rounds of uiUpdate(): the caret's blinking
+    int barTop = 0, barHeight = 0, barNext = 6; // the menu bar
+    Canvas canvases[canvasMax];
+    int canvasCount = 0;
+    uint16_t pen = 0;          // the colour drawn with, RGB565
+    int penSize = 2;
+    // the finger on a canvas, for its function
+    int pointerX = 0, pointerY = 0, pointerDown = 0;
 };
 Ui ui;
 } // namespace
@@ -89,10 +119,14 @@ static Widget *widgetOf(int id)
     return ui.begun && id >= 0 && id < ui.count ? &ui.widgets[id] : NULL;
 }
 
-static bool focusable(const Widget *w)
+// what a finger presses
+static bool touchable(const Widget *w)
 {
-    return w->kind != uiNone && w->kind != uiLabelKind && w->visible && w->enabled;
+    return w->kind != uiNone && w->kind != uiLabelKind && w->kind != uiMenuItemKind && w->visible && w->enabled;
 }
+
+// what the keyboard's frame goes on
+static bool focusable(const Widget *w) { return touchable(w) && w->kind != uiCanvasKind; }
 
 static bool inside(const Widget *w, int x, int y)
 {
@@ -255,6 +289,220 @@ static void drawButtonFace(int x, int y, int w, int h, const char *text, bool pr
         dotted(x + 4, y + 4, w - 8, h - 8, face == colBack ? colDark : readableOn(face));
 }
 
+// ---- the options of a dropdown list: its text, "Pen|Line|Rectangle" ----
+
+static int optionCount(const char *options)
+{
+    if (options[0] == 0)
+        return 0;
+    int n = 1;
+    for (const char *c = options; *c != 0; c++)
+        if (*c == '|')
+            n++;
+    return n;
+}
+
+// the option of that number, copied; "" past the last
+static void optionAt(const char *options, int index, char *out, size_t size)
+{
+    const char *from = options;
+    for (int i = 0; i < index && from != NULL; i++)
+    {
+        from = strchr(from, '|');
+        if (from != NULL)
+            from++;
+    }
+    size_t n = 0;
+    for (; from != NULL && from[n] != 0 && from[n] != '|' && n + 1 < size; n++)
+        out[n] = from[n];
+    out[n] = 0;
+}
+
+// ---- a canvas's picture ----
+
+static uint16_t to565(uint32_t rgb)
+{
+    return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x001F));
+}
+
+static uint32_t from565(uint16_t c)
+{
+    const uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+    return ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+}
+
+static Canvas *canvasOf(const Widget *w)
+{
+    return w->kind == uiCanvasKind && w->value >= 0 && w->value < ui.canvasCount ? &ui.canvases[w->value] : NULL;
+}
+
+// Where a shape's dots go: into the picture, or straight to the screen (a
+// shape still being placed, over the picture).
+struct Target
+{
+    Canvas *canvas;
+    bool screen;
+    int originX, originY; // the picture's corner on the screen
+};
+
+// a rectangle of the picture's pixels, clipped to it
+static void put(const Target *t, int x, int y, int w, int h, uint16_t color)
+{
+    Canvas *c = t->canvas;
+    if (x < 0)
+    {
+        w += x;
+        x = 0;
+    }
+    if (y < 0)
+    {
+        h += y;
+        y = 0;
+    }
+    if (x + w > c->w)
+        w = c->w - x;
+    if (y + h > c->h)
+        h = c->h - y;
+    if (w <= 0 || h <= 0)
+        return;
+    if (t->screen)
+    {
+        g_ui->fill(t->originX + x, t->originY + y, w, h, from565(color));
+        return;
+    }
+    for (int j = y; j < y + h; j++)
+    {
+        uint16_t *row = c->pixels + (size_t)j * c->w + x;
+        for (int i = 0; i < w; i++)
+            row[i] = color;
+    }
+    if (c->x1 < c->x0)
+    {
+        c->x0 = x;
+        c->y0 = y;
+        c->x1 = x + w - 1;
+        c->y1 = y + h - 1;
+    }
+    else
+    {
+        if (x < c->x0)
+            c->x0 = x;
+        if (y < c->y0)
+            c->y0 = y;
+        if (x + w - 1 > c->x1)
+            c->x1 = x + w - 1;
+        if (y + h - 1 > c->y1)
+            c->y1 = y + h - 1;
+    }
+}
+
+// a dot of the pen: a square of its size around (x, y)
+static void dot(const Target *t, int x, int y, uint16_t color, int size)
+{
+    put(t, x - size / 2, y - size / 2, size, size, color);
+}
+
+static void line(const Target *t, int x0, int y0, int x1, int y1, uint16_t color, int size)
+{
+    const int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y1 - y0 : y0 - y1;
+    // a straight side of a rectangle: one piece
+    if (dy == 0)
+    {
+        put(t, (x0 < x1 ? x0 : x1) - size / 2, y0 - size / 2, dx + size, size, color);
+        return;
+    }
+    if (dx == 0)
+    {
+        put(t, x0 - size / 2, (y0 < y1 ? y0 : y1) - size / 2, size, dy + size, color);
+        return;
+    }
+    const int steps = dx > dy ? dx : dy;
+    for (int i = 0; i <= steps; i++)
+        dot(t, x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps, color, size);
+}
+
+// The shapes of uiDraw(): between two corners.
+static void drawShape(const Target *t, int shape, int x0, int y0, int x1, int y1, uint16_t color, int size)
+{
+    const int left = x0 < x1 ? x0 : x1, right = x0 < x1 ? x1 : x0;
+    const int top = y0 < y1 ? y0 : y1, bottom = y0 < y1 ? y1 : y0;
+    switch (shape)
+    {
+    case SCRIPT_UI_LINE:
+        line(t, x0, y0, x1, y1, color, size);
+        break;
+    case SCRIPT_UI_RECTANGLE:
+        line(t, left, top, right, top, color, size);
+        line(t, left, bottom, right, bottom, color, size);
+        line(t, left, top, left, bottom, color, size);
+        line(t, right, top, right, bottom, color, size);
+        break;
+    case SCRIPT_UI_FILLED_RECTANGLE:
+        put(t, left, top, right - left + 1, bottom - top + 1, color);
+        break;
+    case SCRIPT_UI_ELLIPSE:
+    case SCRIPT_UI_FILLED_ELLIPSE:
+    {
+        const float cx = (left + right) * 0.5f, cy = (top + bottom) * 0.5f;
+        const float rx = (right - left) * 0.5f, ry = (bottom - top) * 0.5f;
+        if (shape == SCRIPT_UI_FILLED_ELLIPSE)
+        {
+            // one piece a row
+            for (int y = top; y <= bottom; y++)
+            {
+                const float v = ry > 0 ? (y - cy) / ry : 0;
+                const float half = v * v < 1.0f ? rx * sqrtf(1.0f - v * v) : 0;
+                put(t, (int)(cx - half + 0.5f), y, (int)(2 * half + 0.5f) + 1, 1, color);
+            }
+            break;
+        }
+        // its outline: a dot every pixel around
+        const int around = (int)(6.3f * (rx > ry ? rx : ry)) + 8;
+        for (int i = 0; i < around; i++)
+        {
+            const float a = i * 6.2831853f / around;
+            dot(t, (int)(cx + rx * cosf(a) + 0.5f), (int)(cy + ry * sinf(a) + 0.5f), color, size);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+// A part of the picture to the screen: the port's blit(), or fill() for
+// each run of one colour.
+static void showCanvas(const Widget *w, const Canvas *c, int x0, int y0, int x1, int y1)
+{
+    if (x1 < x0 || y1 < y0)
+        return;
+    const int sx = w->x + 2, sy = w->y + 2; // inside its sunken edge
+    if (g_ui->blit != NULL)
+    {
+        g_ui->blit(sx + x0, sy + y0, x1 - x0 + 1, y1 - y0 + 1, c->pixels + (size_t)y0 * c->w + x0, c->w);
+        return;
+    }
+    for (int y = y0; y <= y1; y++)
+    {
+        const uint16_t *row = c->pixels + (size_t)y * c->w;
+        for (int x = x0; x <= x1;)
+        {
+            int end = x;
+            while (end < x1 && row[end + 1] == row[x])
+                end++;
+            g_ui->fill(sx + x, sy + y, end - x + 1, 1, from565(row[x]));
+            x = end + 1;
+        }
+    }
+}
+
+// a small triangle pointing down: a dropdown list's button
+static void downArrow(int cx, int cy, int half, uint32_t rgb)
+{
+    for (int i = 0; i <= half; i++)
+        g_ui->fill(cx - half + i, cy - half / 2 + i, 2 * (half - i) + 1, 1, rgb);
+}
+
 // the size at which a line of text is written in a field h high
 static int fieldSize(int h)
 {
@@ -363,6 +611,54 @@ static void drawWidget(int i, bool pressed)
                        textHeight(size), typed);
         break;
     }
+    case uiMenuKind:
+    {
+        // a title in the bar: sunken while its menu is open
+        g_ui->fill(w->x, w->y, w->w, w->h - 2, pressed ? colTitle : colBack);
+        const int size = fieldSize(w->h);
+        drawLabelText(w->x + 8, w->y + (w->h - 2 - textHeight(size)) / 2 + size / 2, w->text,
+                      pressed ? colTitleText : colText, size, w->enabled || pressed);
+        if (focused && !pressed)
+            dotted(w->x + 2, w->y + 1, w->w - 4, w->h - 4, colDark);
+        break;
+    }
+    case uiDropdownKind:
+    {
+        // the option chosen in a white field, and a button with an arrow
+        const int button = w->h;
+        const uint32_t field = !w->enabled ? colBack : w->backColor >= 0 ? (uint32_t)w->backColor : colField;
+        g_ui->fill(w->x, w->y, w->w, w->h, field);
+        bevel(w->x, w->y, w->w, w->h, colField, false);
+        char chosen[SCRIPT_UI_TEXT];
+        optionAt(w->text, w->value, chosen, sizeof(chosen));
+        const int size = fieldSize(w->h);
+        while (size > 0 && chosen[0] != 0 && textWidth(chosen, size) > w->w - button - 10)
+            chosen[strlen(chosen) - 1] = 0;
+        drawLabelText(w->x + 6, w->y + (w->h - textHeight(size)) / 2 + size / 2, chosen,
+                      w->textColor >= 0 ? ink : field == colField ? colText : readableOn(field), size, w->enabled);
+        g_ui->fill(w->x + w->w - button + 1, w->y + 2, button - 3, w->h - 4, colBack);
+        bevel(w->x + w->w - button + 1, w->y + 2, button - 3, w->h - 4, colBack, !pressed);
+        downArrow(w->x + w->w - button / 2 - 1 + (pressed ? 1 : 0), w->y + w->h / 2 + (pressed ? 1 : 0),
+                  button / 5 > 2 ? button / 5 : 3, w->enabled ? colDark : colDim);
+        if (focused)
+            dotted(w->x + 3, w->y + 3, w->w - button - 4, w->h - 6, colDark);
+        break;
+    }
+    case uiCanvasKind:
+    {
+        Canvas *c = canvasOf(w);
+        bevel(w->x, w->y, w->w, w->h, colField, false);
+        if (c == NULL)
+            break;
+        showCanvas(w, c, 0, 0, c->w - 1, c->h - 1);
+        c->x1 = -1;
+        if (c->preview)
+        {
+            const Target screen = {c, true, w->x + 2, w->y + 2};
+            drawShape(&screen, c->shape, c->px0, c->py0, c->px1, c->py1, c->previewColor, c->previewSize);
+        }
+        break;
+    }
     default:
         break;
     }
@@ -374,12 +670,19 @@ static void drawWindow()
     g_ui->fill(0, 0, g_ui->width(), g_ui->height(), colBack);
     if (ui.title[0] != 0)
     {
-        g_ui->fill(0, 0, g_ui->width(), ui.top - 2, colTitle);
+        // the title bar ends where the menu bar starts
+        g_ui->fill(0, 0, g_ui->width(), ui.barTop - 2, colTitle);
         // bold: written twice, a dot apart
         drawText(8, 4, ui.title, colTitleText, 2);
         drawText(9, 4, ui.title, colTitleText, 2);
-        g_ui->fill(0, ui.top - 2, g_ui->width(), 1, colWhite);
-        g_ui->fill(0, ui.top - 1, g_ui->width(), 1, colShadow);
+        g_ui->fill(0, ui.barTop - 2, g_ui->width(), 1, colWhite);
+        g_ui->fill(0, ui.barTop - 1, g_ui->width(), 1, colShadow);
+    }
+    if (ui.barHeight > 0)
+    {
+        // the menu bar: a line of light and shadow under it
+        g_ui->fill(0, ui.barTop + ui.barHeight - 2, g_ui->width(), 1, colShadow);
+        g_ui->fill(0, ui.barTop + ui.barHeight - 1, g_ui->width(), 1, colWhite);
     }
     for (int i = 0; i < ui.count; i++)
         ui.widgets[i].dirty = true;
@@ -389,8 +692,31 @@ static void drawWindow()
 static void drawDirty()
 {
     for (int i = 0; i < ui.count; i++)
-        if (ui.widgets[i].dirty)
-            drawWidget(i, ui.captured == i && ui.wasDown && inside(&ui.widgets[i], ui.lastX, ui.lastY));
+    {
+        Widget *w = &ui.widgets[i];
+        if (w->kind == uiMenuItemKind)
+        {
+            w->dirty = false;
+            continue;
+        }
+        Canvas *c = canvasOf(w);
+        // a shape being placed, or just placed: the whole picture again
+        if (c != NULL && c->previewChanged)
+        {
+            c->previewChanged = false;
+            w->dirty = w->visible;
+        }
+        if (w->dirty)
+            drawWidget(i, ui.captured == i && ui.wasDown && w->kind != uiCanvasKind &&
+                              inside(w, ui.lastX, ui.lastY));
+        else if (c != NULL && c->x1 >= c->x0 && w->visible)
+        {
+            // only what was drawn since
+            showCanvas(w, c, c->x0, c->y0, c->x1, c->y1);
+            c->x1 = -1;
+            ui.drawn = true;
+        }
+    }
     if (ui.drawn)
     {
         g_ui->present();
@@ -411,6 +737,195 @@ static void call(int i)
 
 static void setFocus(int i);
 
+// ---- a list that opens over the application: a menu's, a dropdown's ----
+
+const int popupCancelled = -1, popupLeft = -2, popupRight = -3;
+
+// The list under (or over) the rectangle it opens from. Waits for a line
+// to be chosen: a touch, the up and down arrows then Enter or the space
+// bar; Escape or a touch elsewhere closes it. `current` is the line the
+// keyboard starts on. sideways: the left and right arrows close it too (a
+// menu bar goes to the next menu).
+static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEXT], const bool *enabled, int count,
+                     int current, bool sideways)
+{
+    if (count <= 0)
+        return popupCancelled;
+    const int W = g_ui->width(), H = g_ui->height();
+    const int size = W >= 400 ? 2 : 1;
+    const int lineH = textHeight(size) + 8;
+    int w = aw;
+    for (int i = 0; i < count; i++)
+        if (textWidth(labels[i], size) + 24 > w)
+            w = textWidth(labels[i], size) + 24;
+    if (w > W)
+        w = W;
+    // as many lines as the screen has room for
+    if (count * lineH + 4 > H)
+        count = (H - 4) / lineH;
+    const int h = count * lineH + 4;
+    int x = ax + w > W ? W - w : ax;
+    if (x < 0)
+        x = 0;
+    int y = ay + ah;
+    if (y + h > H)
+        y = ay - h >= 0 ? ay - h : H - h;
+
+    int hot = current >= 0 && current < count ? current : 0;
+    for (int n = 0; n < count && !enabled[hot]; n++)
+        hot = (hot + 1) % count;
+    int result = -4;
+    bool wasDown = true; // the finger that opened it lifts first
+    bool tracking = false, redraw = true;
+    while (result == -4)
+    {
+        if (redraw)
+        {
+            g_ui->fill(x, y, w, h, colBack);
+            bevel(x, y, w, h, colBack, true);
+            for (int i = 0; i < count; i++)
+            {
+                const bool on = i == hot && enabled[i];
+                if (on)
+                    g_ui->fill(x + 2, y + 2 + i * lineH, w - 4, lineH, colSelect);
+                drawLabelText(x + 10, y + 2 + i * lineH + 4, labels[i], on ? colTitleText : colText, size, enabled[i]);
+            }
+            g_ui->present();
+            redraw = false;
+        }
+        int px = -1, py = -1;
+        const bool isDown = g_ui->pointer != NULL && g_ui->pointer(&px, &py) != 0;
+        const bool in = px >= x && px < x + w && py >= y + 2 && py < y + 2 + count * lineH;
+        const int over = in ? (py - y - 2) / lineH : -1;
+        if (isDown && !wasDown)
+        {
+            if (!in)
+                result = popupCancelled; // a touch elsewhere
+            tracking = in;
+        }
+        if (isDown && tracking && over >= 0 && over != hot && enabled[over])
+        {
+            hot = over;
+            redraw = true;
+        }
+        if (!isDown && wasDown && tracking)
+        {
+            // lifted on a line
+            if (over >= 0 && enabled[over])
+                result = over;
+            tracking = false;
+        }
+        wasDown = isDown;
+        for (int n = 0; n < 8 && g_ui->key != NULL && result == -4; n++)
+        {
+            const int key = g_ui->key();
+            if (key == 0)
+                break;
+            if (key == SCRIPT_UI_KEY_DOWN || key == SCRIPT_UI_KEY_UP)
+            {
+                const int step = key == SCRIPT_UI_KEY_DOWN ? 1 : count - 1;
+                for (int k = 0; k < count; k++)
+                {
+                    hot = (hot + step) % count;
+                    if (enabled[hot])
+                        break;
+                }
+                redraw = true;
+            }
+            else if (key == SCRIPT_UI_KEY_ENTER || key == 13 || key == ' ')
+                result = enabled[hot] ? hot : popupCancelled;
+            else if (key == SCRIPT_UI_KEY_ESCAPE || key == SCRIPT_UI_KEY_TAB)
+                result = popupCancelled;
+            else if (sideways && key == SCRIPT_UI_KEY_LEFT)
+                result = popupLeft;
+            else if (sideways && key == SCRIPT_UI_KEY_RIGHT)
+                result = popupRight;
+        }
+        if (result == -4)
+            g_ui->wait(10);
+    }
+    ui.wasDown = false;
+    ui.captured = -1;
+    return result;
+}
+
+static void call(int i);
+
+// A menu of the bar, open: its lines, the one chosen called. The left and
+// right arrows go to the menu beside it.
+static void openMenu(int menu)
+{
+    int item = -1;
+    while (menu >= 0 && item < 0)
+    {
+        static char labels[12][SCRIPT_UI_TEXT];
+        bool enabled[12];
+        int items[12], count = 0;
+        for (int i = 0; i < ui.count && count < 12; i++)
+            if (ui.widgets[i].kind == uiMenuItemKind && ui.widgets[i].parent == menu && ui.widgets[i].visible)
+            {
+                snprintf(labels[count], sizeof(labels[count]), "%s", ui.widgets[i].text);
+                enabled[count] = ui.widgets[i].enabled;
+                items[count++] = i;
+            }
+        const Widget *m = &ui.widgets[menu];
+        drawWidget(menu, true);
+        const int chosen = popupList(m->x, m->y, m->w, m->h - 2, labels, enabled, count, 0, true);
+        drawWindow();
+        if (chosen >= 0)
+            item = items[chosen];
+        else if (chosen == popupLeft || chosen == popupRight)
+        {
+            // the menu before or after it in the bar, around
+            int next = menu;
+            for (int n = 0; n < ui.count; n++)
+            {
+                next = (next + (chosen == popupRight ? 1 : ui.count - 1)) % ui.count;
+                if (ui.widgets[next].kind == uiMenuKind && touchable(&ui.widgets[next]))
+                    break;
+            }
+            menu = next;
+            if (ui.focusShown)
+                ui.focus = menu;
+        }
+        else
+            menu = -1;
+    }
+    if (item >= 0)
+    {
+        // the application as it was, then the line's function
+        for (int i = 0; i < ui.count; i++)
+            if (ui.widgets[i].dirty && ui.widgets[i].kind != uiMenuItemKind)
+                drawWidget(i, false);
+        g_ui->present();
+        ui.drawn = false;
+        call(item);
+    }
+}
+
+// a dropdown list, open: its options; true if another one was chosen
+static bool openDropdown(int i)
+{
+    Widget *w = &ui.widgets[i];
+    static char labels[12][SCRIPT_UI_TEXT];
+    bool enabled[12];
+    int count = optionCount(w->text);
+    if (count > 12)
+        count = 12;
+    for (int n = 0; n < count; n++)
+    {
+        optionAt(w->text, n, labels[n], sizeof(labels[n]));
+        enabled[n] = true;
+    }
+    drawWidget(i, true);
+    const int chosen = popupList(w->x, w->y, w->w, w->h, labels, enabled, count, w->value, false);
+    drawWindow();
+    if (chosen < 0 || chosen == w->value)
+        return false;
+    w->value = chosen;
+    return true;
+}
+
 // pressed: a button's action, a checkbox toggled; a text box takes the
 // keyboard
 static void activate(int i)
@@ -421,6 +936,13 @@ static void activate(int i)
         setFocus(i);
         return;
     }
+    if (w->kind == uiMenuKind)
+    {
+        openMenu(i);
+        return;
+    }
+    if (w->kind == uiDropdownKind && !openDropdown(i))
+        return;
     if (w->kind == uiCheckboxKind)
         w->value = w->value != 0 ? 0 : 1;
     w->dirty = true;
@@ -495,6 +1017,13 @@ static int focusTowards(int dx, int dy)
 // pressed from the keyboard: shown pressed for a moment
 static void pressByKey(int i)
 {
+    // a menu's line by its key, a menu, a list: nothing to show pressed
+    if (ui.widgets[i].kind == uiMenuItemKind || ui.widgets[i].kind == uiMenuKind ||
+        ui.widgets[i].kind == uiDropdownKind)
+    {
+        activate(i);
+        return;
+    }
     drawWidget(i, true);
     g_ui->present();
     ui.drawn = false;
@@ -539,7 +1068,8 @@ static int handleKey(int key)
             return -1;
     }
     for (int i = 0; i < ui.count; i++)
-        if (ui.widgets[i].key == key && focusable(&ui.widgets[i]))
+        if (ui.widgets[i].key == key && (focusable(&ui.widgets[i]) ||
+                                         (ui.widgets[i].kind == uiMenuItemKind && ui.widgets[i].enabled)))
         {
             pressByKey(i);
             return i;
@@ -607,7 +1137,7 @@ static int handlePointer()
             // the finger comes down: on which widget
             ui.captured = -1;
             for (int i = ui.count - 1; i >= 0 && ui.captured < 0; i--)
-                if (focusable(&ui.widgets[i]) && inside(&ui.widgets[i], x, y))
+                if (touchable(&ui.widgets[i]) && inside(&ui.widgets[i], x, y))
                     ui.captured = i;
             if (ui.captured >= 0)
                 ui.widgets[ui.captured].dirty = true;
@@ -615,11 +1145,21 @@ static int handlePointer()
         else if (ui.captured >= 0 &&
                  inside(&ui.widgets[ui.captured], x, y) != inside(&ui.widgets[ui.captured], ui.lastX, ui.lastY))
             ui.widgets[ui.captured].dirty = true; // slid off it, or back
+        const bool moved = !ui.wasDown || x != ui.lastX || y != ui.lastY;
         ui.lastX = x;
         ui.lastY = y;
         ui.wasDown = true;
         if (ui.captured >= 0 && ui.widgets[ui.captured].kind == uiSliderKind)
             slideTo(ui.captured, x);
+        if (ui.captured >= 0 && ui.widgets[ui.captured].kind == uiCanvasKind && moved)
+        {
+            // on a picture: its function, with where the finger is in it
+            ui.widgets[ui.captured].dirty = false;
+            ui.pointerX = x - ui.widgets[ui.captured].x - 2;
+            ui.pointerY = y - ui.widgets[ui.captured].y - 2;
+            ui.pointerDown = 1;
+            call(ui.captured);
+        }
     }
     else if (ui.wasDown)
     {
@@ -627,7 +1167,14 @@ static int handlePointer()
         ui.wasDown = false;
         const int i = ui.captured;
         ui.captured = -1;
-        if (i >= 0)
+        if (i >= 0 && ui.widgets[i].kind == uiCanvasKind)
+        {
+            // lifted from a picture: its function once more
+            ui.pointerDown = 0;
+            call(i);
+            pressed = i;
+        }
+        else if (i >= 0)
         {
             ui.widgets[i].dirty = true;
             if (ui.widgets[i].kind != uiSliderKind && inside(&ui.widgets[i], ui.lastX, ui.lastY))
@@ -651,6 +1198,9 @@ void scriptUiBegin(const char *title, uint32_t handle)
     }
     if (g_ui->begin != NULL)
         g_ui->begin();
+    // the pictures of the application before
+    for (int i = 0; i < ui.canvasCount; i++)
+        free(ui.canvases[i].pixels);
     ui = Ui();
     ui.begun = true;
     ui.ex = (executable *)(uintptr_t)handle;
@@ -659,6 +1209,7 @@ void scriptUiBegin(const char *title, uint32_t handle)
         snprintf(ui.title, sizeof(ui.title), "%s", title);
         ui.top = textHeight(2) + 10;
     }
+    ui.barTop = ui.top;
     drawWindow();
 }
 
@@ -703,11 +1254,379 @@ int scriptUiTextBox(int x, int y, int w, int h, const char *text)
     return addWidget("uiTextBox", uiTextBoxKind, x, y, w, h, text);
 }
 
-// a widget's text: what was typed in a text box
+// a widget's text: what was typed in a text box, the option chosen in a
+// dropdown list
 const char *scriptUiText(int id)
 {
     Widget *w = widgetOf(id);
-    return w != NULL ? w->text : "";
+    if (w == NULL)
+        return "";
+    if (w->kind == uiDropdownKind)
+    {
+        static char chosen[SCRIPT_UI_TEXT];
+        optionAt(w->text, w->value, chosen, sizeof(chosen));
+        return chosen;
+    }
+    return w->text;
+}
+
+// ---- menus ----
+
+// A menu in the bar under the title: its number, for uiMenuItem(). The
+// bar appears with the first one.
+int scriptUiMenu(const char *title)
+{
+    if (!ready("uiMenu"))
+        return -1;
+    const int size = 2;
+    const int h = textHeight(size) + 10;
+    const int w = textWidth(title != NULL ? title : "", size) + 16;
+    const bool first = ui.barHeight == 0;
+    const int id = addWidget("uiMenu", uiMenuKind, ui.barNext, ui.barTop, w, h, title);
+    if (id < 0)
+        return -1;
+    ui.barNext += w + 4;
+    if (first)
+    {
+        ui.barHeight = h;
+        ui.top = ui.barTop + h;
+        drawWindow();
+    }
+    return id;
+}
+
+// a line of a menu: a widget like the others (uiOnPress(), uiKey(), its
+// text, enabled, visible), shown when the menu opens
+int scriptUiMenuItem(int menu, const char *text)
+{
+    Widget *m = widgetOf(menu);
+    if (m == NULL || m->kind != uiMenuKind)
+    {
+        printf("uiMenuItem: its first argument is a menu (uiMenu())\r\n");
+        return -1;
+    }
+    const int id = addWidget("uiMenuItem", uiMenuItemKind, 0, 0, 4, 4, text);
+    if (id >= 0)
+    {
+        ui.widgets[id].parent = (int16_t)menu;
+        ui.widgets[id].dirty = false;
+    }
+    return id;
+}
+
+// ---- dropdown lists ----
+
+// options: "Pen|Line|Rectangle" (up to 12). Its value is the number of the
+// one chosen, from 0; its function is called when another one is.
+int scriptUiDropdown(int x, int y, int w, int h, const char *options)
+{
+    return addWidget("uiDropdown", uiDropdownKind, x, y, w, h, options);
+}
+
+// ---- pictures ----
+
+// A picture the script draws in, white at first. Its pixels are kept (2
+// bytes each): -1 when there is no memory for them.
+int scriptUiCanvas(int x, int y, int w, int h)
+{
+    if (!ready("uiCanvas"))
+        return -1;
+    if (ui.canvasCount >= canvasMax || w < 8 || h < 8)
+    {
+        printf("uiCanvas: %d pictures already, or too small\r\n", canvasMax);
+        return -1;
+    }
+    Canvas *c = &ui.canvases[ui.canvasCount];
+    *c = Canvas();
+    c->w = w - 4;
+    c->h = h - 4;
+    c->pixels = (uint16_t *)malloc((size_t)c->w * c->h * sizeof(uint16_t));
+    if (c->pixels == NULL)
+    {
+        printf("uiCanvas: no memory for %d x %d pixels\r\n", c->w, c->h);
+        return -1;
+    }
+    memset(c->pixels, 0xFF, (size_t)c->w * c->h * sizeof(uint16_t));
+    const int id = addWidget("uiCanvas", uiCanvasKind, x, y, w, h, "");
+    if (id < 0)
+    {
+        free(c->pixels);
+        c->pixels = NULL;
+        return -1;
+    }
+    ui.widgets[id].value = ui.canvasCount++;
+    return id;
+}
+
+static Canvas *canvasFor(int id)
+{
+    Widget *w = widgetOf(id);
+    return w != NULL ? canvasOf(w) : NULL;
+}
+
+// the colour (0xRRGGBB) and the thickness the shapes are drawn with
+void scriptUiPen(int color, int size)
+{
+    ui.pen = to565((uint32_t)color);
+    ui.penSize = size < 1 ? 1 : size > 64 ? 64 : size;
+}
+
+// A shape between two corners of the picture, in its pixels:
+// SCRIPT_UI_LINE (1), _RECTANGLE (2), _ELLIPSE (3), _FILLED_RECTANGLE (4),
+// _FILLED_ELLIPSE (5).
+void scriptUiDraw(int id, int shape, int x0, int y0, int x1, int y1)
+{
+    Canvas *c = canvasFor(id);
+    if (c == NULL)
+        return;
+    if (c->preview)
+    {
+        c->preview = false;
+        c->previewChanged = true;
+    }
+    const Target picture = {c, false, 0, 0};
+    drawShape(&picture, shape, x0, y0, x1, y1, ui.pen, ui.penSize);
+}
+
+// The same shape shown over the picture, not in it: while it is being
+// placed. The next uiPreview() replaces it; uiDraw() or uiPreview() with
+// shape 0 removes it.
+void scriptUiPreview(int id, int shape, int x0, int y0, int x1, int y1)
+{
+    Canvas *c = canvasFor(id);
+    if (c == NULL)
+        return;
+    c->preview = shape != 0;
+    c->previewChanged = true;
+    c->shape = shape;
+    c->px0 = x0;
+    c->py0 = y0;
+    c->px1 = x1;
+    c->py1 = y1;
+    c->previewColor = ui.pen;
+    c->previewSize = ui.penSize;
+}
+
+// the whole picture one colour (0xRRGGBB)
+void scriptUiCanvasClear(int id, int color)
+{
+    Canvas *c = canvasFor(id);
+    if (c == NULL)
+        return;
+    c->preview = false;
+    const Target picture = {c, false, 0, 0};
+    put(&picture, 0, 0, c->w, c->h, to565((uint32_t)color));
+}
+
+// where the finger is in the picture whose function is called, and
+// whether it is still down (0: it was just lifted)
+int scriptUiPointerX() { return ui.pointerX; }
+int scriptUiPointerY() { return ui.pointerY; }
+int scriptUiPointerDown() { return ui.pointerDown; }
+
+// the file's name: ".lsp" added to a name without an extension
+static void pictureName(const char *name, char *out, size_t size)
+{
+    snprintf(out, size, strchr(name, '.') != NULL ? "%s" : "%s.lsp", name);
+}
+
+// A picture in a file and back, through the port's saveFile() and
+// loadFile(): "LSP1", its width and height, then runs of one colour (a
+// count and an RGB565 colour, 16 bits each, low byte first). 0, or -1.
+int scriptUiCanvasSave(int id, const char *given)
+{
+    Canvas *c = canvasFor(id);
+    if (c == NULL || given == NULL || given[0] == 0 || g_ui->saveFile == NULL)
+        return -1;
+    char name[SCRIPT_UI_TEXT + 8];
+    pictureName(given, name, sizeof(name));
+    const size_t total = (size_t)c->w * c->h;
+    size_t runs = 0;
+    for (size_t i = 0; i < total;)
+    {
+        size_t n = 1;
+        while (i + n < total && n < 65535 && c->pixels[i + n] == c->pixels[i])
+            n++;
+        runs++;
+        i += n;
+    }
+    const size_t size = 8 + runs * 4;
+    uint8_t *data = (uint8_t *)malloc(size);
+    if (data == NULL)
+        return -1;
+    memcpy(data, "LSP1", 4);
+    data[4] = (uint8_t)c->w;
+    data[5] = (uint8_t)(c->w >> 8);
+    data[6] = (uint8_t)c->h;
+    data[7] = (uint8_t)(c->h >> 8);
+    uint8_t *out = data + 8;
+    for (size_t i = 0; i < total;)
+    {
+        size_t n = 1;
+        while (i + n < total && n < 65535 && c->pixels[i + n] == c->pixels[i])
+            n++;
+        *out++ = (uint8_t)n;
+        *out++ = (uint8_t)(n >> 8);
+        *out++ = (uint8_t)c->pixels[i];
+        *out++ = (uint8_t)(c->pixels[i] >> 8);
+        i += n;
+    }
+    const int result = g_ui->saveFile(name, data, (int)size);
+    free(data);
+    return result == 0 ? 0 : -1;
+}
+
+int scriptUiCanvasLoad(int id, const char *given)
+{
+    Canvas *c = canvasFor(id);
+    if (c == NULL || given == NULL || given[0] == 0 || g_ui->loadFile == NULL)
+        return -1;
+    char name[SCRIPT_UI_TEXT + 8];
+    pictureName(given, name, sizeof(name));
+    // room for a picture of this size at its worst, or what there is
+    size_t max = 8 + (size_t)c->w * c->h * 4;
+    uint8_t *data = (uint8_t *)malloc(max);
+    while (data == NULL && max > 4096)
+    {
+        max /= 2;
+        data = (uint8_t *)malloc(max);
+    }
+    if (data == NULL)
+        return -1;
+    const int size = g_ui->loadFile(name, data, (int)max);
+    if (size < 8 || memcmp(data, "LSP1", 4) != 0 || (size - 8) % 4 != 0)
+    {
+        free(data);
+        return -1;
+    }
+    const int w = data[4] | data[5] << 8, h = data[6] | data[7] << 8;
+    // its pixels in order, those that fall in this picture kept
+    c->preview = false;
+    const Target picture = {c, false, 0, 0};
+    put(&picture, 0, 0, c->w, c->h, 0xFFFF);
+    size_t at = 0;
+    const size_t total = (size_t)w * h;
+    for (const uint8_t *run = data + 8; run + 4 <= data + size && at < total; run += 4)
+    {
+        size_t n = run[0] | run[1] << 8;
+        const uint16_t color = (uint16_t)(run[2] | run[3] << 8);
+        for (; n > 0 && at < total; n--, at++)
+        {
+            const int x = (int)(at % w), y = (int)(at / w);
+            if (x < c->w && y < c->h)
+                c->pixels[(size_t)y * c->w + x] = color;
+        }
+    }
+    free(data);
+    return 0;
+}
+
+// ---- a line of text asked for ----
+//
+// A window over the application with a text, a field to type in and the
+// buttons OK and Cancel: Enter is OK, Escape Cancel. What was typed, or ""
+// when cancelled.
+const char *scriptUiInput(const char *title, const char *label, const char *initial)
+{
+    static char typed[SCRIPT_UI_TEXT];
+    typed[0] = 0;
+    if (!ready("uiInput"))
+        return typed;
+    snprintf(typed, sizeof(typed), "%s", initial != NULL ? initial : "");
+    if (title == NULL)
+        title = "";
+    if (label == NULL)
+        label = "";
+    const int W = g_ui->width(), H = g_ui->height();
+    const int size = W >= 400 ? 2 : 1;
+    const int buttonW = W >= 400 ? 96 : 64, buttonH = W >= 400 ? 36 : 26, gap = 10;
+    const int titleH = textHeight(size) + 8, fieldH = textHeight(size) + 12;
+    int boxW = W >= 400 ? 360 : W - 8;
+    if (boxW > W - 8)
+        boxW = W - 8;
+    const int boxH = 4 + titleH + 12 + textHeight(size) + 8 + fieldH + 14 + buttonH + 14;
+    const int bx = (W - boxW) / 2, by = (H - boxH) / 2 > 0 ? (H - boxH) / 2 : 0;
+    const int fieldY = by + 4 + titleH + 12 + textHeight(size) + 8;
+    const int buttonsY = fieldY + fieldH + 14;
+    const int buttonsX = bx + (boxW - (2 * buttonW + gap)) / 2;
+    static const char *const labels[2] = {"OK", "Cancel"};
+
+    int result = -1, captured = -1, down = -1, ticks = 0;
+    bool wasDown = true, redraw = true;
+    while (result < 0)
+    {
+        if (redraw || ticks % 40 == 0)
+        {
+            g_ui->fill(bx, by, boxW, boxH, colBack);
+            bevel(bx, by, boxW, boxH, colBack, true);
+            g_ui->fill(bx + 3, by + 3, boxW - 6, titleH, colTitle);
+            drawText(bx + 8, by + 7, title, colTitleText, size);
+            drawText(bx + 9, by + 7, title, colTitleText, size);
+            drawText(bx + 16, by + 4 + titleH + 12, label, colText, size);
+            g_ui->fill(bx + 16, fieldY, boxW - 32, fieldH, colField);
+            bevel(bx + 16, fieldY, boxW - 32, fieldH, colField, false);
+            const char *shown = typed;
+            while (*shown != 0 && textWidth(shown, size) > boxW - 32 - 12 - 2 * size)
+                shown++;
+            drawText(bx + 22, fieldY + 6, shown, colText, size);
+            if ((ticks / 40) % 2 == 0)
+                g_ui->fill(bx + 22 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 5, 2,
+                           textHeight(size), colText);
+            for (int i = 0; i < 2; i++)
+                drawButtonFace(buttonsX + i * (buttonW + gap), buttonsY, buttonW, buttonH, labels[i], down == i,
+                               false, true, colBack, -1, -1);
+            g_ui->present();
+            redraw = false;
+        }
+        ticks++;
+        int x = -1, y = -1;
+        const bool isDown = g_ui->pointer != NULL && g_ui->pointer(&x, &y) != 0;
+        int over = -1;
+        for (int i = 0; i < 2; i++)
+            if (x >= buttonsX + i * (buttonW + gap) && x < buttonsX + i * (buttonW + gap) + buttonW &&
+                y >= buttonsY && y < buttonsY + buttonH)
+                over = i;
+        if (isDown && !wasDown)
+            captured = over;
+        const int shownDown = isDown && captured >= 0 && over == captured ? captured : -1;
+        if (!isDown && wasDown && captured >= 0 && down == captured)
+            result = captured;
+        if (!isDown)
+            captured = -1;
+        if (shownDown != down)
+        {
+            down = shownDown;
+            redraw = true;
+        }
+        wasDown = isDown;
+        for (int n = 0; n < 8 && g_ui->key != NULL && result < 0; n++)
+        {
+            const int key = g_ui->key();
+            if (key == 0)
+                break;
+            const size_t len = strlen(typed);
+            if (key >= 32 && key < 127 && len + 1 < sizeof(typed))
+            {
+                typed[len] = (char)key;
+                typed[len + 1] = 0;
+            }
+            else if ((key == 8 || key == 127) && len > 0)
+                typed[len - 1] = 0;
+            else if (key == SCRIPT_UI_KEY_ENTER || key == 13)
+                result = 0;
+            else if (key == SCRIPT_UI_KEY_ESCAPE)
+                result = 1;
+            redraw = true;
+        }
+        if (result < 0)
+            g_ui->wait(10);
+    }
+    if (result != 0)
+        typed[0] = 0;
+    ui.wasDown = false;
+    ui.captured = -1;
+    drawWindow();
+    return typed;
 }
 
 int scriptUiSlider(int x, int y, int w, int h, int min, int max)
@@ -792,6 +1711,10 @@ void scriptUiSetValue(int id, int value)
         value = value != 0 ? 1 : 0;
     else if (w->kind == uiSliderKind)
         value = value < w->min ? w->min : value > w->max ? w->max : value;
+    else if (w->kind == uiDropdownKind)
+        value = value < 0 || value >= optionCount(w->text) ? 0 : value;
+    else if (w->kind == uiCanvasKind)
+        return; // which picture it is: not the script's to change
     if (value != w->value)
     {
         w->value = value;
@@ -857,7 +1780,7 @@ void scriptUiSet(int id, int property, int value)
     // the keyboard's frame leaves a widget that can no longer have it
     if (ui.focus == id && !focusable(w))
         ui.focus = -1;
-    if (ui.captured == id && !focusable(w))
+    if (ui.captured == id && !touchable(w))
         ui.captured = -1;
     w->dirty = true;
 }
@@ -1114,6 +2037,20 @@ void registerUiBuiltins()
         {"int", "uiTextBox", "int,int,int,int,char*", (void *)scriptUiTextBox},
         {"char *", "uiText", "int", (void *)scriptUiText},
         {"int", "uiMessage", "char*,char*,char*", (void *)scriptUiMessage},
+        {"char *", "uiInput", "char*,char*,char*", (void *)scriptUiInput},
+        {"int", "uiMenu", "char*", (void *)scriptUiMenu},
+        {"int", "uiMenuItem", "int,char*", (void *)scriptUiMenuItem},
+        {"int", "uiDropdown", "int,int,int,int,char*", (void *)scriptUiDropdown},
+        {"int", "uiCanvas", "int,int,int,int", (void *)scriptUiCanvas},
+        {"void", "uiPen", "int,int", (void *)scriptUiPen},
+        {"void", "uiDraw", "int,int,int,int,int,int", (void *)scriptUiDraw},
+        {"void", "uiPreview", "int,int,int,int,int,int", (void *)scriptUiPreview},
+        {"void", "uiCanvasClear", "int,int", (void *)scriptUiCanvasClear},
+        {"int", "uiCanvasSave", "int,char*", (void *)scriptUiCanvasSave},
+        {"int", "uiCanvasLoad", "int,char*", (void *)scriptUiCanvasLoad},
+        {"int", "uiPointerX", NULL, (void *)scriptUiPointerX},
+        {"int", "uiPointerY", NULL, (void *)scriptUiPointerY},
+        {"int", "uiPointerDown", NULL, (void *)scriptUiPointerDown},
         {"void", "uiOnPress", "int,char*", (void *)scriptUiOnPress},
         {"void", "uiKey", "int,int", (void *)scriptUiKey},
         {"void", "uiSetText", "int,char*", (void *)scriptUiSetText},

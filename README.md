@@ -2318,7 +2318,7 @@ Examples: [NetHttpPing](examples/NetHttpPing) (HTTP, HTTPS and ping), [NetTelnet
 
 # Applications with buttons
 
-Buttons, labels, text boxes, checkboxes, sliders and message boxes that the host draws and runs, with the look of a classic Windows application, their actions functions of the script. **[The tutorial](docs/ui_tutorial.md)** builds seven small applications step by step, each a script of its own in [docs/ui](docs/ui). Optional: a sketch asks for it with a `#define` before the header, and gives its screen and input (`scriptSetUiPort()`):
+Buttons, labels, text boxes, checkboxes, sliders, dropdown lists, menus, message boxes and pictures to draw in, that the host draws and runs with the look of a classic Windows application, their actions functions of the script. **[The tutorial](docs/ui_tutorial.md)** builds eight small applications step by step, up to a calculator and a paint application, each a script of its own in [docs/ui](docs/ui). Optional: a sketch asks for it with a `#define` before the header, and gives its screen and input (`scriptSetUiPort()`):
 
 ```cpp
 #define USE_SCRIPT_UI            // before the include: the ui... functions for scripts
@@ -2360,7 +2360,13 @@ int main()
 |`int uiLabel(int x, int y, int w, int h, char *text)`|a text|
 |`int uiCheckbox(int x, int y, int w, int h, char *text)`|a box to tick: `uiValue()` 0 or 1|
 |`int uiSlider(int x, int y, int w, int h, int min, int max)`|a slider: `uiValue()` from min to max|
-|`int uiTextBox(int x, int y, int w, int h, char *text)`|a line to type in (63 characters): `uiText()`, or its `text` property, is what was typed|
+|`int uiTextBox(int x, int y, int w, int h, char *text)`|a line to type in (95 characters): `uiText()`, or its `text` property, is what was typed|
+|`int uiDropdown(int x, int y, int w, int h, char *options)`|a list of options (`"Pen\|Line\|Box"`, 12 at most): `uiValue()` is the number of the one chosen, `uiText()` that option|
+|`int uiMenu(char *title)`, `int uiMenuItem(int menu, char *text)`|a menu in the bar under the title, and a line of it: a widget like a button (`uiOnPress()`, `uiKey()`, the properties)|
+|`int uiCanvas(int x, int y, int w, int h)`|a picture the script draws in (2 bytes a pixel; -1 without the memory). Its function is called while a finger moves on it and when it lifts: `uiPointerX()`, `uiPointerY()`, `uiPointerDown()`|
+|`void uiPen(int colour, int size)`, `void uiDraw(int canvas, int shape, int x0, int y0, int x1, int y1)`, `uiPreview(...)`|a shape in the picture: 1 line, 2 rectangle, 3 ellipse, 4 and 5 the filled ones; `uiPreview()` shows it over the picture while it is placed|
+|`void uiCanvasClear(int canvas, int colour)`, `int uiCanvasSave(int canvas, char *name)`, `int uiCanvasLoad(int canvas, char *name)`|the picture erased, written to a file and read back (0, or -1)|
+|`char *uiInput(char *title, char *label, char *initial)`|a window with a line to type in, OK and Cancel; the text, empty when cancelled|
 |`int uiMessage(char *title, char *text, char *buttons)`|a window over the application with up to three buttons (`"Yes\|No"`; `"OK"` for `""`); waits, and returns the number of the one pressed, from 0|
 |`void uiOnPress(int widget, f)`|`f`, a function of the script, `void f(int widget)`: called when the button is pressed, the checkbox toggled, the slider moved, Enter typed in the text box|
 |`void uiKey(int widget, int key)`|a key that presses it|
@@ -2375,7 +2381,7 @@ int main()
 - **`f` is the function's name**, as for `startTask()`: checked at compile time, a compile error if the script has no `void f(int)` of that name. One function can serve several widgets: it gets the widget's number.
 - **Only what changed is redrawn.** The text takes the largest of three sizes that fits its widget.
 - **Without functions:** `if (uiUpdate() == plus) count++;` in the script's own loop does the same as `uiOnPress()`.
-- One application at a time; `uiBegin()` starts anew. At most 32 widgets, texts of 63 characters.
+- One application at a time; `uiBegin()` starts anew. At most 48 widgets (a menu and each of its lines is one), texts of 95 characters, 2 pictures.
 
 **Properties**, as in Visual Basic, on the `int` that holds a widget's number:
 
@@ -2404,7 +2410,7 @@ keys[i].backColor = 0x8A5A00;     // an element of an array of widgets
 
 A property is read (`plus.x + plus.width`) and assigned (`=`), on a variable or an array element of type `int`; a structure's own members keep their meaning. The parser turns `w.backColor = c;` into a call, so it costs what `uiSetText()` costs. A host adds properties of its own with `addProperty()` ([runtime_functions.h](src/runtime_functions.h)).
 
-**The sketch's side** is a `ScriptUiPort` ([script_ui.h](src/script_ui.h)): `width()`, `height()`, `fill(x, y, w, h, rgb)`, `present()`, `pointer(&x, &y)` (1 while a finger is down), `key()` (the next key, 0 for none; 128 to 131 for up, down, left, right) and `wait(ms)`. The texts are drawn with `fill()` in a built-in 5x7 font, unless the port has a `text()` of its own. The same calls exist in C++ (`scriptUiButton()`...), which `test/host/ui_preview.cpp` uses to draw the tutorial's applications into pictures on a computer (`make ui_preview`): the pictures here and in the tutorial.
+**The sketch's side** is a `ScriptUiPort` ([script_ui.h](src/script_ui.h)): `width()`, `height()`, `fill(x, y, w, h, rgb)`, `present()`, `pointer(&x, &y)` (1 while a finger is down), `key()` (the next key, 0 for none; 128 to 131 for up, down, left, right) and `wait(ms)`. Optional: `blit()` to show a picture's pixels at once, `saveFile()` and `loadFile()` for `uiCanvasSave()` and `uiCanvasLoad()`. The texts are drawn with `fill()` in a built-in 5x7 font, unless the port has a `text()` of its own. The same calls exist in C++ (`scriptUiButton()`...), which `test/host/ui_preview.cpp` uses to draw the tutorial's applications into pictures on a computer (`make ui_preview`): the pictures here and in the tutorial.
 
 # Interrupts
 

@@ -4897,6 +4897,23 @@ static void runUiTest()
             noError, "uiSetFloat", false,
         },
         {
+            "ui: menus, dropdown lists, a picture, a name asked for",
+            "int canvas; int shape;\n"
+            "void onCanvas(int id){ if (uiPointerDown() == 1) uiPreview(canvas, shape.value, 0, 0, uiPointerX(), uiPointerY());\n"
+            "  else uiDraw(canvas, shape.value, 0, 0, uiPointerX(), uiPointerY()); }\n"
+            "void onSave(int id){ char *name = uiInput(\"Save\", \"File name:\", \"drawing\");\n"
+            "  if (name[0] != 0 && uiCanvasSave(canvas, name) != 0) uiMessage(\"Save\", shape.text, \"OK\"); }\n"
+            "void onOpen(int id){ if (uiCanvasLoad(canvas, \"drawing\") != 0) uiCanvasClear(canvas, 0xFFFFFF); }\n"
+            "void onQuit(int id){ uiQuit(); }\n"
+            "int main(){ uiBegin(\"Paint\"); int file = uiMenu(\"File\");\n"
+            "  int open = uiMenuItem(file, \"Open...\"); int save = uiMenuItem(file, \"Save...\"); int quit = uiMenuItem(file, \"Quit\");\n"
+            "  uiOnPress(open, onOpen); uiOnPress(save, onSave); uiOnPress(quit, onQuit); uiKey(quit, 'q'); save.enabled = 0;\n"
+            "  shape = uiDropdown(6, 56, 160, 30, \"Pen|Line|Box\"); shape.value = 1;\n"
+            "  canvas = uiCanvas(6, 92, uiWidth() - 12, 200); uiOnPress(canvas, onCanvas); uiPen(0xFF0000, 4);\n"
+            "  uiRun(); return 0; }",
+            noError, "uiDropdown", false,
+        },
+        {
             "ui: a number has no other member",
             "int main(){ uiBegin(\"a\"); int b = uiButton(0, 0, 10, 10, \"ok\"); int t = b.nothing; return t; }",
             memberdoesnotexist, NULL, false,

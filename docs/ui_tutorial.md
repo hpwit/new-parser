@@ -1,6 +1,6 @@
 # Applications with buttons: a tutorial
 
-This tutorial builds small applications in ESPLiveScript, one step at a time: a button, a message, a text box, a counter, options, colours, and finally a calculator. Each step is a complete script of its own in [docs/ui](ui), and each one adds one idea to the step before.
+This tutorial builds small applications in ESPLiveScript, one step at a time: a button, a message, a text box, a counter, options, colours, a calculator, and finally a paint application with menus and dropdown lists. Each step is a complete script of its own in [docs/ui](ui), and each one adds one idea to the step before.
 
 You need to know how to write and run a script. You don't need to know anything about drawing: the widgets draw themselves, and they work with a touch screen, a keyboard, or both.
 
@@ -13,7 +13,8 @@ You need to know how to write and run a script. You don't need to know anything 
 5. [A checkbox and a slider](#5-a-checkbox-and-a-slider)
 6. [Colours and other properties](#6-colours-and-other-properties)
 7. [A calculator](#7-a-calculator)
-8. [Reference](#reference)
+8. [A paint application: menus, lists, a picture](#8-a-paint-application-menus-lists-a-picture)
+9. [Reference](#reference)
 
 ## Before you start
 
@@ -151,7 +152,7 @@ int main()
 
 ![The message shows what was typed](ui/3_textbox_message.png)
 
-A text box holds one line of up to 63 characters, typed on a keyboard. There is no on-screen keyboard yet.
+A text box holds one line of up to 95 characters, typed on a keyboard. There is no on-screen keyboard yet.
 
 ## 4. A counter
 
@@ -355,6 +356,156 @@ Three more things to notice in the script:
 
 The sine comes from `sin()`, a function of the host (LiveScript has it). The square root is computed in the script, in `root()`.
 
+## 8. A paint application: menus, lists, a picture
+
+[8_paint.sc](ui/8_paint.sc)
+
+![A drawing, with an oval being placed](ui/8_paint_drawing.png)
+
+The paint application has no buttons at all. Its commands are in **menus**, its choices in **dropdown lists**, and the rest of the window is a **picture** to draw in with a finger.
+
+### Menus
+
+```c
+   int file = uiMenu("File");
+   int fileNew = uiMenuItem(file, "New");
+   int fileOpen = uiMenuItem(file, "Open...");
+   int fileSave = uiMenuItem(file, "Save...");
+   int fileQuit = uiMenuItem(file, "Quit");
+   int help = uiMenu("Help");
+   int about = uiMenuItem(help, "About...");
+   uiOnPress(fileNew, onNew);
+   uiOnPress(fileQuit, onQuit);
+   uiKey(fileQuit, 'q');
+```
+
+![The File menu open](ui/8_paint_menu.png)
+
+- **`uiMenu("File")`** adds a menu to the bar under the title. The bar appears with the first menu. Create the menus first: they take the 26 pixels under the title bar, so the other widgets start lower: at `y = 56` here.
+- **`uiMenuItem(file, "New")`** adds a line to a menu. A line is a widget like a button: it has a function (`uiOnPress()`), can have a key (`uiKey()`), and has the same properties. `fileSave.enabled = 0;` greys a line, `fileSave.text = "Save again";` renames it.
+- **Opening a menu:** touch its title, then a line. From the keyboard, move the dotted frame to the title and press Enter; the up and down arrows choose a line, the left and right arrows go to the next menu, Enter picks, and Escape closes.
+
+### Dropdown lists
+
+```c
+   shape = uiDropdown(6, top, 160, 30, "Pen|Line|Box|Oval|Full box|Full oval");
+   size = uiDropdown(172, top, 110, 30, "1 px|2 px|4 px|8 px|12 px");
+   colour = uiDropdown(288, top, w - 294, 30, "Black|Red|Green|Blue|Yellow|Orange|Purple|White");
+   size.value = 1;
+   uiOnPress(size, onPen);
+   uiOnPress(colour, onPen);
+```
+
+![The list of shapes open](ui/8_paint_list.png)
+
+- **`uiDropdown(x, y, w, h, options)`** shows one option and opens a list of all of them when pressed. The options are one text, separated by `|`.
+- **Its `value`** is the number of the option chosen, starting at 0. `size.value = 1;` chooses "2 px". Its `text` is the option itself.
+- **Its function** is called when another option is chosen. Here both lists call `onPen()`, which turns the two choices into a colour and a thickness:
+
+```c
+void setPen()
+{
+   int c = 0x000000;                   // Black
+   int k = colour.value;
+   if (k == 1)
+      c = 0xD32F2F;                    // Red
+   ...
+   uiPen(c, s);
+}
+```
+
+### A picture to draw in
+
+```c
+   canvas = uiCanvas(6, top + 36, w - 12, h - top - 42);
+   uiOnPress(canvas, onCanvas);
+```
+
+- **`uiCanvas(x, y, w, h)`** is a white picture. The library keeps its pixels, so it comes back by itself after a menu or a message was shown over it. It returns -1 if there is not enough memory (2 bytes a pixel: about 200 KB here).
+- **`uiPen(colour, size)`** sets what the next shapes are drawn with.
+- **`uiDraw(canvas, shape, x0, y0, x1, y1)`** draws a shape between two corners, in the picture's own pixels (0, 0 is its top left corner):
+
+| Shape | |
+|---|---|
+| 1 | a line |
+| 2 | a rectangle |
+| 3 | an ellipse |
+| 4 | a filled rectangle |
+| 5 | a filled ellipse |
+
+**The picture's function is called while a finger moves on it, and once more when it lifts.** Three functions say where it is:
+
+```c
+void onCanvas(int id)
+{
+   int x = uiPointerX();           // where the finger is, in the picture
+   int y = uiPointerY();
+   int tool = shape.value;         // 0 the pen, then uiDraw()'s shapes 1 to 5
+   if (uiPointerDown() == 1)
+   {
+      if (drawing == 0)
+      {
+         drawing = 1;              // it just came down: remember where
+         startX = x;
+         startY = y;
+         lastX = x;
+         lastY = y;
+      }
+      if (tool == 0)
+      {
+         uiDraw(canvas, 1, lastX, lastY, x, y);   // the pen: a line from where it was
+         lastX = x;
+         lastY = y;
+      }
+      else
+         uiPreview(canvas, tool, startX, startY, x, y);   // shown, not drawn yet
+   }
+   else
+   {
+      if (tool != 0)
+         uiDraw(canvas, tool, startX, startY, x, y);      // lifted: drawn
+      drawing = 0;
+      changed = 1;
+   }
+}
+```
+
+- **The list's options are in the order of the shapes**, so `shape.value` is directly the shape to draw; 0, the pen, draws short lines that follow the finger.
+- **`uiPreview()`** shows a shape over the picture without drawing it in: while the finger moves, the box or the oval follows it, and only `uiDraw()` at the end puts it in the picture.
+
+### Saving and opening a drawing
+
+```c
+void onSave(int id)
+{
+   char *name = uiInput("Save", "File name:", "drawing");
+   if (name[0] == 0)
+      return;                          // cancelled
+   if (uiCanvasSave(canvas, name) == 0)
+   {
+      changed = 0;
+      uiMessage("Save", "The drawing is saved.", "OK");
+   }
+   else
+      uiMessage("Save", "The file could not be written.", "OK");
+}
+```
+
+![The name of the file asked for](ui/8_paint_save.png)
+
+- **`uiInput(title, label, initial)`** opens a window with a line to type in and the buttons OK and Cancel. It returns what was typed, or an empty text when cancelled. Without a keyboard, OK keeps the name proposed.
+- **`uiCanvasSave(canvas, name)`** and **`uiCanvasLoad(canvas, name)`** write and read the picture in a file next to the script, named `drawing.lsp` here (`.lsp` is added to a name without an extension). They return 0, or -1 when it failed.
+- **The script remembers whether the drawing changed** (`changed`), to ask before erasing it in New, Open and Quit:
+
+```c
+void onQuit(int id)
+{
+   if (changed == 1 && uiMessage("Quit", "Leave without saving?", "Yes|No") != 0)
+      return;
+   uiQuit();
+}
+```
+
 ## Reference
 
 **The application**
@@ -376,6 +527,10 @@ The sine comes from `sin()`, a function of the host (LiveScript has it). The squ
 | `uiTextBox(x, y, w, h, char *text)` | a line to type in |
 | `uiCheckbox(x, y, w, h, char *text)` | a box to tick |
 | `uiSlider(x, y, w, h, int min, int max)` | a knob to drag |
+| `uiDropdown(x, y, w, h, char *options)` | a list of options (`"A\|B\|C"`, 12 at most) to choose one from; its `value` is the number of the one chosen |
+| `uiMenu(char *title)` | a menu in the bar under the title |
+| `uiMenuItem(menu, char *text)` | a line of a menu |
+| `uiCanvas(x, y, w, h)` | a picture to draw in |
 
 **Actions**
 
@@ -383,6 +538,7 @@ The sine comes from `sin()`, a function of the host (LiveScript has it). The squ
 |---|---|
 | `uiOnPress(widget, f)` | `f`, a `void f(int id)` of the script: called when a button is pressed, a checkbox ticked or unticked, a slider moved, or Enter typed in a text box |
 | `uiKey(widget, key)` | a key of the keyboard that presses the widget |
+| `char *uiInput(char *title, char *label, char *initial)` | a window with a line to type in, OK and Cancel; returns the text, empty when cancelled |
 | `int uiMessage(char *title, char *text, char *buttons)` | a window over the application; `buttons` is `"OK"`, `"Yes\|No"`... (up to three); returns the number of the one pressed, from 0 |
 
 **Texts and values**, besides the properties above
@@ -394,6 +550,17 @@ The sine comes from `sin()`, a function of the host (LiveScript has it). The squ
 | `char *uiText(widget)` | its text (the same as `widget.text`) |
 | `int uiValue(widget)`, `uiSetValue(widget, int v)` | its value (the same as `widget.value`) |
 
+**Pictures**
+
+| | |
+|---|---|
+| `uiPen(int colour, int size)` | the colour (0xRRGGBB) and thickness of the next shapes |
+| `uiDraw(canvas, shape, x0, y0, x1, y1)` | a shape in the picture: 1 line, 2 rectangle, 3 ellipse, 4 filled rectangle, 5 filled ellipse |
+| `uiPreview(canvas, shape, x0, y0, x1, y1)` | the same shape shown over the picture, until the next `uiPreview()` or `uiDraw()` |
+| `uiCanvasClear(canvas, int colour)` | the whole picture one colour |
+| `int uiCanvasSave(canvas, char *name)`, `int uiCanvasLoad(canvas, char *name)` | the picture to a file and back; 0, or -1 |
+| `int uiPointerX()`, `int uiPointerY()`, `int uiPointerDown()` | in a picture's function: where the finger is in it, and 1 while it is down |
+
 **The keyboard**
 
 | Key | What it does |
@@ -404,5 +571,6 @@ The sine comes from `sin()`, a function of the host (LiveScript has it). The squ
 | A widget's own key (`uiKey()`) | presses it |
 | In a text box | typing writes, backspace deletes, Enter calls its function |
 | In a message | arrows or Tab choose a button, Enter presses it, Escape presses the last one |
+| In a menu or a list | up and down choose a line, Enter picks it, Escape closes; in a menu, left and right go to the next menu |
 
-**Limits.** 32 widgets in an application. A text of up to 63 characters. One application at a time: `uiBegin()` starts a new one. A message's text is cut into at most 6 lines.
+**Limits.** 48 widgets in an application; a menu and each of its lines count as one. A text of up to 95 characters, which is also the room for a dropdown list's options (12 at most). Two pictures. A menu shows up to 12 lines. One application at a time: `uiBegin()` starts a new one. A message's text is cut into at most 6 lines.

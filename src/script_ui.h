@@ -58,14 +58,35 @@
 // Colours are 0xRRGGBB; -1 gives the application's back. On an element of
 // an array too: keys[i].backColor = 0x303030;
 //
+// Menus: int file = uiMenu("File"); adds a menu to the bar under the title,
+// int quit = uiMenuItem(file, "Quit"); a line to it, a widget like the
+// others (uiOnPress(quit, onQuit); uiKey(quit, 'q'); quit.enabled = 0;).
+// A menu opens at a touch or, with the frame on it, Enter; the arrows
+// choose a line and go from menu to menu, Escape closes it.
+//
+// uiDropdown(x, y, w, h, "Pen|Line|Rectangle") is a list that opens to
+// choose one of its options (up to 12): its value is the number of the one
+// chosen, from 0, uiText() that option; its function is called when
+// another one is chosen.
+//
+// uiCanvas(x, y, w, h) is a picture the script draws in: uiPen(colour,
+// size) then uiDraw(canvas, shape, x0, y0, x1, y1) with SCRIPT_UI_LINE (1),
+// _RECTANGLE (2), _ELLIPSE (3), _FILLED_RECTANGLE (4), _FILLED_ELLIPSE (5),
+// in the picture's own pixels. uiPreview() shows a shape over the picture
+// while it is being placed. Its function is called while a finger moves on
+// it and once when it lifts: uiPointerX(), uiPointerY(), uiPointerDown().
+// uiCanvasClear(), uiCanvasSave(canvas, "name") and uiCanvasLoad() (0, or
+// -1). uiInput("Save", "File name:", "drawing") asks for a line of text.
+//
 // One application at a time (the screen is one): uiBegin() starts anew.
-// At most SCRIPT_UI_MAX widgets, texts of SCRIPT_UI_TEXT - 1 characters.
+// At most SCRIPT_UI_MAX widgets (a menu and each of its lines is one),
+// texts of SCRIPT_UI_TEXT - 1 characters.
 
 #include <stddef.h>
 #include <stdint.h>
 
-#define SCRIPT_UI_MAX 32
-#define SCRIPT_UI_TEXT 64
+#define SCRIPT_UI_MAX 48
+#define SCRIPT_UI_TEXT 96
 
 // the keys the port's key() gives besides characters
 #define SCRIPT_UI_KEY_TAB 9
@@ -75,6 +96,13 @@
 #define SCRIPT_UI_KEY_DOWN 129
 #define SCRIPT_UI_KEY_LEFT 130
 #define SCRIPT_UI_KEY_RIGHT 131
+
+// uiDraw()'s shapes
+#define SCRIPT_UI_LINE 1
+#define SCRIPT_UI_RECTANGLE 2
+#define SCRIPT_UI_ELLIPSE 3
+#define SCRIPT_UI_FILLED_RECTANGLE 4
+#define SCRIPT_UI_FILLED_ELLIPSE 5
 
 // The properties' numbers: w.textColor = c; in a script is
 // scriptUiSet(w, SCRIPT_UI_TEXT_COLOR, c).
@@ -113,6 +141,14 @@ struct ScriptUiPort
     // Optional: uiBegin() was called, before anything is drawn (the host
     // readies the screen, width() and height() are asked after it).
     void (*begin)(void) = NULL;
+    // Optional: a rectangle of RGB565 pixels (rows `stride` pixels apart) to
+    // the screen, for a canvas's picture. NULL: drawn with fill().
+    void (*blit)(int x, int y, int w, int h, const uint16_t *pixels, int stride) = NULL;
+    // Optional: a file written whole (0, or -1) and read (the bytes read,
+    // at most max, or -1), for uiCanvasSave() and uiCanvasLoad(). NULL: they
+    // give -1.
+    int (*saveFile)(const char *name, const void *data, int size) = NULL;
+    int (*loadFile)(const char *name, void *data, int max) = NULL;
 };
 void scriptSetUiPort(const ScriptUiPort *port);
 
@@ -130,6 +166,21 @@ int scriptUiTextBox(int x, int y, int w, int h, const char *text);
 const char *scriptUiText(int id);
 // a window over the application; the number of the button pressed, from 0
 int scriptUiMessage(const char *title, const char *text, const char *buttons);
+// a line of text asked for; "" when cancelled
+const char *scriptUiInput(const char *title, const char *label, const char *initial);
+int scriptUiMenu(const char *title);
+int scriptUiMenuItem(int menu, const char *text);
+int scriptUiDropdown(int x, int y, int w, int h, const char *options);
+int scriptUiCanvas(int x, int y, int w, int h);
+void scriptUiPen(int color, int size);
+void scriptUiDraw(int id, int shape, int x0, int y0, int x1, int y1);
+void scriptUiPreview(int id, int shape, int x0, int y0, int x1, int y1);
+void scriptUiCanvasClear(int id, int color);
+int scriptUiCanvasSave(int id, const char *name);
+int scriptUiCanvasLoad(int id, const char *name);
+int scriptUiPointerX();
+int scriptUiPointerY();
+int scriptUiPointerDown();
 void scriptUiOnPress(int id, const char *function);
 void scriptUiKey(int id, int key);
 void scriptUiSetText(int id, const char *text);

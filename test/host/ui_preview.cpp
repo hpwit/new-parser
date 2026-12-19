@@ -30,6 +30,45 @@ static void pFill(int x, int y, int w, int h, uint32_t rgb)
         }
 }
 static void pPresent() {}
+// a canvas's pixels (RGB565) into the frame
+static void pBlit(int x, int y, int w, int h, const uint16_t *pixels, int stride)
+{
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++)
+        {
+            const uint16_t c = pixels[(size_t)j * stride + i];
+            if (x + i < 0 || y + j < 0 || x + i >= W || y + j >= H)
+                continue;
+            uint8_t *p = &frame[(size_t)((y + j) * W + x + i) * 3];
+            p[0] = (uint8_t)(((c >> 11) & 31) * 255 / 31);
+            p[1] = (uint8_t)(((c >> 5) & 63) * 255 / 63);
+            p[2] = (uint8_t)((c & 31) * 255 / 31);
+        }
+}
+// files kept in memory
+static std::vector<std::pair<std::string, std::string>> files;
+static int pSave(const char *name, const void *data, int size)
+{
+    for (auto &f : files)
+        if (f.first == name)
+        {
+            f.second.assign((const char *)data, (size_t)size);
+            return 0;
+        }
+    files.push_back({name, std::string((const char *)data, (size_t)size)});
+    return 0;
+}
+static int pLoad(const char *name, void *data, int max)
+{
+    for (auto &f : files)
+        if (f.first == name)
+        {
+            const int n = (int)f.second.size() < max ? (int)f.second.size() : max;
+            memcpy(data, f.second.data(), (size_t)n);
+            return n;
+        }
+    return -1;
+}
 static int pPointer(int *x, int *y)
 {
     *x = pointerX;
@@ -78,6 +117,7 @@ static void lift()
 // A message box waits for one of its buttons: at its first wait, the
 // picture is saved and Enter pressed.
 static const char *shotAtWait = NULL;
+static int keyAtWait = SCRIPT_UI_KEY_ENTER; // what closes the window after the picture
 
 static void messageShot(const char *name, const char *title, const char *text, const char *buttons)
 {
@@ -426,13 +466,87 @@ static void calculator()
     save("7_calculator");
 }
 
+// docs/ui/8_paint.sc: menus, dropdown lists, a picture
+static void paint()
+{
+    scriptUiBegin("Paint", 0);
+    int file = scriptUiMenu("File");
+    scriptUiMenuItem(file, "New");
+    scriptUiMenuItem(file, "Open...");
+    scriptUiMenuItem(file, "Save...");
+    scriptUiMenuItem(file, "Quit");
+    int help = scriptUiMenu("Help");
+    scriptUiMenuItem(help, "About...");
+    const int top = 56;
+    int shape = scriptUiDropdown(6, top, 160, 30, "Pen|Line|Box|Oval|Full box|Full oval");
+    int size = scriptUiDropdown(172, top, 110, 30, "1 px|2 px|4 px|8 px|12 px");
+    int colour = scriptUiDropdown(288, top, W - 294, 30, "Black|Red|Green|Blue|Yellow|Orange|Purple|White");
+    scriptUiSetValue(size, 1);
+    int canvas = scriptUiCanvas(6, top + 36, W - 12, H - top - 42);
+    scriptUiUpdate();
+    save("8_paint");
+
+    // a drawing: what the script's onCanvas() draws
+    scriptUiPen(0x1E4FA3, 4);
+    scriptUiDraw(canvas, SCRIPT_UI_RECTANGLE, 30, 30, 170, 150);
+    scriptUiPen(0xFBC02D, 2);
+    scriptUiDraw(canvas, SCRIPT_UI_FILLED_ELLIPSE, 330, 20, 400, 90);
+    scriptUiPen(0x2E7D32, 4);
+    scriptUiDraw(canvas, SCRIPT_UI_FILLED_RECTANGLE, 0, 170, W, 230);
+    scriptUiPen(0xD32F2F, 4);
+    scriptUiDraw(canvas, SCRIPT_UI_LINE, 30, 30, 100, -20 + 30);
+    scriptUiDraw(canvas, SCRIPT_UI_LINE, 100, 10, 170, 30);
+    scriptUiPen(0x000000, 2);
+    scriptUiDraw(canvas, SCRIPT_UI_RECTANGLE, 85, 95, 115, 150);
+    scriptUiPen(0x7B1FA2, 2);
+    for (int i = 0; i < 60; i++) // the pen: short lines
+        scriptUiDraw(canvas, SCRIPT_UI_LINE, 200 + i * 2, 120 + (int)(18 * sin(i * 0.3)), 202 + i * 2,
+                     120 + (int)(18 * sin((i + 1) * 0.3)));
+    scriptUiSetValue(shape, 3);
+    scriptUiSetValue(colour, 5);
+    // an oval being placed: shown over the picture
+    scriptUiPen(0xEF6C00, 4);
+    scriptUiPreview(canvas, SCRIPT_UI_ELLIPSE, 230, 25, 300, 80);
+    scriptUiUpdate();
+    save("8_paint_drawing");
+    scriptUiDraw(canvas, SCRIPT_UI_ELLIPSE, 230, 25, 300, 80);
+
+    // saved, erased, read back, saved again: the same bytes
+    const int saved = scriptUiCanvasSave(canvas, "drawing");
+    scriptUiCanvasClear(canvas, 0xFFFFFF);
+    const int loaded = scriptUiCanvasLoad(canvas, "drawing");
+    scriptUiCanvasSave(canvas, "again");
+    printf("paint: save %d, load %d, %d bytes for %d pixels, read back %s\n", saved, loaded,
+           files.empty() ? 0 : (int)files[0].second.size(), (W - 16) * (H - top - 46),
+           files.size() == 2 && files[0].second == files[1].second ? "the same" : "DIFFERENT");
+    printf("paint: a missing file gives %d\n", scriptUiCanvasLoad(canvas, "nothing"));
+    scriptUiUpdate();
+
+    // the File menu open (a touch on it), then closed with Escape
+    shotAtWait = "8_paint_menu";
+    keyAtWait = SCRIPT_UI_KEY_ESCAPE;
+    touch(20, 36);
+    lift();
+    // the list of shapes open
+    shotAtWait = "8_paint_list";
+    keyAtWait = SCRIPT_UI_KEY_ESCAPE;
+    touch(40, top + 10);
+    lift();
+    // the name asked for
+    shotAtWait = "8_paint_save";
+    keyAtWait = SCRIPT_UI_KEY_ESCAPE;
+    scriptUiInput("Save", "File name:", "drawing");
+    scriptUiUpdate();
+}
+
 static void pWait(int)
 {
     if (shotAtWait != NULL)
     {
         save(shotAtWait);
         shotAtWait = NULL;
-        keys.push_back(SCRIPT_UI_KEY_ENTER);
+        keys.push_back(keyAtWait);
+        keyAtWait = SCRIPT_UI_KEY_ENTER;
     }
 }
 
@@ -446,7 +560,8 @@ int main(int argc, char **argv)
         H = atoi(argv[3]);
     }
     frame.assign((size_t)W * H * 3, 0);
-    static const ScriptUiPort port = {pWidth, pHeight, pFill, NULL, NULL, NULL, pPresent, pPointer, pKey, pWait};
+    static const ScriptUiPort port = {pWidth, pHeight, pFill, NULL,  NULL,  NULL, pPresent,
+                                      pPointer, pKey, pWait, NULL, pBlit, pSave, pLoad};
     scriptSetUiPort(&port);
     hello();
     quit();
@@ -455,5 +570,6 @@ int main(int argc, char **argv)
     options();
     colors();
     calculator();
+    paint();
     return 0;
 }
