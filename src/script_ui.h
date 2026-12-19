@@ -78,13 +78,16 @@
 // uiCanvasClear(), uiCanvasSave(canvas, "name") and uiCanvasLoad() (0, or
 // -1). uiInput("Save", "File name:", "drawing") asks for a line of text.
 //
-// uiTheme(1) before uiBegin() gives the console look: a black screen framed
-// on the left and at the top by flat coloured bars joined by a rounded
-// elbow, pill buttons in turn orange, lavender, blue..., capitals,
-// decorative codes down the frame (in the style of the LCARS screens of
-// 1980s science fiction). The widgets' x then counts from the frame's
-// right edge, and uiWidth() is the room right of it: a layout computed from
-// uiWidth() and uiHeight() fits either look. uiTheme(0) is the classic one.
+// uiTheme(1) before uiBegin() gives the console look, in the style of the
+// LCARS screens of 1980s science fiction: a black panel in a frame of flat
+// coloured bars (a side bar joined by rounded elbows to segmented top and
+// bottom bars, the title at the top bar's end), pill buttons, tall
+// capitals. uiTheme(0) is the classic look. uiSideButton("Quit") puts a
+// button in the frame's side bar (a row at the bottom in the classic look):
+// create them first. uiTop(), uiWidth() and uiHeight() give the room for
+// the widgets, whose x counts from its left: a layout computed from them
+// fits both looks. The align property places a text: 0 automatic, 1 left,
+// 2 centre, 3 right (a console button's label at its bottom right).
 //
 // One application at a time (the screen is one): uiBegin() starts anew.
 // At most SCRIPT_UI_MAX widgets (a menu and each of its lines is one),
@@ -128,6 +131,15 @@
 #define SCRIPT_UI_Y 7
 #define SCRIPT_UI_WIDTH 8
 #define SCRIPT_UI_HEIGHT 9
+#define SCRIPT_UI_ALIGN 10
+
+// the align property's values: automatic (a button's label in its middle,
+// a label's text at its left, or at its right on a colour), left, centre,
+// right (in the console look, a button's label at its bottom right)
+#define SCRIPT_UI_ALIGN_AUTO 0
+#define SCRIPT_UI_ALIGN_LEFT 1
+#define SCRIPT_UI_ALIGN_CENTRE 2
+#define SCRIPT_UI_ALIGN_RIGHT 3
 
 // The screen and the input, the host's: a display driver in an Arduino
 // sketch, SolarOS's services for LiveScript. Colours are 0xRRGGBB.
@@ -210,6 +222,8 @@ void scriptUiQuit();
 // the look of the next uiBegin(): SCRIPT_UI_THEME_CLASSIC or _CONSOLE
 void scriptUiTheme(int theme);
 // the room for the widgets (less the console's frame), the screen's height
+int scriptUiSideButton(const char *text);
+int scriptUiTop();
 int scriptUiWidth();
 int scriptUiHeight();
 

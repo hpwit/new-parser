@@ -86,9 +86,15 @@ static int pKey()
 static void save(const char *name);
 static void pWait(int);
 
+// the pictures' names: "c_" before them in the console look
+static std::string prefix;
+// where the widgets' x = 0 is on the screen (the console's frame)
+static bool consoleLook = false;
+static int originX() { return consoleLook ? (W - W / 40) - scriptUiWidth() : 0; }
+
 static void save(const char *name)
 {
-    std::string path = outDir + "/" + name + ".ppm";
+    std::string path = outDir + "/" + prefix + name + ".ppm";
     FILE *f = fopen(path.c_str(), "wb");
     if (f == NULL)
     {
@@ -101,10 +107,11 @@ static void save(const char *name)
     printf("%s\n", path.c_str());
 }
 
+// a finger at (x, y) in the widgets' coordinates
 static void touch(int x, int y)
 {
     pointerDown = 1;
-    pointerX = x;
+    pointerX = x + originX();
     pointerY = y;
     scriptUiUpdate();
 }
@@ -493,9 +500,9 @@ static void paint()
     const int top = 56;
     int shape = scriptUiDropdown(6, top, 160, 30, "Pen|Line|Box|Oval|Full box|Full oval");
     int size = scriptUiDropdown(172, top, 110, 30, "1 px|2 px|4 px|8 px|12 px");
-    int colour = scriptUiDropdown(288, top, W - 294, 30, "Black|Red|Green|Blue|Yellow|Orange|Purple|White");
+    int colour = scriptUiDropdown(288, top, scriptUiWidth() - 294, 30, "Black|Red|Green|Blue|Yellow|Orange|Purple|White");
     scriptUiSetValue(size, 1);
-    int canvas = scriptUiCanvas(6, top + 36, W - 12, H - top - 42);
+    int canvas = scriptUiCanvas(6, top + 36, scriptUiWidth() - 12, scriptUiHeight() - top - 42);
     scriptUiUpdate();
     save("8_paint");
 
@@ -538,7 +545,10 @@ static void paint()
     // the File menu open (a touch on it), then closed with Escape
     shotAtWait = "8_paint_menu";
     keyAtWait = SCRIPT_UI_KEY_ESCAPE;
-    touch(20, 36);
+    if (consoleLook)
+        touch(W / 8 + 4 - W / 16 + 12, H / 32);
+    else
+        touch(20, 36);
     lift();
     // the list of shapes open
     shotAtWait = "8_paint_list";
@@ -554,128 +564,93 @@ static void paint()
 
 // ---- the console look ----
 
-// docs/ui/9_console.sc, its layout and its state shown
-static void consolePanel(const char *suffix)
+// docs/ui/9_console.sc: the calculator, its layout from uiTop(),
+// uiWidth() and uiHeight(), after 1234.5 x was typed
+static void consoleCalculator()
 {
-    char name[64];
+    static const char *faces = "789/r456*%123-s0.=+o";
+    scriptUiBegin("Calculator", 0);
+    int clear = scriptUiSideButton("Clear");
+    int quitButton = scriptUiSideButton("Quit");
+    scriptUiSet(clear, SCRIPT_UI_BACK_COLOR, 0xCC6666);
+    scriptUiSet(quitButton, SCRIPT_UI_BACK_COLOR, 0xCC9966);
+    const int w = scriptUiWidth(), h = scriptUiHeight(), top = scriptUiTop(), m = 8;
+    const int displayH = h / 6, opW = displayH * 3 / 2;
+    int caption = scriptUiLabel(0, top - 14, 100, 16, "Entry");
+    scriptUiSet(caption, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    int result = scriptUiLabel(0, top, w - opW - m * 2, displayH, "1234.5");
+    scriptUiSet(result, SCRIPT_UI_ALIGN, SCRIPT_UI_ALIGN_RIGHT);
+    scriptUiSet(result, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
+    int line = scriptUiLabel(0, top + displayH + 2, w - opW - m * 2, 3, "");
+    scriptUiSet(line, SCRIPT_UI_BACK_COLOR, 0xFF9900);
+    int pending = scriptUiButton(w - opW, top + displayH / 2 - displayH / 4, opW, displayH / 2, "x");
+    scriptUiSet(pending, SCRIPT_UI_BACK_COLOR, 0xFF9900);
+    const int gridTop = top + displayH + 16, cellW = (w - m * 4) / 5, cellH = (h - gridTop - m * 3) / 4;
+    for (int i = 0; i < 20; i++)
+    {
+        const int c = faces[i];
+        char text[2] = {(char)c, 0};
+        int b = scriptUiButton((i % 5) * (cellW + m), gridTop + (i / 5) * (cellH + m), cellW, cellH, text);
+        scriptUiKey(b, c);
+        if (c == '*')
+            scriptUiSetText(b, "x");
+        if (c == 'r')
+            scriptUiSetText(b, "sqrt");
+        if (c == 's')
+            scriptUiSetText(b, "sin");
+        if (c == 'o')
+            scriptUiSetText(b, "cos");
+        if (c == '=')
+            scriptUiSet(b, SCRIPT_UI_BACK_COLOR, 0x9999FF);
+        else if (c == 'r' || c == 's' || c == 'o' || c == '%')
+        {
+            scriptUiSet(b, SCRIPT_UI_BACK_COLOR, 0xCC99CC);
+            scriptUiSet(b, SCRIPT_UI_ALIGN, SCRIPT_UI_ALIGN_RIGHT);
+        }
+        else if (c != '.' && (c < '0' || c > '9'))
+            scriptUiSet(b, SCRIPT_UI_BACK_COLOR, 0xFF9900);
+    }
+    // the keyboard's frame on 5
+    keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_RIGHT};
+    scriptUiUpdate();
+    save("9_console");
+    messageShot("9_console_error", "Calculator", "Cannot divide by 0.", "OK");
+}
+
+// docs/ui/9_panel.sc: the home-control panel
+static void consolePanel()
+{
     static const char *const roomNames[4] = {"LIGHTS", "HEATING", "DOORS", "ALARM"};
     static const int on[4] = {1, 1, 0, 0};
-    scriptUiTheme(SCRIPT_UI_THEME_CONSOLE);
     scriptUiBegin("Home control", 0);
-    const int w = scriptUiWidth(), h = scriptUiHeight(), m = 8, top = 34, left = w * 2 / 5;
-    int bh = (h - top - m * 5) / 4;
-    if (bh > 64)
-        bh = 64;
+    int all = scriptUiSideButton("All off");
+    int quitButton = scriptUiSideButton("Exit");
+    scriptUiSet(all, SCRIPT_UI_BACK_COLOR, 0xCC6666);
+    scriptUiSet(quitButton, SCRIPT_UI_BACK_COLOR, 0x9999FF);
+    const int w = scriptUiWidth(), h = scriptUiHeight(), top = scriptUiTop(), m = 10, left = w * 2 / 5;
+    int bh = (h - top - m * 3) / 4;
+    if (bh > 60)
+        bh = 60;
     for (int k = 0; k < 4; k++)
     {
         char text[24];
         snprintf(text, sizeof(text), "%s %s", roomNames[k], on[k] ? "ON" : "OFF");
         int b = scriptUiButton(0, top + k * (bh + m), left - m, bh, text);
-        scriptUiSet(b, SCRIPT_UI_BACK_COLOR, on[k] ? 0xFF9900 : 0x444444);
+        scriptUiSet(b, SCRIPT_UI_BACK_COLOR, on[k] ? 0xFF9900 : 0x4A4A52);
         scriptUiSet(b, SCRIPT_UI_TEXT_COLOR, on[k] ? 0x000000 : 0xAAAAAA);
     }
-    const int x = left + m, rw = w - x - m;
-    scriptUiLabel(x, top, rw, 26, "Temperature");
-    int t = scriptUiSlider(x, top + 32, rw - 70, 34, 15, 28);
-    scriptUiLabel(x + rw - 60, top + 32, 60, 34, "21");
+    const int x = left + m, rw = w - x;
+    scriptUiLabel(x, top, rw, 24, "Temperature");
+    int t = scriptUiSlider(x, top + 30, rw - 60, 30, 15, 28);
+    int reading = scriptUiLabel(x + rw - 50, top + 30, 50, 30, "21");
+    scriptUiSet(reading, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
     scriptUiSetValue(t, 21);
-    scriptUiCheckbox(x, top + 80, rw, 32, "Night mode");
-    int all = scriptUiButton(x, top + 128, rw / 2 - m / 2, 44, "All off");
-    int quit = scriptUiButton(x + rw / 2 + m / 2, top + 128, rw / 2 - m / 2, 44, "Exit");
-    scriptUiSet(all, SCRIPT_UI_BACK_COLOR, 0xCC6666);
-    scriptUiSet(quit, SCRIPT_UI_BACK_COLOR, 0x9999FF);
-    int status = scriptUiLabel(x, h - 40, rw, 32, "HEATING ON");
-    scriptUiSet(status, SCRIPT_UI_BORDER_COLOR, 0xCC99CC);
-    // the keyboard's ring on the slider
-    keys = {SCRIPT_UI_KEY_TAB, SCRIPT_UI_KEY_TAB, SCRIPT_UI_KEY_TAB, SCRIPT_UI_KEY_TAB, SCRIPT_UI_KEY_TAB};
+    int night = scriptUiCheckbox(x, top + 76, rw, 30, "Night mode");
+    (void)night;
+    int status = scriptUiLabel(x, h - 34, rw, 30, "Heating on");
+    scriptUiSet(status, SCRIPT_UI_BACK_COLOR, 0x9999FF);
     scriptUiUpdate();
-    snprintf(name, sizeof(name), "9_console%s", suffix);
-    save(name);
-    snprintf(name, sizeof(name), "9_console_exit%s", suffix);
-    shotAtWait = strdup(name);
-    scriptUiMessage("Exit", "Leave the control panel?", "Yes|No");
-}
-
-// the calculator and the paint application, in the console look
-static void consoleOthers(const char *suffix)
-{
-    char name[64];
-    // the calculator: its script's layout from uiWidth()
-    scriptUiTheme(SCRIPT_UI_THEME_CONSOLE);
-    {
-        static const char *faces = "789/r456*%123-s0.=+o";
-        scriptUiBegin("Calculator", 0);
-        const int cw = scriptUiWidth(), ch = scriptUiHeight();
-        const int m = 6, top = 30, resultH = ch / 7, lastH = ch / 9;
-        int result = scriptUiLabel(m * 2, top, cw - m * 4 - resultH, resultH, "1.414214");
-        int pending = scriptUiLabel(cw - m * 2 - resultH, top, resultH, resultH, "*");
-        const int gridTop = top + resultH + m, cellW = (cw - m * 6) / 5;
-        const int cellH = (ch - gridTop - lastH - m * 2) / 4 - m;
-        for (int i = 0; i < 20; i++)
-        {
-            const int c = faces[i];
-            char text[2] = {(char)c, 0};
-            int b = scriptUiButton(m + (i % 5) * (cellW + m), gridTop + (i / 5) * (cellH + m), cellW, cellH, text);
-            if (c == 'r')
-                scriptUiSetText(b, "sqrt");
-            if (c == 's')
-                scriptUiSetText(b, "sin");
-            if (c == 'o')
-                scriptUiSetText(b, "cos");
-            if (c == '=')
-                scriptUiSet(b, SCRIPT_UI_BACK_COLOR, 0x2E7D32);
-            else if (c == 'r' || c == 's' || c == 'o' || c == '%')
-                scriptUiSet(b, SCRIPT_UI_BACK_COLOR, 0x1E4FA3);
-            else if (c != '.' && (c < '0' || c > '9'))
-            {
-                scriptUiSet(b, SCRIPT_UI_BACK_COLOR, 0x8A5A00);
-                scriptUiSet(b, SCRIPT_UI_TEXT_COLOR, 0xFFE0A0);
-            }
-        }
-        scriptUiSet(result, SCRIPT_UI_BACK_COLOR, 0x0B1F14);
-        scriptUiSet(result, SCRIPT_UI_TEXT_COLOR, 0x7CFC9A);
-        scriptUiSet(result, SCRIPT_UI_BORDER_COLOR, 0x2E7D32);
-        scriptUiSet(pending, SCRIPT_UI_BACK_COLOR, 0x0B1F14);
-        scriptUiSet(pending, SCRIPT_UI_TEXT_COLOR, 0xFFD54F);
-        scriptUiSet(pending, SCRIPT_UI_BORDER_COLOR, 0x2E7D32);
-        const int half = (cw - m * 3) / 2;
-        int clear = scriptUiButton(m, ch - lastH - m, half, lastH, "Clear");
-        scriptUiButton(m * 2 + half, ch - lastH - m, half, lastH, "Quit");
-        scriptUiSet(clear, SCRIPT_UI_BACK_COLOR, 0xB23A3A);
-        scriptUiUpdate();
-        snprintf(name, sizeof(name), "9_console_calculator%s", suffix);
-        save(name);
-    }
-    // the paint application, its File menu open
-    {
-        scriptUiBegin("Paint", 0);
-        int file = scriptUiMenu("File");
-        scriptUiMenuItem(file, "New");
-        scriptUiMenuItem(file, "Open...");
-        scriptUiMenuItem(file, "Save...");
-        scriptUiMenuItem(file, "Quit");
-        int help = scriptUiMenu("Help");
-        scriptUiMenuItem(help, "About...");
-        const int pw = scriptUiWidth(), ph = scriptUiHeight(), top = 56;
-        scriptUiDropdown(6, top, 160, 30, "Pen|Line|Box|Oval|Full box|Full oval");
-        int size = scriptUiDropdown(172, top, 110, 30, "1 px|2 px|4 px|8 px|12 px");
-        scriptUiDropdown(288, top, pw - 294, 30, "Black|Red|Green|Blue|Yellow|Orange|Purple|White");
-        scriptUiSetValue(size, 1);
-        int canvas = scriptUiCanvas(6, top + 36, pw - 12, ph - top - 42);
-        scriptUiPen(0x1E4FA3, 4);
-        scriptUiDraw(canvas, SCRIPT_UI_RECTANGLE, 30, 30, 170, 150);
-        scriptUiPen(0xFBC02D, 2);
-        scriptUiDraw(canvas, SCRIPT_UI_FILLED_ELLIPSE, 230, 20, 300, 90);
-        scriptUiUpdate();
-        snprintf(name, sizeof(name), "9_console_paint%s", suffix);
-        shotAtWait = strdup(name);
-        keyAtWait = SCRIPT_UI_KEY_ESCAPE;
-        // a touch on File, where the menu bar starts in this look
-        const int fx = scriptUiWidth() < 0 ? 0 : W - scriptUiWidth() + 20;
-        touch(fx, 36);
-        lift();
-    }
-    scriptUiTheme(SCRIPT_UI_THEME_CLASSIC);
+    save("9_panel");
 }
 
 static void pWait(int)
@@ -710,16 +685,30 @@ int main(int argc, char **argv)
     colors();
     calculator();
     paint();
-    // the console look, at this size and on a wide screen
-    consolePanel("");
-    consoleOthers("");
+    // the console look: every example again, on an 800 x 480 screen,
+    // and the console calculator and panel at both sizes
     const int w0 = W, h0 = H;
+    scriptUiTheme(SCRIPT_UI_THEME_CONSOLE);
+    consoleLook = true;
+    prefix = "c_";
+    consoleCalculator();
+    consolePanel();
     W = 800;
     H = 480;
     frame.assign((size_t)W * H * 3, 0);
-    consolePanel("_800");
-    consoleOthers("_800");
+    prefix = "c800_";
+    hello();
+    quit();
+    textbox();
+    counter();
+    options();
+    colors();
+    paint();
+    consoleCalculator();
+    consolePanel();
     scriptUiTheme(SCRIPT_UI_THEME_CLASSIC);
+    consoleLook = false;
+    prefix = "";
     W = w0;
     H = h0;
     return 0;

@@ -30,6 +30,7 @@ enum UiKind : uint8_t
     uiMenuItemKind,  // a line of a menu: shown when its menu is open
     uiDropdownKind,  // a choice among its text's options ("A|B|C"): value
     uiCanvasKind,    // a picture the script draws in: value is its canvas
+    uiSideKind,      // a button in the frame's side bar (uiSideButton())
 };
 
 struct Widget
@@ -43,6 +44,7 @@ struct Widget
     // its own colours, 0xRRGGBB; -1: the application's
     int32_t textColor = -1, backColor = -1, borderColor = -1;
     bool visible = true, enabled = true;
+    int8_t align = SCRIPT_UI_ALIGN_AUTO;
     char text[SCRIPT_UI_TEXT] = "";
     char function[32] = "";    // the script's, "" : none
 };
@@ -77,16 +79,20 @@ const int canvasMax = 2;
 // buttons, capitals (in the style of the LCARS screens of 1980s science
 // fiction). 0xRRGGBB.
 const uint32_t conOrange = 0xFF9900, conPeach = 0xFFCC99, conLavender = 0xCC99CC, conBlue = 0x9999FF,
-               conSky = 0x99CCFF, conRed = 0xCC6666, conGold = 0xFFCC66, conGrey = 0x444444,
-               conDimText = 0x888888;
-// the buttons' colours without a backColor, in turn
-const uint32_t conCycle[5] = {conOrange, conLavender, conSky, conPeach, conBlue};
+               conSky = 0x99CCFF, conRed = 0xCC6666, conGold = 0xFFCC66, conTan = 0xCC9966,
+               conCream = 0xFFEEDD, conGrey = 0x4A4A52, conDimText = 0x9A9A9A, conText = 0xEEEEEE,
+               conTrack = 0x5A4636, conOff = 0x555555;
 
 struct Ui
 {
     bool begun = false;
     int theme = SCRIPT_UI_THEME_CLASSIC;
     int originX = 0;           // the widgets' x = 0: right of the console's frame
+    // the console's frame: side bar's width, top and bottom bars' thickness,
+    // the panel's corners, where the content ends
+    int sideW = 0, topH = 0, botH = 0, panelR = 0, contentRight = 0, contentBottom = 0;
+    int sideCount = 0;         // uiSideButton()s
+    int bottomReserve = 0;     // classic: the row of uiSideButton()s
     executable *ex = NULL;     // whose functions are called
     Widget widgets[SCRIPT_UI_MAX];
     int count = 0;
@@ -114,6 +120,7 @@ int nextTheme = SCRIPT_UI_THEME_CLASSIC;
 } // namespace
 
 static bool console() { return ui.theme == SCRIPT_UI_THEME_CONSOLE; }
+
 
 static bool ready(const char *what)
 {
@@ -153,6 +160,12 @@ static bool inside(const Widget *w, int x, int y)
 // size, a character 6 dots wide.
 static bool ownText() { return g_ui->text != NULL && g_ui->textWidth != NULL && g_ui->textHeight != NULL; }
 
+static bool console();
+
+// A dot's height: as wide as high, or in the console look half as high
+// again (a tall, narrow letter).
+static int dotHeight(int size) { return console() ? size + (size + 1) / 2 : size; }
+
 static int textWidth(const char *s, int size)
 {
     if (ownText())
@@ -162,7 +175,7 @@ static int textWidth(const char *s, int size)
 }
 
 // 7 rows and one under the line, for the tails of g, p, y
-static int textHeight(int size) { return ownText() ? g_ui->textHeight(size) : 8 * size; }
+static int textHeight(int size) { return ownText() ? g_ui->textHeight(size) : 8 * dotHeight(size); }
 
 static void drawText(int x, int y, const char *s, uint32_t rgb, int size)
 {
@@ -171,6 +184,7 @@ static void drawText(int x, int y, const char *s, uint32_t rgb, int size)
         g_ui->text(x, y, s, rgb, size);
         return;
     }
+    const int dh = dotHeight(size);
     for (; *s != 0; s++, x += 6 * size)
     {
         const int c = (uint8_t)*s >= 32 && (uint8_t)*s < 127 ? (uint8_t)*s - 32 : '?' - 32;
@@ -185,17 +199,17 @@ static void drawText(int x, int y, const char *s, uint32_t rgb, int size)
                 int end = row;
                 while (end + 1 < 8 && (bits & (1 << (end + 1))) != 0)
                     end++;
-                g_ui->fill(x + col * size, y + row * size, size, (end - row + 1) * size, rgb);
+                g_ui->fill(x + col * size, y + row * dh, size, (end - row + 1) * dh, rgb);
                 row = end;
             }
         }
     }
 }
 
-// the largest text size, up to 3, at which s fits in w x h
-static int fitSize(const char *s, int w, int h)
+// the largest text size, up to max, at which s fits in w x h
+static int fitSize(const char *s, int w, int h, int max = 3)
 {
-    for (int size = 3; size > 1; size--)
+    for (int size = max; size > 1; size--)
         if (textWidth(s, size) <= w && textHeight(size) <= h)
             return size;
     return 1;
@@ -357,25 +371,31 @@ static void frameCode(int n, char *out, size_t size)
 // its right end (in its middle when it is narrow); lighter while pressed,
 // a white ring where the keyboard is, grey when it cannot be pressed.
 static void consoleButton(int x, int y, int w, int h, const char *text, bool pressed, bool focused, bool enabled,
-                          uint32_t face, int32_t textColor)
+                          uint32_t face, int32_t textColor, int align = SCRIPT_UI_ALIGN_AUTO, int maxSize = 3)
 {
+    // dark when pressed, cream where the keyboard is, grey when it cannot be
     if (!enabled)
         face = conGrey;
     else if (pressed)
-        face = mix(face, 0xFFFFFF, 140);
-    if (focused)
+        face = mix(face, 0x000000, 90);
+    else if (focused)
+        face = conCream;
+    pill(x, y, w, h, face);
+    const uint32_t ink = !enabled ? conDimText : textColor >= 0 ? (uint32_t)textColor : readableOn(face);
+    const int pad = h / 2 > 6 ? h / 2 : 6;
+    // the label about half as tall as the pill, as on a panel
+    const int size = fitSize(text, w - pad - 6, h * 6 / 10, maxSize);
+    const int tw = textWidth(text, size), th = textHeight(size);
+    int tx = x + (w - tw) / 2, ty = y + (h - th) / 2 + dotHeight(size) / 2;
+    if (align == SCRIPT_UI_ALIGN_RIGHT)
     {
-        pill(x, y, w, h, 0xFFFFFF);
-        pill(x + 3, y + 3, w - 6, h - 6, face);
+        // at its bottom right, as a label on a panel
+        tx = x + w - pad / 2 - tw - 2;
+        ty = y + h - th - h / 10;
     }
-    else
-        pill(x, y, w, h, face);
-    const uint32_t ink = !enabled ? conDimText : textColor >= 0 ? (uint32_t)textColor : 0x000000;
-    const int pad = h / 3 > 6 ? h / 3 : 6;
-    const int size = fitSize(text, w - 2 * pad, h - 6);
-    const int tw = textWidth(text, size);
-    const int tx = tw + 2 * pad + h / 2 <= w ? x + w - pad - tw - h / 4 : x + (w - tw) / 2;
-    drawCaps(tx, y + h - textHeight(size) - h / 6 - (h > 30 ? 2 : 0), text, ink, size);
+    else if (align == SCRIPT_UI_ALIGN_LEFT)
+        tx = x + pad / 2 + 2;
+    drawCaps(tx, ty, text, ink, size);
 }
 
 // A button's face: raised, sunken when pressed (its text one dot down and
@@ -386,7 +406,7 @@ static void drawButtonFace(int x, int y, int w, int h, const char *text, bool pr
 {
     if (console())
     {
-        consoleButton(x, y, w, h, text, pressed, focused, enabled, face == colFace ? conOrange : face, textColor);
+        consoleButton(x, y, w, h, text, pressed, focused, enabled, face == colFace ? conCream : face, textColor);
         return;
     }
     int in = 0;
@@ -640,126 +660,152 @@ static void drawConsoleWidget(int i, bool pressed)
     case uiButtonKind:
         g_ui->fill(w->x, w->y, w->w, w->h, 0x000000);
         consoleButton(w->x, w->y, w->w, w->h, w->text, pressed, focused, w->enabled,
-                      back >= 0 ? (uint32_t)back : conCycle[i % 5], ink);
+                      back >= 0 ? (uint32_t)back : conPeach, ink, w->align);
         break;
+    case uiSideKind:
+    {
+        // a block of the side bar: its label at its bottom right
+        uint32_t face = back >= 0 ? (uint32_t)back : conTan;
+        if (!w->enabled)
+            face = conGrey;
+        else if (pressed)
+            face = mix(face, 0x000000, 90);
+        else if (focused)
+            face = conCream;
+        g_ui->fill(w->x, w->y, w->w, w->h, face);
+        const int size = fitSize(w->text, w->w - 8, w->h / 2, 2);
+        drawCaps(w->x + w->w - textWidth(w->text, size) - 5, w->y + w->h - textHeight(size) - 3, w->text,
+                 !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : readableOn(face), size);
+        break;
+    }
     case uiLabelKind:
     {
-        // a text on the black; a rounded box with a colour or a border
-        g_ui->fill(w->x, w->y, w->w, w->h, 0x000000);
-        const bool boxed = back >= 0 || w->borderColor >= 0;
+        // a text; with a colour, a flat block with its text at its right
+        g_ui->fill(w->x, w->y, w->w, w->h, back >= 0 ? (uint32_t)back : 0x000000);
         if (w->borderColor >= 0)
-            roundRect(w->x, w->y, w->w, w->h, 8, (uint32_t)w->borderColor);
-        if (boxed)
-            roundRect(w->x + 2, w->y + 2, w->w - 4, w->h - 4, 6, back >= 0 ? (uint32_t)back : 0x000000);
-        const int pad = boxed ? 10 : 0;
-        const int size = fitSize(w->text, w->w - 2 * pad, w->h - 4);
+            frame(w->x, w->y, w->w, w->h, 2, (uint32_t)w->borderColor);
+        const bool boxed = back >= 0 || w->borderColor >= 0;
+        const int pad = boxed ? 8 : 0;
+        const int size = fitSize(w->text, w->w - 2 * pad, w->h - (boxed ? 4 : 0), 8);
         const uint32_t color = !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink
-                             : back >= 0 ? readableOn((uint32_t)back) : conOrange;
-        drawCaps(w->x + pad, w->y + (w->h - textHeight(size)) / 2 + size / 2, w->text, color, size);
+                             : back >= 0 ? readableOn((uint32_t)back) : conText;
+        int align = w->align;
+        if (align == SCRIPT_UI_ALIGN_AUTO)
+            align = back >= 0 ? SCRIPT_UI_ALIGN_RIGHT : SCRIPT_UI_ALIGN_LEFT;
+        const int tw = textWidth(w->text, size);
+        const int tx = align == SCRIPT_UI_ALIGN_RIGHT ? w->x + w->w - pad - tw
+                     : align == SCRIPT_UI_ALIGN_CENTRE ? w->x + (w->w - tw) / 2 : w->x + pad;
+        drawCaps(tx, w->y + (w->h - textHeight(size)) / 2 + dotHeight(size) / 2, w->text, color, size);
         break;
     }
     case uiCheckboxKind:
     {
+        // a switch: a pill filled when on, a ring when off
         g_ui->fill(w->x, w->y, w->w, w->h, 0x000000);
-        int box = w->h - 6;
-        if (box > 26)
-            box = 26;
-        if (box < 10)
-            box = 10;
-        const int by = w->y + (w->h - box) / 2;
+        int th = w->h * 7 / 10;
+        if (th < 12)
+            th = 12;
+        const int tw = th * 9 / 5, ty = w->y + (w->h - th) / 2;
         const uint32_t on = !w->enabled ? conGrey : back >= 0 ? (uint32_t)back : conOrange;
-        // ticked: filled; not: a ring
-        if (w->value != 0 || pressed)
-            roundRect(w->x, by, box, box, box / 3, pressed && w->value == 0 ? mix(on, 0x000000, 120) : on);
+        if (w->value != 0)
+            pill(w->x, ty, tw, th, pressed ? mix(on, 0x000000, 90) : on);
         else
         {
-            roundRect(w->x, by, box, box, box / 3, w->enabled ? conLavender : conGrey);
-            roundRect(w->x + 3, by + 3, box - 6, box - 6, box / 3 - 2, 0x000000);
+            pill(w->x, ty, tw, th, pressed ? conTrack : focused ? conCream : conOff);
+            pill(w->x + 2, ty + 2, tw - 4, th - 4, 0x000000);
         }
-        const int size = fitSize(w->text, w->w - box - 12, w->h);
-        drawCaps(w->x + box + 10, w->y + (w->h - textHeight(size)) / 2 + size / 2, w->text,
-                 !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : conPeach, size);
+        const int size = fitSize(w->text, w->w - tw - 12, w->h, 3);
+        const int lx = w->x + tw + 10, ly = w->y + (w->h - textHeight(size)) / 2 + dotHeight(size) / 2;
+        drawCaps(lx, ly, w->text, !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : conText, size);
         if (focused)
-            g_ui->fill(w->x + box + 10, w->y + w->h - 2, textWidth(w->text, size), 2, 0xFFFFFF);
+            g_ui->fill(lx, w->y + w->h - 2, textWidth(w->text, size), 2, conCream);
         break;
     }
     case uiSliderKind:
     {
+        // a row of cells, lit up to the knob, and a thin lavender knob
         g_ui->fill(w->x, w->y, w->w, w->h, 0x000000);
-        const int knob = w->h / 2 > 14 ? w->h / 2 : 14;
-        const int groove = w->h / 4 > 6 ? w->h / 4 : 6;
-        const int gy = w->y + (w->h - groove) / 2;
+        const int knob = w->h / 4 > 6 ? w->h / 4 : 6;
+        const int cellH = w->h * 11 / 20, cy = w->y + (w->h - cellH) / 2;
         const int span = w->w - knob;
         const int range = w->max - w->min;
         const int at = range > 0 ? (int)((int64_t)(w->value - w->min) * span / range) : 0;
-        pill(w->x, gy, w->w, groove, w->enabled ? conLavender : conGrey);
-        if (at + knob / 2 > 0)
-            pill(w->x, gy, at + knob / 2, groove,
-                 !w->enabled ? conGrey : ink >= 0 ? (uint32_t)ink : conOrange);
-        const uint32_t face = !w->enabled ? conGrey : back >= 0 ? (uint32_t)back : conPeach;
-        if (focused)
-        {
-            pill(w->x + at, w->y, knob, w->h, 0xFFFFFF);
-            pill(w->x + at + 3, w->y + 3, knob - 6, w->h - 6, pressed ? mix(face, 0xFFFFFF, 140) : face);
-        }
-        else
-            pill(w->x + at, w->y, knob, w->h, pressed ? mix(face, 0xFFFFFF, 140) : face);
+        const int cell = w->h / 6 > 3 ? w->h / 6 : 3;
+        const uint32_t lit = !w->enabled ? 0x777777 : ink >= 0 ? (uint32_t)ink : conPeach;
+        const uint32_t dark = !w->enabled ? 0x333333 : conTrack;
+        for (int cx = 0; cx + cell <= w->w; cx += cell + 2)
+            g_ui->fill(w->x + cx, cy, cell, cellH, cx + cell / 2 < at + knob / 2 ? lit : dark);
+        const uint32_t face = !w->enabled ? 0x666666 : focused ? conCream : back >= 0 ? (uint32_t)back : conLavender;
+        g_ui->fill(w->x + at - 1, w->y, knob + 2, w->h, 0x000000);
+        roundRect(w->x + at, w->y + w->h / 20, knob, w->h - w->h / 10, knob / 2,
+                  pressed ? mix(face, 0xFFFFFF, 120) : face);
         break;
     }
     case uiTextBoxKind:
     {
-        // a ring around what is typed (orange while typing in it)
-        g_ui->fill(w->x, w->y, w->w, w->h, 0x000000);
-        roundRect(w->x, w->y, w->w, w->h, 8, !w->enabled ? conGrey : focused ? conOrange : conLavender);
-        roundRect(w->x + 2, w->y + 2, w->w - 4, w->h - 4, 6, back >= 0 ? (uint32_t)back : 0x000000);
-        const int size = fieldSize(w->h);
+        // an orange line under what is typed, between two upright bars
+        g_ui->fill(w->x, w->y, w->w, w->h, back >= 0 ? (uint32_t)back : 0x000000);
+        const uint32_t line = !w->enabled ? conGrey : focused ? conGold : conOrange;
+        const int bar = w->h / 8 > 3 ? w->h / 8 : 3;
+        roundRect(w->x, w->y, bar, w->h, bar / 2, line);
+        roundRect(w->x + w->w - bar, w->y, bar, w->h, bar / 2, line);
+        g_ui->fill(w->x, w->y + w->h - 3, w->w, 3, line);
+        int size = 3;
+        while (size > 1 && textHeight(size) > w->h - 8)
+            size--;
         const char *shown = w->text;
-        while (*shown != 0 && textWidth(shown, size) > w->w - 16 - 2 * size)
+        while (*shown != 0 && textWidth(shown, size) > w->w - 2 * bar - 12 - 4 * size)
             shown++;
-        const int ty = w->y + (w->h - textHeight(size)) / 2 + size / 2;
-        const uint32_t typed = !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink
-                             : back >= 0 ? readableOn((uint32_t)back) : conSky;
-        drawText(w->x + 8, ty, shown, typed, size);
+        const int ty = w->y + (w->h - 3 - textHeight(size)) / 2 + dotHeight(size) / 2;
+        const uint32_t typed = !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : conOrange;
+        drawText(w->x + bar + 6, ty, shown, typed, size);
+        // the caret: a block where the next letter goes
         if (focused && (ui.ticks / 40) % 2 == 0)
-            g_ui->fill(w->x + 8 + textWidth(shown, size) + (*shown != 0 ? size : 0), ty - 1, size > 1 ? 2 : 1,
-                       textHeight(size), typed);
+            g_ui->fill(w->x + bar + 6 + textWidth(shown, size) + (*shown != 0 ? size : 0), ty, 3 * size,
+                       textHeight(size) - dotHeight(size), typed);
         break;
     }
     case uiMenuKind:
-        // a pill in the row under the frame's bar
-        g_ui->fill(w->x, w->y, w->w, w->h, 0x000000);
-        consoleButton(w->x, w->y + 1, w->w, w->h - 4, w->text, pressed, focused && !pressed, w->enabled,
-                      back >= 0 ? (uint32_t)back : conLavender, ink);
+    {
+        // a tab in the frame's top bar
+        uint32_t face = back >= 0 ? (uint32_t)back : conLavender;
+        if (pressed)
+            face = conOrange;
+        else if (focused)
+            face = conCream;
+        g_ui->fill(w->x - 3, w->y, w->w + 6, w->h, 0x000000);
+        g_ui->fill(w->x, w->y, w->w, w->h, face);
+        const int size = fitSize(w->text, w->w - 6, w->h - 2, 2);
+        drawCaps(w->x + (w->w - textWidth(w->text, size)) / 2, w->y + (w->h - textHeight(size)) / 2 + 1, w->text,
+                 !w->enabled ? conDimText : 0x000000, size);
         break;
+    }
     case uiDropdownKind:
     {
-        // the option chosen on a pill, a black triangle at its end
+        // the option chosen on a flat field, and a small square button
         g_ui->fill(w->x, w->y, w->w, w->h, 0x000000);
-        uint32_t face = !w->enabled ? conGrey : back >= 0 ? (uint32_t)back : conSky;
-        if (pressed)
-            face = mix(face, 0xFFFFFF, 140);
+        uint32_t face = !w->enabled ? conGrey : back >= 0 ? (uint32_t)back : conPeach;
         if (focused)
-        {
-            pill(w->x, w->y, w->w, w->h, 0xFFFFFF);
-            pill(w->x + 3, w->y + 3, w->w - 6, w->h - 6, face);
-        }
-        else
-            pill(w->x, w->y, w->w, w->h, face);
+            face = conCream;
+        const int button = w->h - 4;
+        g_ui->fill(w->x, w->y + 2, w->w - button - 4, w->h - 4, face);
+        roundRect(w->x + w->w - button, w->y + 2, button, w->h - 4, 4, pressed ? conOrange : face);
         char chosen[SCRIPT_UI_TEXT];
         optionAt(w->text, w->value, chosen, sizeof(chosen));
-        const int size = fieldSize(w->h);
-        const int arrow = w->h / 5 > 3 ? w->h / 5 : 3;
-        while (chosen[0] != 0 && textWidth(chosen, size) > w->w - w->h / 2 - 4 * arrow - 8)
+        int size = 2;
+        while (size > 1 && textHeight(size) > w->h - 8)
+            size--;
+        while (chosen[0] != 0 && textWidth(chosen, size) > w->w - button - 16)
             chosen[strlen(chosen) - 1] = 0;
         const uint32_t color = !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : 0x000000;
-        drawCaps(w->x + w->h / 2, w->y + (w->h - textHeight(size)) / 2 + size / 2, chosen, color, size);
-        downArrow(w->x + w->w - w->h / 2 - arrow, w->y + w->h / 2, arrow, color);
+        drawCaps(w->x + 6, w->y + (w->h - textHeight(size)) / 2 + dotHeight(size) / 2, chosen, color, size);
+        downArrow(w->x + w->w - button / 2 - 1, w->y + w->h / 2, button / 4 > 3 ? button / 4 : 3, color);
         break;
     }
     case uiCanvasKind:
     {
         Canvas *c = canvasOf(w);
-        frame(w->x, w->y, w->w, w->h, 2, conLavender);
+        frame(w->x, w->y, w->w, w->h, 2, 0x333333);
         if (c == NULL)
             break;
         showCanvas(w, c, 0, 0, c->w - 1, c->h - 1);
@@ -796,8 +842,9 @@ static void drawWidget(int i, bool pressed)
     switch (w->kind)
     {
     case uiButtonKind:
+    case uiSideKind:
         drawButtonFace(w->x, w->y, w->w, w->h, w->text, pressed, focused, w->enabled,
-                       w->backColor >= 0 ? (uint32_t)w->backColor : console() ? conCycle[i % 5] : colFace,
+                       w->backColor >= 0 ? (uint32_t)w->backColor : colFace,
                        w->textColor, w->borderColor);
         break;
     case uiLabelKind:
@@ -935,57 +982,108 @@ static void drawWidget(int i, bool pressed)
 }
 
 // the window: its face and its title bar
-// The console's frame: a bar down the left side, joined by a rounded
-// elbow to a bar along the top that ends before the title; blocks of other
-// colours down the side, each with a code.
+// The console's frame: a side bar on the left, joined by rounded elbows to
+// a top bar and a bottom bar, both in segments; the title at the top bar's
+// end; blocks down the side bar with codes, or the uiSideButton()s; and a
+// black panel with rounded corners where the widgets are.
+
+// the side bar's blocks between the two elbows: their top and height
+static int sideBlocks(int *tops, int *heights, const uint32_t **colours)
+{
+    static const uint32_t deco[3] = {conPeach, conLavender, conTan};
+    static const int shares[3] = {33, 22, 45};
+    const int H = g_ui->height();
+    const int top = ui.topH * 3 + 8, bottom = H - ui.botH * 3 - 4;
+    const int buttons = ui.sideCount < 4 ? ui.sideCount : 4;
+    const int decoCount = buttons > 0 ? 2 : 3;
+    const int n = decoCount + buttons;
+    const int room = bottom - top - (n - 1) * 4;
+    int y = top;
+    for (int k = 0; k < n; k++)
+    {
+        int h;
+        if (buttons == 0)
+            h = room * shares[k] / 100;
+        else if (k < decoCount)
+            h = room * (k == 0 ? 22 : 16) / 100;
+        else
+            h = (room - room * 38 / 100) / buttons;
+        if (k == n - 1)
+            h = bottom - y;
+        tops[k] = y;
+        heights[k] = h;
+        y += h + 4;
+    }
+    *colours = deco;
+    return decoCount;
+}
+
 static void drawConsoleFrame()
 {
     const int W = g_ui->width(), H = g_ui->height();
-    const int side = ui.originX - 8; // the side bar's width
+    const int S = ui.sideW, T = ui.topH, B = ui.botH, R = ui.panelR;
     g_ui->fill(0, 0, W, H, 0x000000);
-    int y = 0;
-    if (ui.title[0] != 0)
+    char code[16];
+
+    // the top elbow: the side bar's top joined to the top bar
+    const int elbowTop = T * 3 + 4;
+    const int seg1 = S + W / 8;
+    g_ui->fill(0, 0, seg1, T, conOrange);
+    g_ui->fill(0, 0, S, elbowTop, conOrange);
+    const int outer = S * 2 / 3 < elbowTop ? S * 2 / 3 : elbowTop;
+    for (int j = 0; j < outer; j++)
+        g_ui->fill(0, j, cornerInset(outer, j), 1, 0x000000);
+    frameCode(0, code, sizeof(code));
+    drawText(S - textWidth(code, 1) - 4, elbowTop - textHeight(1) - 2, code, 0x000000, 1);
+    // the top bar: segments, then the title, then a rounded cap
+    const char *title = ui.title;
+    // as tall as the bar (its letters' 7 rows)
+    int titleSize = 4;
+    while (titleSize > 1 && 7 * dotHeight(titleSize) > T)
+        titleSize--;
+    const int titleW = title[0] != 0 ? textWidth(title, titleSize) : 0;
+    const int titleX = W - 22 - 8 - titleW;
+    int seg2 = W * 48 / 100;
+    if (seg2 > titleX - 40)
+        seg2 = titleX - 40;
+    if (seg2 > seg1 + 8)
+        g_ui->fill(seg1 + 4, 0, seg2 - seg1 - 4, T, conOrange);
+    if (titleX - 8 > seg2 + 4)
+        g_ui->fill(seg2 + 4, 0, titleX - 8 - seg2 - 4, T, conLavender);
+    roundRect(W - 22, 0, 22, T, T / 2, conOrange, 2 | 8);
+
+    // the bottom elbow and bar
+    const int elbowBottom = B * 3 + 4;
+    const int bseg1 = S + W / 5;
+    g_ui->fill(0, H - B, bseg1, B, conLavender);
+    g_ui->fill(0, H - elbowBottom, S, elbowBottom, conLavender);
+    const int outerB = S * 2 / 3 < elbowBottom ? S * 2 / 3 : elbowBottom;
+    for (int j = 0; j < outerB; j++)
+        g_ui->fill(0, H - 1 - j, cornerInset(outerB, j), 1, 0x000000);
+    const int bseg2 = W * 82 / 100;
+    g_ui->fill(bseg1 + 4, H - B, bseg2 - bseg1 - 4, B, conPeach);
+    g_ui->fill(bseg2 + 4, H - B, W - 22 - 4 - bseg2 - 4, B, conOrange);
+    roundRect(W - 22, H - B, 22, B, B / 2, conLavender, 2 | 8);
+
+    // the side bar's blocks: codes, or the side buttons drawn over them
+    int tops[8], heights[8];
+    const uint32_t *colours;
+    const int deco = sideBlocks(tops, heights, &colours);
+    for (int k = 0; k < deco; k++)
     {
-        const int bar = ui.barTop - 8; // the top bar's thickness
-        const int titleW = textWidth(ui.title, 2) + 16;
-        int barEnd = W - titleW - 34;
-        if (barEnd < side + 40)
-            barEnd = side + 40;
-        // the elbow: the corner of the frame rounded outside, hollowed inside
-        const int elbowH = ui.barTop + 34;
-        g_ui->fill(0, 0, barEnd, bar, conOrange);
-        g_ui->fill(0, 0, side, elbowH, conOrange);
-        const int outer = side < elbowH ? side : elbowH;
-        for (int j = 0; j < outer; j++)
-            g_ui->fill(0, j, cornerInset(outer, j), 1, 0x000000);
-        // the inner corner: a black quarter round where the two bars meet
-        const int r = bar < 12 ? bar : 12;
-        g_ui->fill(side, bar, r, r, conOrange);
-        roundRect(side, bar, 2 * r, 2 * r, r, 0x000000, 1);
-        // the bar's end, a pill cap after the title, and the title
-        drawCaps(barEnd + 8, (bar - textHeight(2)) / 2 + 1, ui.title, conOrange, 2);
-        roundRect(W - 22, 0, 22, bar, bar / 2, conOrange, 2 | 8);
-        y = elbowH + 4;
+        g_ui->fill(0, tops[k], S, heights[k], colours[k]);
+        frameCode(k + 1, code, sizeof(code));
+        if (heights[k] > textHeight(1) + 4)
+            drawText(S - textWidth(code, 1) - 4, tops[k] + heights[k] - textHeight(1) - 2, code, 0x000000, 1);
     }
-    // the blocks down the side, then a last one to the bottom
-    static const uint32_t blocks[] = {conLavender, conPeach, conSky, conRed, conGold, conBlue};
-    char code[12];
-    for (int n = 0; y < H; n++)
-    {
-        int h = 46 + (n * 37) % 41;
-        if (y + h + 30 > H)
-            h = H - y;
-        g_ui->fill(0, y, side, h, blocks[n % 6]);
-        frameCode(n, code, sizeof(code));
-        if (h > 14 && textWidth(code, 1) <= side - 4)
-            drawText(side - textWidth(code, 1) - 3, y + h - 10, code, 0x000000, 1);
-        y += h + 4;
-    }
-    if (ui.barHeight > 0)
-    {
-        // under the menus: a thin line
-        g_ui->fill(ui.originX, ui.barTop + ui.barHeight - 2, W - ui.originX, 2, conLavender);
-    }
+
+    // the panel: black, its left corners rounded into the elbows
+    g_ui->fill(S, T, R, R, conOrange);
+    g_ui->fill(S, H - B - R, R, R, conLavender);
+    roundRect(S, T, W - S, H - T - B, R, 0x000000, 1 | 4);
+    // the title, last: in the top bar's gap
+    if (title[0] != 0)
+        drawCaps(titleX, (T - 7 * dotHeight(titleSize)) / 2, title, conOrange, titleSize);
 }
 
 static void drawWindow()
@@ -1075,11 +1173,28 @@ static void dialogFrame(int bx, int by, int boxW, int boxH, int titleH, const ch
 {
     if (console())
     {
-        roundRect(bx, by, boxW, boxH, 14, conLavender);
-        roundRect(bx + 3, by + 3, boxW - 6, boxH - 6, 11, 0x000000);
-        roundRect(bx + 3, by + 3, boxW - 6, titleH, titleH / 2, conOrange, 1 | 2);
+        // a bracket: a blue bar down the left joined by rounded corners to
+        // a top bar (the title at its end) and a bottom bar
+        const int L = 12, T = 8;
+        g_ui->fill(bx, by, boxW, boxH, 0x000000);
+        roundRect(bx, by, L * 2, boxH, L, conBlue, 1 | 4);
+        g_ui->fill(bx + L, by + T, L, boxH - 2 * T, 0x000000);
+        g_ui->fill(bx, by + boxH / 3, L, boxH / 3, conLavender);
+        g_ui->fill(bx + L, by, boxW * 3 / 10, T, conBlue);
         const int tw = textWidth(title, size);
-        drawCaps(bx + boxW - 14 - tw, by + 7, title, 0x000000, size);
+        const int titleX = bx + boxW - 18 - 6 - tw;
+        if (titleX - 6 > bx + L + boxW * 3 / 10 + 4)
+            g_ui->fill(bx + L + boxW * 3 / 10 + 4, by, titleX - 6 - (bx + L + boxW * 3 / 10 + 4), T, conLavender);
+        drawCaps(titleX, by + T / 2 - textHeight(size) / 2 + dotHeight(size) / 2, title, conBlue, size);
+        roundRect(bx + boxW - 14, by, 14, T, T / 2, conBlue, 2 | 8);
+        g_ui->fill(bx + L, by + boxH - T, boxW * 3 / 10, T, conBlue);
+        g_ui->fill(bx + L + boxW * 3 / 10 + 4, by + boxH - T, boxW - L - boxW * 3 / 10 - 4 - 18, T, conLavender);
+        roundRect(bx + boxW - 14, by + boxH - T, 14, T, T / 2, conLavender, 2 | 8);
+        // the inner corners, rounded
+        g_ui->fill(bx + L, by + T, 6, 6, conBlue);
+        roundRect(bx + L, by + T, 12, 12, 6, 0x000000, 1);
+        g_ui->fill(bx + L, by + boxH - T - 6, 6, 6, conBlue);
+        roundRect(bx + L, by + boxH - T - 12, 12, 12, 6, 0x000000, 4);
         return;
     }
     g_ui->fill(bx, by, boxW, boxH, colBack);
@@ -1089,11 +1204,22 @@ static void dialogFrame(int bx, int by, int boxW, int boxH, int titleH, const ch
     drawText(bx + 9, by + 7, title, colTitleText, size);
 }
 
+// a dialog's button in the console look: the one the keyboard is on
+// orange (cream when it is the only one), the others cream
+static void dialogButton(int x, int y, int w, int h, const char *text, bool pressed, bool focused, int count)
+{
+    if (console())
+        consoleButton(x, y, w, h, text, pressed, false, true,
+                      focused && count > 1 ? conOrange : conCream, -1, SCRIPT_UI_ALIGN_CENTRE, 2);
+    else
+        drawButtonFace(x, y, w, h, text, pressed, focused, true, colFace, -1, -1);
+}
+
 // a window's text
 static void dialogText(int x, int y, const char *s, int size)
 {
     if (console())
-        drawCaps(x, y, s, conPeach, size);
+        drawCaps(x, y, s, conText, size);
     else
         drawText(x, y, s, colText, size);
 }
@@ -1113,8 +1239,8 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
     if (count <= 0)
         return popupCancelled;
     const int W = g_ui->width(), H = g_ui->height();
-    const int size = W >= 400 ? 2 : 1;
-    const int lineH = textHeight(size) + 8;
+    const int size = console() ? 1 : W >= 400 ? 2 : 1;
+    const int lineH = textHeight(size) + (console() ? 6 : 8);
     int w = aw;
     for (int i = 0; i < count; i++)
         if (textWidth(labels[i], size) + 24 > w)
@@ -1144,16 +1270,15 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
         {
             if (console())
             {
-                // black, a lavender border; the line chosen on an orange pill
-                roundRect(x, y, w, h, 10, conLavender);
-                roundRect(x + 2, y + 2, w - 4, h - 4, 8, 0x000000);
+                // flat rows, peach, their text at their right; the line
+                // chosen orange
+                g_ui->fill(x, y, w, h, 0x000000);
                 for (int i = 0; i < count; i++)
                 {
                     const bool on = i == hot && enabled[i];
-                    if (on)
-                        pill(x + 4, y + 2 + i * lineH, w - 8, lineH, conOrange);
-                    drawCaps(x + 14, y + 2 + i * lineH + 4, labels[i],
-                             !enabled[i] ? conDimText : on ? 0x000000 : conPeach, size);
+                    g_ui->fill(x + 2, y + 2 + i * lineH, w - 4, lineH - 2, on ? conOrange : conPeach);
+                    drawCaps(x + w - 8 - textWidth(labels[i], size), y + 2 + i * lineH + (lineH - 2 - textHeight(size)) / 2 + 1,
+                             labels[i], !enabled[i] ? conDimText : 0x000000, size);
                 }
             }
             else
@@ -1585,19 +1710,31 @@ void scriptUiBegin(const char *title, uint32_t handle)
     ui.ex = (executable *)(uintptr_t)handle;
     ui.theme = nextTheme;
     colBack = console() ? 0x000000 : 0xC0C0C0;
-    if (console())
-    {
-        // the frame's side bar, then the widgets: their x counts from there
-        int side = g_ui->width() / 12;
-        side = side < 28 ? 28 : side > 64 ? 64 : side;
-        ui.originX = side + 8;
-    }
+    const int W = g_ui->width(), H = g_ui->height();
     if (title != NULL && title[0] != 0)
     {
         snprintf(ui.title, sizeof(ui.title), "%s", title);
         ui.top = textHeight(2) + 10;
     }
     ui.barTop = ui.top;
+    ui.contentRight = W;
+    ui.contentBottom = H;
+    if (console())
+    {
+        // the frame: a side bar, a top bar and a bottom bar; the widgets'
+        // x counts from the panel's padding, right of the side bar
+        ui.sideW = W * 18 / 100;
+        ui.sideW = ui.sideW < 56 ? 56 : ui.sideW > 160 ? 160 : ui.sideW;
+        ui.topH = H / 16 < 14 ? 14 : H / 16;
+        ui.botH = H / 22 < 10 ? 10 : H / 22;
+        ui.panelR = ui.topH + ui.topH / 2;
+        ui.originX = ui.sideW + W / 16;
+        ui.contentRight = W - W / 40;
+        ui.contentBottom = H - ui.botH - 6;
+        // menus: tabs in the top bar, after its first segment
+        ui.barTop = 0;
+        ui.barNext = W / 8 + 4 - (W / 16);
+    }
     drawWindow();
 }
 
@@ -1666,10 +1803,19 @@ int scriptUiMenu(const char *title)
 {
     if (!ready("uiMenu"))
         return -1;
+    if (console())
+    {
+        // a tab in the frame's top bar: the widgets do not move
+        const int size = textHeight(2) <= ui.topH - 2 ? 2 : 1;
+        const int w = textWidth(title != NULL ? title : "", size) + 16;
+        const int id = addWidget("uiMenu", uiMenuKind, ui.barNext, 0, w, ui.topH, title);
+        if (id >= 0)
+            ui.barNext += w + 4;
+        return id;
+    }
     const int size = 2;
     const int h = textHeight(size) + 10;
-    // a pill in the console look: room for its round ends
-    const int w = textWidth(title != NULL ? title : "", size) + (console() ? h + 16 : 16);
+    const int w = textWidth(title != NULL ? title : "", size) + 16;
     const bool first = ui.barHeight == 0;
     // (addWidget() adds the frame's width: barNext counts from there too)
     const int id = addWidget("uiMenu", uiMenuKind, ui.barNext, ui.barTop, w, h, title);
@@ -1701,6 +1847,65 @@ int scriptUiMenuItem(int menu, const char *text)
         ui.widgets[id].parent = (int16_t)menu;
         ui.widgets[id].dirty = false;
     }
+    return id;
+}
+
+// ---- buttons in the frame's side bar ----
+
+// Where the side buttons go: in the console look, the side bar's blocks
+// above its bottom elbow; in the classic look, a row along the bottom of
+// the window (uiHeight() is then above it).
+static void placeSideButtons()
+{
+    int k = 0;
+    if (console())
+    {
+        int tops[8], heights[8];
+        const uint32_t *colours;
+        const int deco = sideBlocks(tops, heights, &colours);
+        for (int i = 0; i < ui.count; i++)
+            if (ui.widgets[i].kind == uiSideKind)
+            {
+                Widget *w = &ui.widgets[i];
+                const bool shown = k < 4;
+                w->x = 0;
+                w->w = (int16_t)ui.sideW;
+                w->y = (int16_t)(shown ? tops[deco + k] : -100);
+                w->h = (int16_t)(shown ? heights[deco + k] : 4);
+                w->visible = shown;
+                k++;
+            }
+        return;
+    }
+    const int H = g_ui->height(), W = g_ui->width();
+    const int bw = W >= 640 ? 140 : 100, bh = 34;
+    ui.bottomReserve = ui.sideCount > 0 ? bh + 10 : 0;
+    for (int i = 0; i < ui.count; i++)
+        if (ui.widgets[i].kind == uiSideKind)
+        {
+            Widget *w = &ui.widgets[i];
+            w->x = (int16_t)(6 + k * (bw + 6));
+            w->y = (int16_t)(H - bh - 6);
+            w->w = (int16_t)bw;
+            w->h = (int16_t)bh;
+            k++;
+        }
+}
+
+// A button in the frame's side bar, the next one down (4 at most): in the
+// console look a block of the bar with its label at its bottom right, in
+// the classic look a button in a row at the bottom. Its number, as any
+// widget's. Create them first: they take room the layout must leave.
+int scriptUiSideButton(const char *text)
+{
+    if (!ready("uiSideButton"))
+        return -1;
+    const int id = addWidget("uiSideButton", uiSideKind, 0, 0, 10, 10, text);
+    if (id < 0)
+        return -1;
+    ui.sideCount++;
+    placeSideButtons();
+    drawWindow();
     return id;
 }
 
@@ -1928,8 +2133,9 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
     if (label == NULL)
         label = "";
     const int W = g_ui->width(), H = g_ui->height();
-    const int size = W >= 400 ? 2 : 1;
-    const int buttonW = W >= 400 ? 96 : 64, buttonH = W >= 400 ? 36 : 26, gap = 10;
+    const int size = console() ? (W >= 640 ? 2 : 1) : W >= 400 ? 2 : 1;
+    const int buttonW = console() ? (W >= 640 ? 80 : 56) : W >= 400 ? 96 : 64;
+    const int buttonH = console() ? (W >= 640 ? 30 : 22) : W >= 400 ? 36 : 26, gap = 10;
     const int titleH = textHeight(size) + 8, fieldH = textHeight(size) + 12;
     int boxW = W >= 400 ? 360 : W - 8;
     if (boxW > W - 8)
@@ -1948,28 +2154,38 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
         if (redraw || ticks % 40 == 0)
         {
             dialogFrame(bx, by, boxW, boxH, titleH, title, size);
-            dialogText(bx + 16, by + 4 + titleH + 12, label, size);
+            const int in = console() ? 30 : 16; // the console's bracket on the left
+            dialogText(bx + in, by + 4 + titleH + 12, label, size);
+            const uint32_t typedColor = console() ? conOrange : colText;
+            const char *shown = typed;
+            while (*shown != 0 && textWidth(shown, size) > boxW - in - 16 - 12 - 4 * size)
+                shown++;
             if (console())
             {
-                roundRect(bx + 16, fieldY, boxW - 32, fieldH, 8, conOrange);
-                roundRect(bx + 18, fieldY + 2, boxW - 36, fieldH - 4, 6, 0x000000);
+                // as a text box: an orange line under it, two upright bars
+                const int fx = bx + in, fw = boxW - in - 16;
+                g_ui->fill(fx, fieldY, fw, fieldH, 0x000000);
+                roundRect(fx, fieldY, 4, fieldH, 2, conOrange);
+                roundRect(fx + fw - 4, fieldY, 4, fieldH, 2, conOrange);
+                g_ui->fill(fx, fieldY + fieldH - 3, fw, 3, conOrange);
+                drawText(fx + 10, fieldY + 4, shown, typedColor, size);
+                if ((ticks / 40) % 2 == 0)
+                    g_ui->fill(fx + 10 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 4, 3 * size,
+                               textHeight(size) - dotHeight(size), typedColor);
             }
             else
             {
                 g_ui->fill(bx + 16, fieldY, boxW - 32, fieldH, colField);
                 bevel(bx + 16, fieldY, boxW - 32, fieldH, colField, false);
+                drawText(bx + 22, fieldY + 6, shown, typedColor, size);
+                if ((ticks / 40) % 2 == 0)
+                    g_ui->fill(bx + 22 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 5, 2,
+                               textHeight(size), typedColor);
             }
-            const char *shown = typed;
-            while (*shown != 0 && textWidth(shown, size) > boxW - 32 - 12 - 2 * size)
-                shown++;
-            const uint32_t typedColor = console() ? conSky : colText;
-            drawText(bx + 22, fieldY + 6, shown, typedColor, size);
-            if ((ticks / 40) % 2 == 0)
-                g_ui->fill(bx + 22 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 5, 2,
-                           textHeight(size), typedColor);
             for (int i = 0; i < 2; i++)
-                drawButtonFace(buttonsX + i * (buttonW + gap), buttonsY, buttonW, buttonH, labels[i], down == i,
-                               false, true, colFace, -1, -1);
+                // (the console look shows OK as the one Enter presses)
+                dialogButton(buttonsX + i * (buttonW + gap), buttonsY, buttonW, buttonH, labels[i], down == i,
+                             console() && i == 0, 2);
             g_ui->present();
             redraw = false;
         }
@@ -2157,6 +2373,9 @@ void scriptUiSet(int id, int property, int value)
     case SCRIPT_UI_ENABLED:
         w->enabled = value != 0;
         break;
+    case SCRIPT_UI_ALIGN:
+        w->align = (int8_t)(value >= SCRIPT_UI_ALIGN_AUTO && value <= SCRIPT_UI_ALIGN_RIGHT ? value : 0);
+        break;
     case SCRIPT_UI_X:
         w->x = (int16_t)(value + ui.originX);
         break;
@@ -2199,6 +2418,8 @@ int scriptUiGet(int id, int property)
         return w->visible ? 1 : 0;
     case SCRIPT_UI_ENABLED:
         return w->enabled ? 1 : 0;
+    case SCRIPT_UI_ALIGN:
+        return w->align;
     case SCRIPT_UI_X:
         return w->x - ui.originX;
     case SCRIPT_UI_Y:
@@ -2248,7 +2469,7 @@ int scriptUiMessage(const char *title, const char *text, const char *buttons)
     }
     // the text in lines: cut at spaces to the window's width, and at \n
     const int W = g_ui->width(), H = g_ui->height();
-    const int size = W >= 400 ? 2 : 1;
+    const int size = console() ? (W >= 640 ? 2 : 1) : W >= 400 ? 2 : 1;
     const int maxLine = W - 60;
     char lines[6][SCRIPT_UI_TEXT * 2];
     int lineCount = 0, widest = 0;
@@ -2291,9 +2512,10 @@ int scriptUiMessage(const char *title, const char *text, const char *buttons)
         lineCount++;
     }
     // the window: as wide as its text or its buttons
-    const int buttonW = W >= 400 ? 96 : 64, buttonH = W >= 400 ? 36 : 26, gap = 10;
+    const int buttonW = console() ? (W >= 640 ? 80 : 56) : W >= 400 ? 96 : 64;
+    const int buttonH = console() ? (W >= 640 ? 30 : 22) : W >= 400 ? 36 : 26, gap = 10;
     const int titleH = textHeight(size) + 8, lineH = textHeight(size) + 4;
-    int boxW = widest + 40;
+    int boxW = widest + (console() ? 60 : 40);
     if (boxW < count * (buttonW + gap) + gap + 20)
         boxW = count * (buttonW + gap) + gap + 20;
     if (boxW < textWidth(title, size) + 30)
@@ -2316,10 +2538,10 @@ int scriptUiMessage(const char *title, const char *text, const char *buttons)
         {
             dialogFrame(bx, by, boxW, boxH, titleH, title, size);
             for (int i = 0; i < lineCount; i++)
-                dialogText(bx + 20, by + 4 + titleH + 14 + i * lineH, lines[i], size);
+                dialogText(bx + (console() ? 30 : 20), by + 4 + titleH + 14 + i * lineH, lines[i], size);
             for (int i = 0; i < count; i++)
-                drawButtonFace(buttonsX + i * (buttonW + gap), buttonsY, buttonW, buttonH, labels[i], down == i,
-                               focus == i, true, colFace, -1, -1);
+                dialogButton(buttonsX + i * (buttonW + gap), buttonsY, buttonW, buttonH, labels[i], down == i,
+                             focus == i, count);
             g_ui->present();
             redraw = false;
         }
@@ -2415,8 +2637,28 @@ void scriptUiTheme(int theme)
 }
 
 // the room for the widgets: the screen, less the console's frame
-int scriptUiWidth() { return g_ui != NULL ? g_ui->width() - (ui.begun ? ui.originX : 0) : 0; }
-int scriptUiHeight() { return g_ui != NULL ? g_ui->height() : 0; }
+int scriptUiWidth()
+{
+    if (g_ui == NULL)
+        return 0;
+    return ui.begun ? ui.contentRight - ui.originX : g_ui->width();
+}
+
+// the first row free for the widgets: under the title bar, or the
+// console's top bar
+int scriptUiTop()
+{
+    if (!ui.begun)
+        return 0;
+    return console() ? ui.topH + 14 : ui.top + 4;
+}
+
+int scriptUiHeight()
+{
+    if (g_ui == NULL)
+        return 0;
+    return ui.begun ? ui.contentBottom - ui.bottomReserve : g_ui->height();
+}
 
 void registerUiBuiltins()
 {
@@ -2460,6 +2702,8 @@ void registerUiBuiltins()
         {"void", "uiRun", NULL, (void *)scriptUiRun},
         {"void", "uiQuit", NULL, (void *)scriptUiQuit},
         {"void", "uiTheme", "int", (void *)scriptUiTheme},
+        {"int", "uiSideButton", "char*", (void *)scriptUiSideButton},
+        {"int", "uiTop", NULL, (void *)scriptUiTop},
         {"int", "uiWidth", NULL, (void *)scriptUiWidth},
         {"int", "uiHeight", NULL, (void *)scriptUiHeight},
         // the properties' (w.textColor = c;): see addProperty() below
@@ -2488,6 +2732,7 @@ void registerUiBuiltins()
         {"visible", SCRIPT_UI_VISIBLE}, {"enabled", SCRIPT_UI_ENABLED},
         {"x", SCRIPT_UI_X},             {"y", SCRIPT_UI_Y},
         {"width", SCRIPT_UI_WIDTH},     {"height", SCRIPT_UI_HEIGHT},
+        {"align", SCRIPT_UI_ALIGN},
     };
     for (unsigned i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++)
         addProperty(numbers[i].name, numbers[i].id, "__uiSet", "__uiGet");

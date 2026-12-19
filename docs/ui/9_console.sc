@@ -1,171 +1,260 @@
-// 9_console.sc: a home-control panel in the console look.
+// 9_console.sc: the calculator in the console look.
 //
-// uiTheme(1) before uiBegin() switches every widget to the console look: a
-// black screen framed by flat coloured bars, pill buttons, capitals. The
-// widgets are the same as in the classic look; their x counts from the
-// frame's right edge, and uiWidth() is the room right of it. The layout is
-// computed from uiWidth() and uiHeight(), so it fits any screen.
+// uiTheme(1) before uiBegin(): a black panel in a frame of flat coloured
+// bars, pill keys, tall capitals. Clear and Quit are buttons of the frame's
+// side bar (uiSideButton()). The layout comes from uiTop(), uiWidth() and
+// uiHeight(), the room inside the frame, so it fits any screen.
 //
-// The four rooms' buttons switch their equipment on and off (their colour
-// and text follow), the slider sets the heating's temperature, Night mode
-// dims everything, All off switches everything off, and Exit asks before
-// leaving. Keys: l, h, d, a for the rooms, q to exit.
+// Keys: 0 to 9 and the point, + - * /, =, % for percent, r for the root,
+// s for sine, o for cosine, c to clear, q to quit.
 
-int rooms[4];            // the buttons
-int state[4];            // 1: on
-char *names = "LIGHTS|HEATING|DOORS|ALARM";
-int temperature;         // the slider
-int reading;             // its value, shown
-int night;               // the checkbox
-int status;              // the line at the bottom
-char text[24];
+#define KEYS 20
 
-// the name of room k, with ON or OFF after it
-void roomText(int k)
+// the keys, row by row: r is the root, s the sine, o the cosine
+char *faces = "789/r456*%123-s0.=+o";
+int keys[KEYS];
+int result;              // the number
+int pending;             // the operation waiting, at its right
+char one[2];
+
+float acc = 0.0;
+float entry = 0.0;
+int op = 0;
+int fresh = 1;
+int point = 0;
+int decimals = 0;
+int digits = 0;
+float scale = 1.0;
+
+float root(float x)
 {
-   int i = 0;
-   int n = 0;
-   // the k-th name of names
-   int part = 0;
-   while (names[i] != 0 && part < k)
-   {
-      if (names[i] == '|')
-         part++;
-      i++;
-   }
-   while (names[i] != 0 && names[i] != '|')
-   {
-      text[n] = names[i];
-      n++;
-      i++;
-   }
-   text[n] = ' ';
-   n++;
-   if (state[k] == 1)
-   {
-      text[n] = 'O';
-      text[n + 1] = 'N';
-      n = n + 2;
-   }
-   else
-   {
-      text[n] = 'O';
-      text[n + 1] = 'F';
-      text[n + 2] = 'F';
-      n = n + 3;
-   }
-   text[n] = 0;
+   if (x <= 0.0)
+      return 0.0;
+   float r = x;
+   if (r < 1.0)
+      r = 1.0;
+   for (int i = 0; i < 24; i++)
+      r = (r + x / r) * 0.5;
+   return r;
 }
 
-// a room's button as its state: lit when on, dark when off
-void showRoom(int k)
+// the operation waiting, on the small pill (x for *)
+void showOp()
 {
-   roomText(k);
-   rooms[k].text = text;
-   if (state[k] == 1)
-   {
-      rooms[k].backColor = 0xFF9900;     // orange
-      if (night.value == 1)
-         rooms[k].backColor = 0xCC6666;  // red at night
-   }
-   else
-      rooms[k].backColor = 0x444444;     // grey
-   rooms[k].textColor = 0x000000;
-   if (state[k] == 0)
-      rooms[k].textColor = 0xAAAAAA;
+   one[0] = op;
+   if (op == '*')
+      one[0] = 'x';
+   one[1] = 0;
+   pending.text = one;
 }
 
-void onRoom(int id)
+void showResult()
+{
+   uiSetFloat(result, entry, -6);
+   fresh = 1;
+}
+
+void clearAll()
+{
+   acc = 0.0;
+   entry = 0.0;
+   op = 0;
+   fresh = 1;
+   showOp();
+   uiSetText(result, "0");
+}
+
+void fail(char *why)
+{
+   clearAll();
+   uiMessage("Calculator", why, "OK");
+}
+
+void startNumber()
+{
+   if (fresh == 1)
+   {
+      entry = 0.0;
+      fresh = 0;
+      point = 0;
+      decimals = 0;
+      digits = 0;
+      scale = 1.0;
+   }
+}
+
+void typeDigit(int d)
+{
+   startNumber();
+   if (digits >= 7)
+      return;
+   digits++;
+   float f = d;
+   if (point == 0)
+      entry = entry * 10.0 + f;
+   else
+   {
+      scale = scale / 10.0;
+      entry = entry + f * scale;
+      decimals++;
+   }
+   uiSetFloat(result, entry, decimals);
+}
+
+int apply()
+{
+   if (op == 0)
+      acc = entry;
+   else if (op == '+')
+      acc = acc + entry;
+   else if (op == '-')
+      acc = acc - entry;
+   else if (op == '*')
+      acc = acc * entry;
+   else if (op == '/')
+   {
+      if (entry == 0.0)
+         return 0;
+      acc = acc / entry;
+   }
+   entry = acc;
+   return 1;
+}
+
+void onKey(int id)
 {
    int k = 0;
-   while (k < 3 && rooms[k] != id)
+   while (k < KEYS - 1 && keys[k] != id)
       k++;
-   state[k] = 1 - state[k];
-   showRoom(k);
-   roomText(k);
-   status.text = text;
-}
-
-void onTemperature(int id)
-{
-   uiSetNumber(reading, temperature.value);
-   status.text = "HEATING SET";
-}
-
-void onNight(int id)
-{
-   for (int k = 0; k < 4; k++)
-      showRoom(k);
-   if (night.value == 1)
-      status.text = "NIGHT MODE";
-   else
-      status.text = "DAY MODE";
-}
-
-void onAllOff(int id)
-{
-   for (int k = 0; k < 4; k++)
+   int c = faces[k];
+   if (c >= '0' && c <= '9')
+      typeDigit(c - '0');
+   else if (c == '.')
    {
-      state[k] = 0;
-      showRoom(k);
+      startNumber();
+      point = 1;
+      uiSetFloat(result, entry, 0);
    }
-   status.text = "ALL OFF";
+   else if (c == 'r')
+   {
+      if (entry < 0.0)
+      {
+         fail("No square root of a negative number.");
+         return;
+      }
+      entry = root(entry);
+      showResult();
+   }
+   else if (c == 's')
+   {
+      entry = sin(entry * 0.01745329);
+      showResult();
+   }
+   else if (c == 'o')
+   {
+      entry = sin((entry + 90.0) * 0.01745329);
+      showResult();
+   }
+   else if (c == '%')
+   {
+      if (op != 0)
+         entry = acc * entry / 100.0;
+      else
+         entry = entry / 100.0;
+      showResult();
+   }
+   else
+   {
+      if (apply() == 0)
+      {
+         fail("Cannot divide by 0.");
+         return;
+      }
+      op = c;
+      if (c == '=')
+         op = 0;
+      showResult();
+      showOp();
+   }
 }
 
-void onExit(int id)
+void onClear(int id)
 {
-   if (uiMessage("Exit", "Leave the control panel?", "Yes|No") == 0)
-      uiQuit();
+   clearAll();
+}
+
+void onQuit(int id)
+{
+   uiQuit();
 }
 
 int main()
 {
-   uiTheme(1);                       // the console look
-   uiBegin("Home control");
-   int w = uiWidth();
-   int h = uiHeight();
-   int m = 8;
-   int top = 34;
-   int left = w * 2 / 5;             // the rooms' column
-
-   // the rooms, down the left
-   int bh = (h - top - m * 5) / 4;
-   if (bh > 64)
-      bh = 64;
-   for (int k = 0; k < 4; k++)
-   {
-      rooms[k] = uiButton(0, top + k * (bh + m), left - m, bh, "");
-      uiOnPress(rooms[k], onRoom);
-      showRoom(k);
-   }
-   uiKey(rooms[0], 'l');
-   uiKey(rooms[1], 'h');
-   uiKey(rooms[2], 'd');
-   uiKey(rooms[3], 'a');
-
-   // the heating, on the right
-   int x = left + m;
-   int rw = w - x - m;
-   uiLabel(x, top, rw, 26, "Temperature");
-   temperature = uiSlider(x, top + 32, rw - 70, 34, 15, 28);
-   reading = uiLabel(x + rw - 60, top + 32, 60, 34, "21");
-   temperature.value = 21;
-   uiOnPress(temperature, onTemperature);
-   night = uiCheckbox(x, top + 80, rw, 32, "Night mode");
-   uiOnPress(night, onNight);
-
-   // the commands
-   int all = uiButton(x, top + 128, rw / 2 - m / 2, 44, "All off");
-   int quit = uiButton(x + rw / 2 + m / 2, top + 128, rw / 2 - m / 2, 44, "Exit");
-   all.backColor = 0xCC6666;
-   quit.backColor = 0x9999FF;
-   uiOnPress(all, onAllOff);
-   uiOnPress(quit, onExit);
+   uiTheme(1);
+   uiBegin("Calculator");
+   // the side bar's buttons first: they take room in the frame
+   int clear = uiSideButton("Clear");
+   int quit = uiSideButton("Quit");
+   clear.backColor = 0xCC6666;
+   quit.backColor = 0xCC9966;
+   uiOnPress(clear, onClear);
+   uiOnPress(quit, onQuit);
+   uiKey(clear, 'c');
    uiKey(quit, 'q');
 
-   // the last thing done, in a box at the bottom
-   status = uiLabel(x, h - 40, rw, 32, "READY");
-   status.borderColor = 0xCC99CC;
+   int w = uiWidth();
+   int h = uiHeight();
+   int top = uiTop();
+   int m = 8;
+
+   // the display: a caption, the number at the right, a line under it,
+   // and the operation waiting on a small pill
+   int displayH = h / 6;
+   int opW = displayH * 3 / 2;
+   int caption = uiLabel(0, top - 14, 100, 16, "Entry");
+   caption.textColor = 0xFF9900;
+   result = uiLabel(0, top, w - opW - m * 2, displayH, "0");
+   result.align = 3;
+   result.textColor = 0xFF9900;
+   int line = uiLabel(0, top + displayH + 2, w - opW - m * 2, 3, "");
+   line.backColor = 0xFF9900;
+   pending = uiButton(w - opW, top + displayH / 2 - displayH / 4, opW, displayH / 2, "");
+   pending.backColor = 0xFF9900;
+
+   // 4 rows of 5 keys
+   int gridTop = top + displayH + 16;
+   int cellW = (w - m * 4) / 5;
+   int cellH = (h - gridTop - m * 3) / 4;
+   one[1] = 0;
+   for (int i = 0; i < KEYS; i++)
+   {
+      int col = i % 5;
+      int row = i / 5;
+      int c = faces[i];
+      one[0] = c;
+      keys[i] = uiButton(col * (cellW + m), gridTop + row * (cellH + m), cellW, cellH, one);
+      uiOnPress(keys[i], onKey);
+      uiKey(keys[i], c);
+      if (c == '*')
+         keys[i].text = "x";
+      if (c == 'r')
+         keys[i].text = "sqrt";
+      if (c == 's')
+         keys[i].text = "sin";
+      if (c == 'o')
+         keys[i].text = "cos";
+      // the colours: digits peach (the default), operations orange,
+      // functions lavender with their name at the bottom right, = blue
+      if (c == '=')
+         keys[i].backColor = 0x9999FF;
+      else if (c == 'r' || c == 's' || c == 'o' || c == '%')
+      {
+         keys[i].backColor = 0xCC99CC;
+         keys[i].align = 3;
+      }
+      else if (c != '.' && (c < '0' || c > '9'))
+         keys[i].backColor = 0xFF9900;
+   }
 
    uiRun();
    return 0;
