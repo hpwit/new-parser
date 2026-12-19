@@ -576,16 +576,17 @@ static void consoleCalculator()
     scriptUiSet(quitButton, SCRIPT_UI_BACK_COLOR, 0xCC9966);
     const int w = scriptUiWidth(), h = scriptUiHeight(), top = scriptUiTop(), m = 8;
     const int displayH = h / 6, opW = displayH * 3 / 2;
-    int caption = scriptUiLabel(0, top - 14, 100, 16, "Entry");
+    int caption = scriptUiLabel(0, top - 10, 100, 18, "Entry");
     scriptUiSet(caption, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
-    int result = scriptUiLabel(0, top, w - opW - m * 2, displayH, "1234.5");
+    const int numberTop = top + 8;
+    int result = scriptUiLabel(0, numberTop, w - opW - m * 2, displayH, "1234.5");
     scriptUiSet(result, SCRIPT_UI_ALIGN, SCRIPT_UI_ALIGN_RIGHT);
     scriptUiSet(result, SCRIPT_UI_TEXT_COLOR, 0xFF9900);
-    int line = scriptUiLabel(0, top + displayH + 2, w - opW - m * 2, 3, "");
+    int line = scriptUiLabel(0, numberTop + displayH + 2, w - opW - m * 2, 3, "");
     scriptUiSet(line, SCRIPT_UI_BACK_COLOR, 0xFF9900);
-    int pending = scriptUiButton(w - opW, top + displayH / 2 - displayH / 4, opW, displayH / 2, "x");
+    int pending = scriptUiButton(w - opW, numberTop + displayH / 4, opW, displayH / 2, "x");
     scriptUiSet(pending, SCRIPT_UI_BACK_COLOR, 0xFF9900);
-    const int gridTop = top + displayH + 16, cellW = (w - m * 4) / 5, cellH = (h - gridTop - m * 3) / 4;
+    const int gridTop = numberTop + displayH + 16, cellW = (w - m * 4) / 5, cellH = (h - gridTop - m * 3) / 4;
     for (int i = 0; i < 20; i++)
     {
         const int c = faces[i];

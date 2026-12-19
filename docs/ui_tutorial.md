@@ -532,7 +532,7 @@ Every application so far has had the look of a classic desktop. One line before 
 - **A black panel** with rounded corners, where the widgets are.
 - **Blocks down the side bar**, each with a code number, for decoration.
 - **Pill buttons**, peach unless they have a colour of their own, their labels in black capitals: cream where the keyboard is, darker while pressed.
-- **Tall, narrow capitals** everywhere, and no shadows or gradients.
+- **Tall, narrow capitals** everywhere, in a condensed typeface drawn at its real size (Antonio, under the Open Font License), and no shadows or gradients.
 
 `uiTheme(0)` gives back the classic look. The theme applies from the next `uiBegin()`, so call it first.
 
@@ -565,7 +565,8 @@ A widget's `x` counts from the left of that room, so `0` is right of the side ba
    int h = uiHeight();
    int top = uiTop();
    int displayH = h / 6;
-   int gridTop = top + displayH + 16;
+   int numberTop = top + 8;         // under the caption
+   int gridTop = numberTop + displayH + 16;
    int cellW = (w - m * 4) / 5;
    int cellH = (h - gridTop - m * 3) / 4;
 ```

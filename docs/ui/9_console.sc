@@ -211,18 +211,19 @@ int main()
    // and the operation waiting on a small pill
    int displayH = h / 6;
    int opW = displayH * 3 / 2;
-   int caption = uiLabel(0, top - 14, 100, 16, "Entry");
+   int caption = uiLabel(0, top - 10, 100, 18, "Entry");
    caption.textColor = 0xFF9900;
-   result = uiLabel(0, top, w - opW - m * 2, displayH, "0");
+   int numberTop = top + 8;         // under the caption
+   result = uiLabel(0, numberTop, w - opW - m * 2, displayH, "0");
    result.align = 3;
    result.textColor = 0xFF9900;
-   int line = uiLabel(0, top + displayH + 2, w - opW - m * 2, 3, "");
+   int line = uiLabel(0, numberTop + displayH + 2, w - opW - m * 2, 3, "");
    line.backColor = 0xFF9900;
-   pending = uiButton(w - opW, top + displayH / 2 - displayH / 4, opW, displayH / 2, "");
+   pending = uiButton(w - opW, numberTop + displayH / 4, opW, displayH / 2, "");
    pending.backColor = 0xFF9900;
 
    // 4 rows of 5 keys
-   int gridTop = top + displayH + 16;
+   int gridTop = numberTop + displayH + 16;
    int cellW = (w - m * 4) / 5;
    int cellH = (h - gridTop - m * 3) / 4;
    one[1] = 0;

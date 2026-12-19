@@ -82,7 +82,7 @@
 // LCARS screens of 1980s science fiction: a black panel in a frame of flat
 // coloured bars (a side bar joined by rounded elbows to segmented top and
 // bottom bars, the title at the top bar's end), pill buttons, tall
-// capitals. uiTheme(0) is the classic look. uiSideButton("Quit") puts a
+// capitals in a condensed font of its own (script_ui_font_console.h). uiTheme(0) is the classic look. uiSideButton("Quit") puts a
 // button in the frame's side bar (a row at the bottom in the classic look):
 // create them first. uiTop(), uiWidth() and uiHeight() give the room for
 // the widgets, whose x counts from its left: a layout computed from them

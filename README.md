@@ -2325,7 +2325,7 @@ Buttons, labels, text boxes, checkboxes, sliders, dropdown lists, menus, message
 #include "script_executable.h"
 ```
 
-Without the `#define`, nothing of it is declared or registered and the linker leaves it out of the program (31 KB less on an ESP32-S3). A host that builds the library's sources itself can call `registerUiBuiltins()` instead.
+Without the `#define`, nothing of it is declared or registered and the linker leaves it out of the program (50 KB less on an ESP32-S3, the console look and its font included). A host that builds the library's sources itself can call `registerUiBuiltins()` instead.
 
 The tutorial's eight applications, on a 480 x 320 screen (each picture is drawn by the library itself, on a computer):
 

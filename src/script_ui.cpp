@@ -7,6 +7,7 @@
 #include "binding.h"
 #include "runtime_functions.h"
 #include "script_ui_font.h"
+#include "script_ui_font_console.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,20 +163,71 @@ static bool ownText() { return g_ui->text != NULL && g_ui->textWidth != NULL && 
 
 static bool console();
 
-// A dot's height: as wide as high, or in the console look half as high
-// again (a tall, narrow letter).
-static int dotHeight(int size) { return console() ? size + (size + 1) / 2 : size; }
+// The console look's own font: Antonio's letters, drawn at their real size
+// (script_ui_font_console.h). Sizes 1 to 4 are its four faces; above, a
+// face shown two or three times as big.
+static const ScriptUiConsoleFace *consoleFace(int size, int *scale)
+{
+    static const int8_t faces[8] = {0, 1, 2, 3, 2, 3, 2, 3}, scales[8] = {1, 1, 1, 1, 2, 2, 3, 3};
+    const int n = size < 1 ? 0 : size > 8 ? 7 : size - 1;
+    *scale = scales[n];
+    return &scriptUiConsoleFaces[faces[n]];
+}
+
+// a character's place in a face: its own, a capital for a small letter the
+// face does not have, '?' for anything else
+static int consoleGlyph(const ScriptUiConsoleFace *face, char c)
+{
+    int g = (uint8_t)c >= 32 && (uint8_t)c < 127 ? (uint8_t)c - 32 : '?' - 32;
+    if (face->advance[g] == 0 && c >= 'a' && c <= 'z')
+        g = c - 'a' + 'A' - 32;
+    return g;
+}
+
+static bool tallFont() { return console() && !ownText(); }
 
 static int textWidth(const char *s, int size)
 {
     if (ownText())
         return g_ui->textWidth(s, size);
+    if (tallFont())
+    {
+        int scale, width = 0;
+        const ScriptUiConsoleFace *face = consoleFace(size, &scale);
+        for (; *s != 0; s++)
+            width += face->advance[consoleGlyph(face, *s)] * scale;
+        return width;
+    }
     const int n = (int)strlen(s);
     return n > 0 ? (n * 6 - 1) * size : 0;
 }
 
 // 7 rows and one under the line, for the tails of g, p, y
-static int textHeight(int size) { return ownText() ? g_ui->textHeight(size) : 8 * dotHeight(size); }
+static int textHeight(int size)
+{
+    if (ownText())
+        return g_ui->textHeight(size);
+    if (tallFont())
+    {
+        int scale;
+        const ScriptUiConsoleFace *face = consoleFace(size, &scale);
+        return face->height * scale;
+    }
+    return 8 * size;
+}
+
+// the rows of a line of text that are under its baseline (the tails'): a
+// text in capitals is centred that much lower
+static int textDrop(int size)
+{
+    if (tallFont())
+    {
+        int scale;
+        const ScriptUiConsoleFace *face = consoleFace(size, &scale);
+        return face->drop * scale;
+    }
+    return size;
+}
 
 static void drawText(int x, int y, const char *s, uint32_t rgb, int size)
 {
@@ -184,7 +236,37 @@ static void drawText(int x, int y, const char *s, uint32_t rgb, int size)
         g_ui->text(x, y, s, rgb, size);
         return;
     }
-    const int dh = dotHeight(size);
+    if (tallFont())
+    {
+        int scale;
+        const ScriptUiConsoleFace *face = consoleFace(size, &scale);
+        for (; *s != 0; s++)
+        {
+            const int g = consoleGlyph(face, *s);
+            const int advance = face->advance[g], bytes = (advance + 7) / 8;
+            const uint8_t *rows = face->rows + face->offset[g];
+            // each distinct row, as high as it is repeated: a fill for each
+            // run of dots across it
+            for (int row = 0; row < face->height;)
+            {
+                const int repeat = *rows++;
+                for (int col = 0; col < advance; col++)
+                {
+                    if ((rows[col >> 3] & (0x80 >> (col & 7))) == 0)
+                        continue;
+                    int end = col;
+                    while (end + 1 < advance && (rows[(end + 1) >> 3] & (0x80 >> ((end + 1) & 7))) != 0)
+                        end++;
+                    g_ui->fill(x + col * scale, y + row * scale, (end - col + 1) * scale, repeat * scale, rgb);
+                    col = end;
+                }
+                rows += bytes;
+                row += repeat;
+            }
+            x += advance * scale;
+        }
+        return;
+    }
     for (; *s != 0; s++, x += 6 * size)
     {
         const int c = (uint8_t)*s >= 32 && (uint8_t)*s < 127 ? (uint8_t)*s - 32 : '?' - 32;
@@ -199,7 +281,7 @@ static void drawText(int x, int y, const char *s, uint32_t rgb, int size)
                 int end = row;
                 while (end + 1 < 8 && (bits & (1 << (end + 1))) != 0)
                     end++;
-                g_ui->fill(x + col * size, y + row * dh, size, (end - row + 1) * dh, rgb);
+                g_ui->fill(x + col * size, y + row * size, size, (end - row + 1) * size, rgb);
                 row = end;
             }
         }
@@ -383,10 +465,11 @@ static void consoleButton(int x, int y, int w, int h, const char *text, bool pre
     pill(x, y, w, h, face);
     const uint32_t ink = !enabled ? conDimText : textColor >= 0 ? (uint32_t)textColor : readableOn(face);
     const int pad = h / 2 > 6 ? h / 2 : 6;
-    // the label about half as tall as the pill, as on a panel
-    const int size = fitSize(text, w - pad - 6, h * 6 / 10, maxSize);
+    // the label about half as tall as the pill, as on a panel (a figure or
+    // a sign alone, a little more)
+    const int size = fitSize(text, w - pad - 6, strlen(text) <= 1 ? h * 3 / 4 : h * 6 / 10, maxSize);
     const int tw = textWidth(text, size), th = textHeight(size);
-    int tx = x + (w - tw) / 2, ty = y + (h - th) / 2 + dotHeight(size) / 2;
+    int tx = x + (w - tw) / 2, ty = y + (h - th) / 2 + textDrop(size) / 2;
     if (align == SCRIPT_UI_ALIGN_RIGHT)
     {
         // at its bottom right, as a label on a panel
@@ -695,7 +778,7 @@ static void drawConsoleWidget(int i, bool pressed)
         const int tw = textWidth(w->text, size);
         const int tx = align == SCRIPT_UI_ALIGN_RIGHT ? w->x + w->w - pad - tw
                      : align == SCRIPT_UI_ALIGN_CENTRE ? w->x + (w->w - tw) / 2 : w->x + pad;
-        drawCaps(tx, w->y + (w->h - textHeight(size)) / 2 + dotHeight(size) / 2, w->text, color, size);
+        drawCaps(tx, w->y + (w->h - textHeight(size)) / 2 + textDrop(size) / 2, w->text, color, size);
         break;
     }
     case uiCheckboxKind:
@@ -715,7 +798,7 @@ static void drawConsoleWidget(int i, bool pressed)
             pill(w->x + 2, ty + 2, tw - 4, th - 4, 0x000000);
         }
         const int size = fitSize(w->text, w->w - tw - 12, w->h, 3);
-        const int lx = w->x + tw + 10, ly = w->y + (w->h - textHeight(size)) / 2 + dotHeight(size) / 2;
+        const int lx = w->x + tw + 10, ly = w->y + (w->h - textHeight(size)) / 2 + textDrop(size) / 2;
         drawCaps(lx, ly, w->text, !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : conText, size);
         if (focused)
             g_ui->fill(lx, w->y + w->h - 2, textWidth(w->text, size), 2, conCream);
@@ -756,13 +839,13 @@ static void drawConsoleWidget(int i, bool pressed)
         const char *shown = w->text;
         while (*shown != 0 && textWidth(shown, size) > w->w - 2 * bar - 12 - 4 * size)
             shown++;
-        const int ty = w->y + (w->h - 3 - textHeight(size)) / 2 + dotHeight(size) / 2;
+        const int ty = w->y + (w->h - 3 - textHeight(size)) / 2 + textDrop(size) / 2;
         const uint32_t typed = !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : conOrange;
         drawText(w->x + bar + 6, ty, shown, typed, size);
         // the caret: a block where the next letter goes
         if (focused && (ui.ticks / 40) % 2 == 0)
             g_ui->fill(w->x + bar + 6 + textWidth(shown, size) + (*shown != 0 ? size : 0), ty, 3 * size,
-                       textHeight(size) - dotHeight(size), typed);
+                       textHeight(size) - textDrop(size), typed);
         break;
     }
     case uiMenuKind:
@@ -798,7 +881,7 @@ static void drawConsoleWidget(int i, bool pressed)
         while (chosen[0] != 0 && textWidth(chosen, size) > w->w - button - 16)
             chosen[strlen(chosen) - 1] = 0;
         const uint32_t color = !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : 0x000000;
-        drawCaps(w->x + 6, w->y + (w->h - textHeight(size)) / 2 + dotHeight(size) / 2, chosen, color, size);
+        drawCaps(w->x + 6, w->y + (w->h - textHeight(size)) / 2 + textDrop(size) / 2, chosen, color, size);
         downArrow(w->x + w->w - button / 2 - 1, w->y + w->h / 2, button / 4 > 3 ? button / 4 : 3, color);
         break;
     }
@@ -1039,10 +1122,10 @@ static void drawConsoleFrame()
     const char *title = ui.title;
     // as tall as the bar (its letters' 7 rows)
     int titleSize = 4;
-    while (titleSize > 1 && 7 * dotHeight(titleSize) > T)
+    while (titleSize > 1 && textHeight(titleSize) - textDrop(titleSize) > T - 2)
         titleSize--;
     const int titleW = title[0] != 0 ? textWidth(title, titleSize) : 0;
-    const int titleX = W - 22 - 8 - titleW;
+    const int titleX = W - 22 - 14 - titleW;
     int seg2 = W * 48 / 100;
     if (seg2 > titleX - 40)
         seg2 = titleX - 40;
@@ -1083,7 +1166,7 @@ static void drawConsoleFrame()
     roundRect(S, T, W - S, H - T - B, R, 0x000000, 1 | 4);
     // the title, last: in the top bar's gap
     if (title[0] != 0)
-        drawCaps(titleX, (T - 7 * dotHeight(titleSize)) / 2, title, conOrange, titleSize);
+        drawCaps(titleX, (T - (textHeight(titleSize) - textDrop(titleSize))) / 2, title, conOrange, titleSize);
 }
 
 static void drawWindow()
@@ -1185,7 +1268,7 @@ static void dialogFrame(int bx, int by, int boxW, int boxH, int titleH, const ch
         const int titleX = bx + boxW - 18 - 6 - tw;
         if (titleX - 6 > bx + L + boxW * 3 / 10 + 4)
             g_ui->fill(bx + L + boxW * 3 / 10 + 4, by, titleX - 6 - (bx + L + boxW * 3 / 10 + 4), T, conLavender);
-        drawCaps(titleX, by + T / 2 - textHeight(size) / 2 + dotHeight(size) / 2, title, conBlue, size);
+        drawCaps(titleX, by + T / 2 - textHeight(size) / 2 + textDrop(size) / 2, title, conBlue, size);
         roundRect(bx + boxW - 14, by, 14, T, T / 2, conBlue, 2 | 8);
         g_ui->fill(bx + L, by + boxH - T, boxW * 3 / 10, T, conBlue);
         g_ui->fill(bx + L + boxW * 3 / 10 + 4, by + boxH - T, boxW - L - boxW * 3 / 10 - 4 - 18, T, conLavender);
@@ -2171,7 +2254,7 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
                 drawText(fx + 10, fieldY + 4, shown, typedColor, size);
                 if ((ticks / 40) % 2 == 0)
                     g_ui->fill(fx + 10 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 4, 3 * size,
-                               textHeight(size) - dotHeight(size), typedColor);
+                               textHeight(size) - textDrop(size), typedColor);
             }
             else
             {
