@@ -4882,8 +4882,17 @@ static void runUiTest()
             noError, NULL, false,
         },
         {
-            "ui: text cannot be read",
-            "int main(){ uiBegin(\"a\"); int b = uiButton(0, 0, 10, 10, \"ok\"); int t = b.text; return t; }",
+            "ui: a text box, its text read, and a message box",
+            "int name;\n"
+            "void onHello(int id){ if (uiMessage(\"Hello\", name.text, \"OK|Cancel\") == 0) name.text = \"\"; }\n"
+            "int main(){ uiBegin(\"a\"); name = uiTextBox(10, 40, 200, 30, \"you\");\n"
+            "  int b = uiButton(10, 80, 100, 40, \"Hello\"); uiOnPress(b, onHello); uiOnPress(name, onHello);\n"
+            "  printfln(\"%s\", uiText(name)); uiRun(); return 0; }",
+            noError, "uiMessage", false,
+        },
+        {
+            "ui: a number has no other member",
+            "int main(){ uiBegin(\"a\"); int b = uiButton(0, 0, 10, 10, \"ok\"); int t = b.nothing; return t; }",
             memberdoesnotexist, NULL, false,
         },
         {

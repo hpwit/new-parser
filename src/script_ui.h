@@ -24,9 +24,18 @@
 //      return 0;
 //   }
 //
-// The widgets: uiButton(), uiLabel(), uiCheckbox() (uiValue(): 0 or 1) and
-// uiSlider(x, y, w, h, min, max) (uiValue(): where it is). uiSetText(),
+// The widgets: uiButton(), uiLabel(), uiCheckbox() (uiValue(): 0 or 1),
+// uiSlider(x, y, w, h, min, max) (uiValue(): where it is) and uiTextBox(),
+// a line one types in (uiText(): what was typed). uiSetText(),
 // uiSetNumber() and uiSetValue() change one; only what changed is redrawn.
+// They look like a classic Windows application's: a grey window, a navy
+// title bar, raised buttons, sunken white fields.
+//
+// uiMessage("Title", "A text.", "Yes|No") opens a window over the
+// application and waits for one of its buttons: 0 for the first ("OK"
+// alone when the third argument is ""). A text box takes the keyboard when
+// it is touched or reached with the arrows or Tab: what is typed goes into
+// it, the backspace key deletes, Enter calls its function.
 //
 // A button is pressed by a touch released on it, by its key (uiKey()), or
 // from the keyboard: the arrows (or Tab) move a frame from widget to widget,
@@ -56,7 +65,7 @@
 #include <stdint.h>
 
 #define SCRIPT_UI_MAX 32
-#define SCRIPT_UI_TEXT 40
+#define SCRIPT_UI_TEXT 64
 
 // the keys the port's key() gives besides characters
 #define SCRIPT_UI_KEY_TAB 9
@@ -117,6 +126,10 @@ int scriptUiButton(int x, int y, int w, int h, const char *text);
 int scriptUiLabel(int x, int y, int w, int h, const char *text);
 int scriptUiCheckbox(int x, int y, int w, int h, const char *text);
 int scriptUiSlider(int x, int y, int w, int h, int min, int max);
+int scriptUiTextBox(int x, int y, int w, int h, const char *text);
+const char *scriptUiText(int id);
+// a window over the application; the number of the button pressed, from 0
+int scriptUiMessage(const char *title, const char *text, const char *buttons);
 void scriptUiOnPress(int id, const char *function);
 void scriptUiKey(int id, int key);
 void scriptUiSetText(int id, const char *text);

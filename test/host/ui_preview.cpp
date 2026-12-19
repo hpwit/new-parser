@@ -43,7 +43,8 @@ static int pKey()
     keys.erase(keys.begin());
     return k;
 }
-static void pWait(int) {}
+static void save(const char *name);
+static void pWait(int);
 
 static void save(const char *name)
 {
@@ -73,42 +74,127 @@ static void lift()
     scriptUiUpdate();
 }
 
-// the counter of script_ui.h, as examples/UiCounter builds it
+// A message box waits for one of its buttons: at its first wait, the
+// picture is saved and Enter pressed.
+static const char *shotAtWait = NULL;
+
+static void messageShot(const char *name, const char *title, const char *text, const char *buttons)
+{
+    shotAtWait = name;
+    scriptUiMessage(title, text, buttons);
+}
+
+// The scenes are docs/ui's scripts, built with the same calls.
+
+// docs/ui/1_hello.sc
+static void hello()
+{
+    scriptUiBegin("Hello", 0);
+    scriptUiButton(20, 50, 180, 50, "Press me");
+    scriptUiUpdate();
+    save("1_hello");
+    touch(60, 70);
+    save("1_hello_pressed");
+    lift();
+    messageShot("1_hello_message", "Hello", "You pressed the button.", "OK");
+}
+
+// docs/ui/2_quit.sc
+static void quit()
+{
+    scriptUiBegin("Two buttons", 0);
+    scriptUiButton(20, 50, 180, 50, "Press me");
+    scriptUiButton(220, 50, 120, 50, "Quit");
+    scriptUiUpdate();
+    messageShot("2_quit_question", "Quit", "Leave the application?", "Yes|No");
+    // the keyboard: the frame of dots on a button
+    keys = {SCRIPT_UI_KEY_TAB, SCRIPT_UI_KEY_TAB};
+    scriptUiUpdate();
+    save("2_quit_keyboard");
+}
+
+// docs/ui/3_textbox.sc
+static void textbox()
+{
+    scriptUiBegin("Text box", 0);
+    scriptUiLabel(20, 44, 200, 28, "Your name:");
+    int name = scriptUiTextBox(20, 76, 300, 40, "");
+    scriptUiButton(20, 134, 140, 46, "Greet");
+    scriptUiButton(180, 134, 140, 46, "Clear");
+    scriptUiButton(340, 134, 120, 46, "Quit");
+    scriptUiUpdate();
+    // a touch in the box, then typing
+    touch(60, 90);
+    lift();
+    keys = {'Y', 'v', 'e', 's'};
+    scriptUiUpdate();
+    save("3_textbox");
+    messageShot("3_textbox_message", "Hello", scriptUiText(name), "OK");
+}
+
+// docs/ui/4_counter.sc
 static void counter()
 {
     scriptUiBegin("Counter", 0);
-    int label = scriptUiLabel(20, 50, 300, 50, "0");
-    int plus = scriptUiButton(20, 120, 130, 60, "+1");
-    int minus = scriptUiButton(165, 120, 130, 60, "-1");
-    int reset = scriptUiButton(310, 120, 150, 60, "Reset");
-    int by10 = scriptUiCheckbox(20, 200, 220, 36, "by 10");
-    int level = scriptUiSlider(20, 256, 300, 36, 0, 100);
-    int quit = scriptUiButton(350, 250, 110, 50, "Quit");
-    (void)minus; (void)reset; (void)quit; (void)label;
-    scriptUiSetValue(level, 40);
+    int shown = scriptUiLabel(20, 44, 300, 50, "0");
+    scriptUiButton(20, 110, 100, 56, "+1");
+    scriptUiButton(135, 110, 100, 56, "-1");
+    scriptUiButton(250, 110, 100, 56, "Reset");
+    scriptUiButton(365, 110, 95, 56, "Quit");
+    scriptUiSetNumber(shown, 12);
     scriptUiUpdate();
-    save("1_start");
-    // a finger on +1: shown pressed
-    touch(60, 150);
-    save("2_touch_plus");
-    lift();
-    scriptUiSetNumber(label, 1);
-    scriptUiUpdate();
-    // the keyboard: the frame moves to the right, then down
-    keys = {SCRIPT_UI_KEY_RIGHT, SCRIPT_UI_KEY_RIGHT};
-    scriptUiUpdate();
-    save("3_keyboard_focus");
-    // the checkbox by a touch, the slider dragged
-    touch(30, 215);
-    lift();
-    touch(250, 270);
-    save("4_checkbox_slider");
-    lift();
-    (void)by10; (void)plus;
+    save("4_counter");
 }
 
-// a calculator: 16 keys placed from the screen's size, as an example script
-// would (solaros-livescript's examples/calculator.sc)
+// docs/ui/5_options.sc
+static void options()
+{
+    scriptUiBegin("Options", 0);
+    int sound = scriptUiCheckbox(20, 48, 200, 34, "Sound");
+    scriptUiLabel(20, 96, 100, 34, "Volume");
+    int volume = scriptUiSlider(130, 96, 240, 34, 0, 100);
+    int shown = scriptUiLabel(385, 96, 80, 34, "40");
+    scriptUiButton(20, 160, 120, 46, "Quit");
+    scriptUiSetValue(sound, 1);
+    scriptUiSetValue(volume, 40);
+    scriptUiUpdate();
+    save("5_options");
+    // the box unticked: the slider greyed
+    scriptUiSetValue(sound, 0);
+    scriptUiSet(volume, SCRIPT_UI_ENABLED, 0);
+    (void)shown;
+    scriptUiUpdate();
+    save("5_options_off");
+}
+
+// docs/ui/6_colors.sc
+static void colors()
+{
+    scriptUiBegin("Colours", 0);
+    int sample = scriptUiLabel(20, 44, 440, 50, "Choose a colour");
+    scriptUiSet(sample, SCRIPT_UI_BACK_COLOR, 0xFFFFE0);
+    scriptUiSet(sample, SCRIPT_UI_BORDER_COLOR, 0x000000);
+    int red = scriptUiButton(20, 110, 135, 50, "Red");
+    int green = scriptUiButton(172, 110, 135, 50, "Green");
+    int blue = scriptUiButton(325, 110, 135, 50, "Blue");
+    scriptUiSet(red, SCRIPT_UI_BACK_COLOR, 0xB23A3A);
+    scriptUiSet(green, SCRIPT_UI_BACK_COLOR, 0x2E7D32);
+    scriptUiSet(blue, SCRIPT_UI_BACK_COLOR, 0x1E4FA3);
+    scriptUiSet(blue, SCRIPT_UI_TEXT_COLOR, 0xFFFF80);
+    scriptUiCheckbox(20, 176, 200, 34, "Hide it");
+    int off = scriptUiButton(240, 176, 220, 40, "Greyed");
+    scriptUiSet(off, SCRIPT_UI_ENABLED, 0);
+    scriptUiButton(20, 230, 120, 46, "Quit");
+    scriptUiUpdate();
+    save("6_colors");
+    // Green pressed
+    scriptUiSet(sample, SCRIPT_UI_BACK_COLOR, 0x2E7D32);
+    scriptUiSetText(sample, "Green");
+    scriptUiUpdate();
+    save("6_colors_green");
+}
+
+// docs/ui/7_calculator.sc: 16 keys placed from the screen's size
 static void calculator()
 {
     static const char *faces = "789/456*123-0c=+";
@@ -123,7 +209,6 @@ static void calculator()
         char one[2] = {faces[i], 0};
         keyIds[i] = scriptUiButton(m + (i % 4) * (cellW + m), gridTop + (i / 4) * (cellH + m), cellW, cellH, one);
         scriptUiKey(keyIds[i], faces[i]);
-        // the colours a script gives with keys[i].backColor = ...
         if (faces[i] == '=')
             scriptUiSet(keyIds[i], SCRIPT_UI_BACK_COLOR, 0x2E7D32);
         else if (faces[i] == 'c')
@@ -138,47 +223,20 @@ static void calculator()
     scriptUiSet(result, SCRIPT_UI_TEXT_COLOR, 0x7CFC9A);
     scriptUiSet(result, SCRIPT_UI_BORDER_COLOR, 0x2E7D32);
     scriptUiButton(m, H - quitH - m, W - m * 2, quitH, "Quit");
-    scriptUiUpdate();
-    save("5_calculator");
-    // 12 typed, a finger on *
-    scriptUiSetNumber(result, 12);
-    touch(m + 3 * (cellW + m) + cellW / 2, gridTop + (cellH + m) + cellH / 2);
-    save("6_calculator_touch");
-    lift();
-    // the keyboard: the frame on 5
-    keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_RIGHT};
     scriptUiSetNumber(result, 84);
+    keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_RIGHT};
     scriptUiUpdate();
-    save("7_calculator_keyboard");
+    save("7_calculator");
 }
 
-// the properties: colours, a widget greyed, one hidden, one moved
-static void properties()
+static void pWait(int)
 {
-    scriptUiBegin("Properties", 0);
-    int title = scriptUiLabel(20, 40, 440, 40, "label.backColor = 0x3A1F5C");
-    scriptUiSet(title, SCRIPT_UI_BACK_COLOR, 0x3A1F5C);
-    scriptUiSet(title, SCRIPT_UI_BORDER_COLOR, 0xB388FF);
-    scriptUiSet(title, SCRIPT_UI_TEXT_COLOR, 0xE9DDFF);
-    int ok = scriptUiButton(20, 100, 130, 56, "OK");
-    scriptUiSet(ok, SCRIPT_UI_BACK_COLOR, 0x2E7D32);
-    int cancel = scriptUiButton(165, 100, 130, 56, "Cancel");
-    scriptUiSet(cancel, SCRIPT_UI_BACK_COLOR, 0xB23A3A);
-    scriptUiSet(cancel, SCRIPT_UI_BORDER_COLOR, 0xFF9E9E);
-    int off = scriptUiButton(310, 100, 150, 56, "enabled=0");
-    scriptUiSet(off, SCRIPT_UI_ENABLED, 0);
-    int warn = scriptUiButton(20, 172, 200, 50, "textColor");
-    scriptUiSet(warn, SCRIPT_UI_TEXT_COLOR, 0xFFD54F);
-    int hidden = scriptUiButton(240, 172, 220, 50, "hidden");
-    scriptUiSet(hidden, SCRIPT_UI_VISIBLE, 0);
-    int box = scriptUiCheckbox(20, 236, 200, 34, "checkbox");
-    scriptUiSet(box, SCRIPT_UI_TEXT_COLOR, 0x80DEEA);
-    scriptUiSetValue(box, 1);
-    int level = scriptUiSlider(20, 278, 300, 30, 0, 100);
-    scriptUiSet(level, SCRIPT_UI_TEXT_COLOR, 0xFF7043);
-    scriptUiSetValue(level, 70);
-    scriptUiUpdate();
-    save("8_properties");
+    if (shotAtWait != NULL)
+    {
+        save(shotAtWait);
+        shotAtWait = NULL;
+        keys.push_back(SCRIPT_UI_KEY_ENTER);
+    }
 }
 
 int main(int argc, char **argv)
@@ -193,8 +251,12 @@ int main(int argc, char **argv)
     frame.assign((size_t)W * H * 3, 0);
     static const ScriptUiPort port = {pWidth, pHeight, pFill, NULL, NULL, NULL, pPresent, pPointer, pKey, pWait};
     scriptSetUiPort(&port);
+    hello();
+    quit();
+    textbox();
     counter();
+    options();
+    colors();
     calculator();
-    properties();
     return 0;
 }

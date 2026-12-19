@@ -2914,12 +2914,16 @@ __attribute__((noinline)) void Parser::rewriteProperty(bool statement)
     }
     else
     {
-        // ". prop" becomes ", id)"
+        // ". prop" becomes ", id)" (or ")" alone)
         _tks->remove(n + 1);
         _tks->remove(n);
-        _tks->insert(n, madeToken(at, TokenComma, EOF_VARTYPE, ","));
-        _tks->insert(n + 1, madeToken(at, TokenNumber, __int__, id));
-        _tks->insert(n + 2, madeToken(at, TokenCloseParenthesis, EOF_VARTYPE, ")"));
+        int k = n;
+        if (property->id >= 0)
+        {
+            _tks->insert(k++, madeToken(at, TokenComma, EOF_VARTYPE, ","));
+            _tks->insert(k++, madeToken(at, TokenNumber, __int__, id));
+        }
+        _tks->insert(k, madeToken(at, TokenCloseParenthesis, EOF_VARTYPE, ")"));
     }
     // the variable's name becomes the function's, the name after its "("
     _tks->insert(1, madeToken(at, TokenOpenParenthesis, EOF_VARTYPE, "("));
