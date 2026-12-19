@@ -752,6 +752,30 @@ void scriptUiSetNumber(int id, int n)
     scriptUiSetText(id, text);
 }
 
+// A number with decimals. decimals >= 0: that many, always (1.50);
+// decimals < 0: at most that many, the zeros at the end dropped (1.5, 3).
+void scriptUiSetFloat(int id, float value, int decimals)
+{
+    const bool trim = decimals < 0;
+    int n = trim ? -decimals : decimals;
+    if (n > 9)
+        n = 9;
+    char text[SCRIPT_UI_TEXT];
+    snprintf(text, sizeof(text), "%.*f", n, (double)value);
+    if (trim && strchr(text, '.') != NULL)
+    {
+        size_t end = strlen(text);
+        while (end > 0 && text[end - 1] == '0')
+            end--;
+        if (end > 0 && text[end - 1] == '.')
+            end--;
+        text[end] = 0;
+        if (strcmp(text, "-0") == 0)
+            snprintf(text, sizeof(text), "0");
+    }
+    scriptUiSetText(id, text);
+}
+
 int scriptUiValue(int id)
 {
     Widget *w = widgetOf(id);
@@ -1094,6 +1118,7 @@ void registerUiBuiltins()
         {"void", "uiKey", "int,int", (void *)scriptUiKey},
         {"void", "uiSetText", "int,char*", (void *)scriptUiSetText},
         {"void", "uiSetNumber", "int,int", (void *)scriptUiSetNumber},
+        {"void", "uiSetFloat", "int,float,int", (void *)scriptUiSetFloat},
         {"int", "uiValue", "int", (void *)scriptUiValue},
         {"void", "uiSetValue", "int,int", (void *)scriptUiSetValue},
         {"int", "uiUpdate", NULL, (void *)scriptUiUpdate},

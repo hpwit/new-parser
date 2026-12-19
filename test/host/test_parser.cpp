@@ -4891,6 +4891,12 @@ static void runUiTest()
             noError, "uiMessage", false,
         },
         {
+            "ui: a number with decimals in a widget",
+            "int main(){ uiBegin(\"a\"); int l = uiLabel(0, 30, 100, 30, \"0\"); float v = 1.5;\n"
+            "  uiSetFloat(l, v * 2.0, 2); uiSetFloat(l, v, -6); return 0; }",
+            noError, "uiSetFloat", false,
+        },
+        {
             "ui: a number has no other member",
             "int main(){ uiBegin(\"a\"); int b = uiButton(0, 0, 10, 10, \"ok\"); int t = b.nothing; return t; }",
             memberdoesnotexist, NULL, false,

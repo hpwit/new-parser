@@ -134,6 +134,8 @@ void scriptUiOnPress(int id, const char *function);
 void scriptUiKey(int id, int key);
 void scriptUiSetText(int id, const char *text);
 void scriptUiSetNumber(int id, int n);
+// decimals >= 0: that many; < 0: at most that many, end zeros dropped
+void scriptUiSetFloat(int id, float value, int decimals);
 int scriptUiValue(int id);
 void scriptUiSetValue(int id, int value);
 // a property by its number (SCRIPT_UI_TEXT_COLOR...)

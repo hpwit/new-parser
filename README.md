@@ -2365,6 +2365,7 @@ int main()
 |`void uiOnPress(int widget, f)`|`f`, a function of the script, `void f(int widget)`: called when the button is pressed, the checkbox toggled, the slider moved, Enter typed in the text box|
 |`void uiKey(int widget, int key)`|a key that presses it|
 |`void uiSetText(int widget, char *text)`, `void uiSetNumber(int widget, int n)`, `char *uiText(int widget)`|its text|
+|`void uiSetFloat(int widget, float value, int decimals)`|a number with decimals as its text: `decimals` of them, or for a negative number at most that many, the end zeros dropped|
 |`int uiValue(int widget)`, `void uiSetValue(int widget, int value)`|a checkbox's or a slider's value (setting it does not call its function)|
 |`void uiRun()`, `void uiQuit()`|draws, waits and calls the functions until `uiQuit()`|
 |`int uiUpdate()`|one round of input and drawing, for a script with a loop of its own; the widget pressed in that round, or -1|

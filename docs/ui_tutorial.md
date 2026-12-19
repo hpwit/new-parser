@@ -286,27 +286,31 @@ Every widget has these properties, set and read the same way:
 
 [7_calculator.sc](ui/7_calculator.sc)
 
-![A calculator of 17 buttons](ui/7_calculator.png)
+![A calculator of 22 buttons](ui/7_calculator.png)
 
-The last example puts everything together, and adds three techniques for applications with many buttons.
+The last example puts everything together: numbers with decimals, `+ - * /`, the square root, `%`, sine and cosine (of an angle in degrees). It adds four techniques for applications with many buttons.
 
-**The widgets in an array, created in a loop.** The 16 keys are placed in 4 rows of 4:
+**The widgets in an array, created in a loop.** The 20 keys are placed in 4 rows of 5. One character stands for each key; `r`, `s` and `o` are the root, the sine and the cosine, whose buttons get their names afterwards:
 
 ```c
-char *faces = "789/456*123-0c=+";      // the 16 keys, row by row
-int keys[16];
-char one[2];                           // a key's text
+#define KEYS 20
+char *faces = "789/r456*%123-s0.=+o";      // the keys, row by row
+int keys[KEYS];
+char one[2];                               // a key's text
 ```
 
 ```c
-   for (int i = 0; i < 16; i++)
+   for (int i = 0; i < KEYS; i++)
    {
-      int col = i % 4;
-      int row = i / 4;
-      one[0] = faces[i];
+      int col = i % 5;
+      int row = i / 5;
+      int c = faces[i];
+      one[0] = c;
       keys[i] = uiButton(m + col * (cellW + m), gridTop + row * (cellH + m), cellW, cellH, one);
       uiOnPress(keys[i], onKey);
-      uiKey(keys[i], faces[i]);
+      uiKey(keys[i], c);
+      if (c == 'r')
+         keys[i].text = "sqrt";
       ...
    }
 ```
@@ -317,9 +321,12 @@ char one[2];                           // a key's text
 void onKey(int id)
 {
    int k = 0;
-   while (k < 15 && keys[k] != id)
+   while (k < KEYS - 1 && keys[k] != id)
       k++;
-   int c = faces[k];          // the character on the key
+   int c = faces[k];          // the character of the key
+   if (c >= '0' && c <= '9')
+      typeDigit(c - '0');
+   else if (c == 'r')
    ...
 ```
 
@@ -328,12 +335,25 @@ void onKey(int id)
 ```c
    int w = uiWidth();
    int h = uiHeight();
-   int cellW = (w - m * 5) / 4;
+   int cellW = (w - m * 6) / 5;
 ```
 
-Properties work on array elements too: `keys[i].backColor = 0x8A5A00;` colours the operation keys.
+**Numbers with decimals.** The calculator computes with `float` variables. `uiSetFloat(widget, value, decimals)` writes one in a widget:
 
-**A label as a display.** The number is a label with dark colours, and a second, square label at its right shows the operation that is waiting (`+ - * /`) until `=` or the next operation: `pending.text = one;`, where `one` holds that character.
+```c
+   uiSetFloat(result, entry, decimals);   // while typing: as typed, 1.50
+   uiSetFloat(result, entry, -6);         // a result: up to 6 decimals, 1.5
+```
+
+With a positive number of decimals, that many are always shown. With a negative one, that many at most, and the zeros at the end are dropped.
+
+Three more things to notice in the script:
+
+- **Properties work on array elements**: `keys[i].backColor = 0x8A5A00;` colours the operation keys.
+- **A label as a display.** The number is a label with dark colours, and a second, square label at its right shows the operation that is waiting (`+ - * /`) until `=` or the next operation.
+- **Errors are messages.** Dividing by 0 or taking the root of a negative number opens a `uiMessage()`.
+
+The sine comes from `sin()`, a function of the host (LiveScript has it). The square root is computed in the script, in `root()`.
 
 ## Reference
 
@@ -370,6 +390,7 @@ Properties work on array elements too: `keys[i].backColor = 0x8A5A00;` colours t
 | | |
 |---|---|
 | `uiSetText(widget, char *text)`, `uiSetNumber(widget, int n)` | writes a text or a number in a widget |
+| `uiSetFloat(widget, float value, int decimals)` | writes a number with decimals: `decimals` of them, or for a negative number at most that many with the end zeros dropped |
 | `char *uiText(widget)` | its text (the same as `widget.text`) |
 | `int uiValue(widget)`, `uiSetValue(widget, int v)` | its value (the same as `widget.value`) |
 

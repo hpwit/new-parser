@@ -2,6 +2,7 @@
 // through a ScriptUiPort that fills a memory frame: what an application
 // looks like without a board.   make ui_preview && build/ui_preview out_dir
 #include "script_ui.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -194,30 +195,198 @@ static void colors()
     save("6_colors_green");
 }
 
-// docs/ui/7_calculator.sc: 16 keys placed from the screen's size
+// docs/ui/7_calculator.sc: 20 keys placed from the screen's size, and the
+// script's own logic, word for word, so that its arithmetic is checked here
+// (press() is what a button's uiOnPress() does on a board).
+namespace calc
+{
+#define KEYS 20
+const char *faces = "789/r456*%123-s0.=+o";
+int buttons[KEYS];
+int result, pending;
+char one[2];
+float acc = 0.0f, entry = 0.0f, scale = 1.0f;
+int op = 0, fresh = 1, point = 0, decimals = 0, digits = 0;
+std::string lastError;
+
+float root(float x)
+{
+    if (x <= 0.0f)
+        return 0.0f;
+    float r = x;
+    if (r < 1.0f)
+        r = 1.0f;
+    for (int i = 0; i < 24; i++)
+        r = (r + x / r) * 0.5f;
+    return r;
+}
+void showOp()
+{
+    one[0] = (char)op;
+    one[1] = 0;
+    scriptUiSetText(pending, one);
+}
+void showResult()
+{
+    scriptUiSetFloat(result, entry, -6);
+    fresh = 1;
+}
+void clearAll()
+{
+    acc = 0.0f;
+    entry = 0.0f;
+    op = 0;
+    fresh = 1;
+    showOp();
+    scriptUiSetText(result, "0");
+}
+void fail(const char *why)
+{
+    clearAll();
+    lastError = why;
+}
+void startNumber()
+{
+    if (fresh == 1)
+    {
+        entry = 0.0f;
+        fresh = 0;
+        point = 0;
+        decimals = 0;
+        digits = 0;
+        scale = 1.0f;
+    }
+}
+void typeDigit(int d)
+{
+    startNumber();
+    if (digits >= 7)
+        return;
+    digits++;
+    float f = (float)d;
+    if (point == 0)
+        entry = entry * 10.0f + f;
+    else
+    {
+        scale = scale / 10.0f;
+        entry = entry + f * scale;
+        decimals++;
+    }
+    scriptUiSetFloat(result, entry, decimals);
+}
+int apply()
+{
+    if (op == 0)
+        acc = entry;
+    else if (op == '+')
+        acc = acc + entry;
+    else if (op == '-')
+        acc = acc - entry;
+    else if (op == '*')
+        acc = acc * entry;
+    else if (op == '/')
+    {
+        if (entry == 0.0f)
+            return 0;
+        acc = acc / entry;
+    }
+    entry = acc;
+    return 1;
+}
+void onKey(int c)
+{
+    if (c >= '0' && c <= '9')
+        typeDigit(c - '0');
+    else if (c == '.')
+    {
+        startNumber();
+        point = 1;
+        scriptUiSetFloat(result, entry, 0);
+    }
+    else if (c == 'r')
+    {
+        if (entry < 0.0f)
+        {
+            fail("No square root of a negative number.");
+            return;
+        }
+        entry = root(entry);
+        showResult();
+    }
+    else if (c == 's')
+    {
+        entry = sinf(entry * 0.01745329f);
+        showResult();
+    }
+    else if (c == 'o')
+    {
+        entry = sinf((entry + 90.0f) * 0.01745329f);
+        showResult();
+    }
+    else if (c == '%')
+    {
+        if (op != 0)
+            entry = acc * entry / 100.0f;
+        else
+            entry = entry / 100.0f;
+        showResult();
+    }
+    else
+    {
+        if (apply() == 0)
+        {
+            fail("Cannot divide by 0.");
+            return;
+        }
+        op = c;
+        if (c == '=')
+            op = 0;
+        showResult();
+        showOp();
+    }
+}
+// the keys typed, then what the number shows
+std::string type(const char *typed)
+{
+    lastError.clear();
+    for (const char *t = typed; *t != 0; t++)
+        if (*t == 'c')
+            clearAll();
+        else
+            onKey(*t);
+    return lastError.empty() ? scriptUiText(result) : "error: " + lastError;
+}
+} // namespace calc
+
 static void calculator()
 {
-    static const char *faces = "789/456*123-0c=+";
+    using namespace calc;
     scriptUiBegin("Calculator", 0);
-    const int m = 6, top = 30, resultH = H / 7, quitH = H / 10;
-    int result = scriptUiLabel(m * 2, top, W - m * 4 - resultH, resultH, "0");
-    int pending = scriptUiLabel(W - m * 2 - resultH, top, resultH, resultH, "");
-    const int gridTop = top + resultH + m, cellW = (W - m * 5) / 4;
-    const int cellH = (H - gridTop - quitH - m * 2) / 4 - m;
-    int keyIds[16];
-    for (int i = 0; i < 16; i++)
+    const int m = 6, top = 30, resultH = H / 7, lastH = H / 9;
+    result = scriptUiLabel(m * 2, top, W - m * 4 - resultH, resultH, "0");
+    pending = scriptUiLabel(W - m * 2 - resultH, top, resultH, resultH, "");
+    const int gridTop = top + resultH + m, cellW = (W - m * 6) / 5;
+    const int cellH = (H - gridTop - lastH - m * 2) / 4 - m;
+    for (int i = 0; i < KEYS; i++)
     {
-        char one[2] = {faces[i], 0};
-        keyIds[i] = scriptUiButton(m + (i % 4) * (cellW + m), gridTop + (i / 4) * (cellH + m), cellW, cellH, one);
-        scriptUiKey(keyIds[i], faces[i]);
-        if (faces[i] == '=')
-            scriptUiSet(keyIds[i], SCRIPT_UI_BACK_COLOR, 0x2E7D32);
-        else if (faces[i] == 'c')
-            scriptUiSet(keyIds[i], SCRIPT_UI_BACK_COLOR, 0xB23A3A);
-        else if (faces[i] < '0' || faces[i] > '9')
+        const int c = faces[i];
+        char text[2] = {(char)c, 0};
+        buttons[i] = scriptUiButton(m + (i % 5) * (cellW + m), gridTop + (i / 5) * (cellH + m), cellW, cellH, text);
+        scriptUiKey(buttons[i], c);
+        if (c == 'r')
+            scriptUiSetText(buttons[i], "sqrt");
+        if (c == 's')
+            scriptUiSetText(buttons[i], "sin");
+        if (c == 'o')
+            scriptUiSetText(buttons[i], "cos");
+        if (c == '=')
+            scriptUiSet(buttons[i], SCRIPT_UI_BACK_COLOR, 0x2E7D32);
+        else if (c == 'r' || c == 's' || c == 'o' || c == '%')
+            scriptUiSet(buttons[i], SCRIPT_UI_BACK_COLOR, 0x1E4FA3);
+        else if (c != '.' && (c < '0' || c > '9'))
         {
-            scriptUiSet(keyIds[i], SCRIPT_UI_BACK_COLOR, 0x8A5A00);
-            scriptUiSet(keyIds[i], SCRIPT_UI_TEXT_COLOR, 0xFFE0A0);
+            scriptUiSet(buttons[i], SCRIPT_UI_BACK_COLOR, 0x8A5A00);
+            scriptUiSet(buttons[i], SCRIPT_UI_TEXT_COLOR, 0xFFE0A0);
         }
     }
     scriptUiSet(result, SCRIPT_UI_BACK_COLOR, 0x0B1F14);
@@ -226,11 +395,33 @@ static void calculator()
     scriptUiSet(pending, SCRIPT_UI_BACK_COLOR, 0x0B1F14);
     scriptUiSet(pending, SCRIPT_UI_TEXT_COLOR, 0xFFD54F);
     scriptUiSet(pending, SCRIPT_UI_BORDER_COLOR, 0x2E7D32);
-    scriptUiButton(m, H - quitH - m, W - m * 2, quitH, "Quit");
-    // 84 typed, then *: the operation waiting at the right
-    scriptUiSetNumber(result, 84);
-    scriptUiSetText(pending, "*");
-    keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_RIGHT};
+    const int half = (W - m * 3) / 2;
+    int clear = scriptUiButton(m, H - lastH - m, half, lastH, "Clear");
+    scriptUiButton(m * 2 + half, H - lastH - m, half, lastH, "Quit");
+    scriptUiSet(clear, SCRIPT_UI_BACK_COLOR, 0xB23A3A);
+
+    // the arithmetic: the keys typed, and what the number must show
+    static const char *const checks[][2] = {
+        {"c12.5*4=", "50"},      {"c2r", "1.414214"},     {"c30s", "0.5"},        {"c60o", "0.5"},
+        {"c200+10%=", "220"},    {"c50%", "0.5"},         {"c1/0=", "error: Cannot divide by 0."},
+        {"c1.50", "1.50"},       {"c0.05+0.1=", "0.15"},  {"c7-9=", "-2"},        {"c7-9=r", "error: No square root of a negative number."},
+        {"c9r+16r=", "7"},       {"c1/3=", "0.333333"},   {"c2*3*4=", "24"},      {"c90s", "1"},
+        {"c90o", "0"},           {"c12345678", "1234567"},
+    };
+    int wrong = 0;
+    for (unsigned i = 0; i < sizeof(checks) / sizeof(checks[0]); i++)
+    {
+        std::string got = type(checks[i][0]);
+        if (got != checks[i][1])
+        {
+            printf("calculator: %s gives %s, expected %s\n", checks[i][0], got.c_str(), checks[i][1]);
+            wrong++;
+        }
+    }
+    printf("calculator: %d of %d sequences right\n", (int)(sizeof(checks) / sizeof(checks[0])) - wrong,
+           (int)(sizeof(checks) / sizeof(checks[0])));
+    // the picture: 12.5 typed, then *, then 4
+    type("c12.5*4");
     scriptUiUpdate();
     save("7_calculator");
 }
