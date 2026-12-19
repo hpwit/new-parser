@@ -1127,6 +1127,8 @@ static int sideBlocks(int *tops, int *heights, const uint32_t **colours)
     return decoCount;
 }
 
+static void drawSoundLabel();
+
 static void drawConsoleFrame()
 {
     const int W = g_ui->width(), H = g_ui->height();
@@ -1142,8 +1144,7 @@ static void drawConsoleFrame()
     const int outer = S * 2 / 3 < elbowTop ? S * 2 / 3 : elbowTop;
     for (int j = 0; j < outer; j++)
         g_ui->fill(0, j, cornerInset(outer, j), 1, 0x000000);
-    frameCode(0, code, sizeof(code));
-    drawText(S - textWidth(code, 1) - 4, elbowTop - textHeight(1) - 2, code, 0x000000, 1);
+    drawSoundLabel();
     // the top bar: segments, then the title, then a rounded cap
     const char *title = ui.title;
     // as tall as the bar (its letters' 7 rows)
@@ -1275,11 +1276,33 @@ static void call(int i)
 
 static void setFocus(int i);
 
-// something was pressed: the host's sound, if it has one
+// The host's sound when something is pressed (the port's feedback()), on
+// or off: uiSound(), and in the console look a touch on the frame's top
+// left block, which says which.
+static bool soundOn = true;
+
+// something was pressed: the host's sound, if it has one and it is on
 static void feedback()
 {
-    if (g_ui->feedback != NULL)
+    if (g_ui->feedback != NULL && soundOn)
         g_ui->feedback(ui.theme);
+}
+
+// The console frame's top left block, under its corner: SOUND ON or SOUND
+// OFF for a host with a sound, a code as the other blocks otherwise.
+static void drawSoundLabel()
+{
+    const int S = ui.sideW, elbowTop = ui.topH * 3 + 4;
+    char code[16];
+    if (g_ui->feedback != NULL)
+        snprintf(code, sizeof(code), "%s", soundOn ? "SOUND ON" : "SOUND OFF");
+    else
+        frameCode(0, code, sizeof(code));
+    const int th = textHeight(1);
+    // (over the label before: the widest of the two)
+    g_ui->fill(4, elbowTop - th - 3, S - 4, th + 2, conOrange);
+    drawText(S - textWidth(code, 1) - 4, elbowTop - th - 2, code, 0x000000, 1);
+    ui.drawn = true;
 }
 
 // A window over the application (a message, a line asked for): its face
@@ -1775,6 +1798,14 @@ static int handlePointer()
                     ui.captured = i;
             if (ui.captured >= 0)
                 ui.widgets[ui.captured].dirty = true;
+            else if (console() && g_ui->feedback != NULL && x < ui.sideW && y < ui.topH * 3 + 4)
+            {
+                // the frame's top left block: the sound on or off (heard
+                // when it comes on)
+                soundOn = !soundOn;
+                drawSoundLabel();
+                feedback();
+            }
         }
         else if (ui.captured >= 0 &&
                  inside(&ui.widgets[ui.captured], x, y) != inside(&ui.widgets[ui.captured], ui.lastX, ui.lastY))
@@ -2763,6 +2794,16 @@ void scriptUiRun()
 }
 
 void scriptUiQuit() { ui.quit = true; }
+
+// the sound when a widget is pressed (a host that has one): 1 on, 0 off
+void scriptUiSound(int on)
+{
+    soundOn = on != 0;
+    if (ui.begun && console() && g_ui != NULL)
+        drawSoundLabel();
+}
+
+int scriptUiSoundOn() { return soundOn ? 1 : 0; }
 
 // The scheme's colours, to where the drawing takes them. The classic look
 // draws its greys as they are: its accent is its title bar and what is

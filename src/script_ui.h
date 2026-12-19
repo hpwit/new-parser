@@ -195,7 +195,8 @@ struct ScriptUiPort
     // Optional: a widget was pressed (a button, a line of a menu or of a
     // list, a button of a message), by a finger or a key, before its
     // function is called: for a sound, a vibration. theme: the look in use
-    // (SCRIPT_UI_THEME_...). It must not wait.
+    // (SCRIPT_UI_THEME_...). It must not wait. With it, the console look's
+    // top left block is a switch, SOUND ON / SOUND OFF (scriptUiSound()).
     void (*feedback)(int theme) = NULL;
 };
 void scriptSetUiPort(const ScriptUiPort *port);
@@ -250,6 +251,10 @@ int scriptUiSideButton(const char *text);
 int scriptUiTop();
 int scriptUiColor(int role);
 void scriptUiSetColor(int role, int color);
+// the sound of the port's feedback(): on (1, the default) or off; in the
+// console look a touch on the frame's top left block does the same
+void scriptUiSound(int on);
+int scriptUiSoundOn();
 int scriptUiWidth();
 int scriptUiHeight();
 

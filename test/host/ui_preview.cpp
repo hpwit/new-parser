@@ -840,6 +840,39 @@ static void consolePaint()
     scriptUiUpdate();
 }
 
+// A host with a sound (the port's feedback(), as LiveScript's chirp): the
+// frame's top left block is its switch.
+static int chirps = 0;
+static void pFeedback(int) { chirps++; }
+static const ScriptUiPort *plainPort = NULL, *soundPort = NULL;
+
+static void consoleSound()
+{
+    scriptSetUiPort(soundPort);
+    scriptUiSound(1);
+    scriptUiBegin("Hello", 0);
+    scriptUiButton(0, scriptUiTop(), 180, 44, "Press me");
+    scriptUiUpdate();
+    save("1_hello_sound");
+    // a touch on the block: off
+    pointerDown = 1;
+    pointerX = 30;
+    pointerY = H / 8;
+    scriptUiUpdate();
+    pointerDown = 0;
+    scriptUiUpdate();
+    save("1_hello_sound_off");
+    const int silent = chirps;
+    touch(60, scriptUiTop() + 20);
+    lift();
+    printf("sound: off, a press chirps %d times; ", chirps - silent);
+    scriptUiSound(1);
+    touch(60, scriptUiTop() + 20);
+    lift();
+    printf("on, %d\n", chirps - silent);
+    scriptSetUiPort(plainPort);
+}
+
 // every console script, at the frame's current size
 static void consoleScenes()
 {
@@ -852,6 +885,7 @@ static void consoleScenes()
     consoleCalculator();
     consolePaint();
     consolePanel();
+    consoleSound();
 }
 
 static void pWait(int)
@@ -877,6 +911,10 @@ int main(int argc, char **argv)
     frame.assign((size_t)W * H * 3, 0);
     static const ScriptUiPort port = {pWidth, pHeight, pFill, NULL,  NULL,  NULL, pPresent,
                                       pPointer, pKey, pWait, NULL, pBlit, pSave, pLoad};
+    static const ScriptUiPort withSound = {pWidth, pHeight, pFill, NULL,  NULL,  NULL, pPresent, pPointer,
+                                           pKey,   pWait,   NULL,  pBlit, pSave, pLoad, pFeedback};
+    plainPort = &port;
+    soundPort = &withSound;
     scriptSetUiPort(&port);
     hello();
     quit();
