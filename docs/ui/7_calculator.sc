@@ -5,12 +5,15 @@
 // key (0 to 9, + - * /, = and c), and the arrows move a frame from button
 // to button, which Enter or the space bar presses. q or the Quit button
 // leaves. The buttons are placed from the screen's size, and coloured
-// through their properties (keys[i].backColor = ...).
+// through their properties (keys[i].backColor = ...). The operation
+// waiting (+ - * /) is shown at the right of the number until = or the
+// next operation.
 
 // the 16 keys, row by row
 char *faces = "789/456*123-0c=+";
 int keys[16];
 int result;              // the label that shows the number
+int pending;             // the label at its right: the operation waiting
 char one[2];             // a key's text
 
 int acc = 0;             // the result so far
@@ -39,12 +42,21 @@ int apply()
    return 1;
 }
 
+// the operation waiting, at the right of the number ("" for none)
+void showOp()
+{
+   one[0] = op;
+   one[1] = 0;
+   pending.text = one;
+}
+
 void clearAll()
 {
    acc = 0;
    entry = 0;
    op = 0;
    fresh = 1;
+   showOp();
 }
 
 // a key was pressed: id is its button
@@ -84,6 +96,7 @@ void onKey(int id)
          op = 0;
       fresh = 1;
       uiSetNumber(result, acc);
+      showOp();
    }
 }
 
@@ -101,7 +114,9 @@ int main()
    int top = 30;                    // under the title bar
    int resultH = h / 7;
    int quitH = h / 10;
-   result = uiLabel(m * 2, top, w - m * 4, resultH, "0");
+   // the number, and at its right a square for the operation waiting
+   result = uiLabel(m * 2, top, w - m * 4 - resultH, resultH, "0");
+   pending = uiLabel(w - m * 2 - resultH, top, resultH, resultH, "");
 
    // 4 x 4 keys between the number and the Quit button
    int gridTop = top + resultH + m;
@@ -133,6 +148,9 @@ int main()
    result.backColor = 0x0B1F14;
    result.textColor = 0x7CFC9A;
    result.borderColor = 0x2E7D32;
+   pending.backColor = 0x0B1F14;
+   pending.textColor = 0xFFD54F;
+   pending.borderColor = 0x2E7D32;
    int quit = uiButton(m, h - quitH - m, w - m * 2, quitH, "Quit");
    uiOnPress(quit, onQuit);
    uiKey(quit, 'q');

@@ -333,6 +333,8 @@ void onKey(int id)
 
 Properties work on array elements too: `keys[i].backColor = 0x8A5A00;` colours the operation keys.
 
+**A label as a display.** The number is a label with dark colours, and a second, square label at its right shows the operation that is waiting (`+ - * /`) until `=` or the next operation: `pending.text = one;`, where `one` holds that character.
+
 ## Reference
 
 **The application**

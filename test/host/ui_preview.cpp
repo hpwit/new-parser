@@ -200,7 +200,8 @@ static void calculator()
     static const char *faces = "789/456*123-0c=+";
     scriptUiBegin("Calculator", 0);
     const int m = 6, top = 30, resultH = H / 7, quitH = H / 10;
-    int result = scriptUiLabel(m * 2, top, W - m * 4, resultH, "0");
+    int result = scriptUiLabel(m * 2, top, W - m * 4 - resultH, resultH, "0");
+    int pending = scriptUiLabel(W - m * 2 - resultH, top, resultH, resultH, "");
     const int gridTop = top + resultH + m, cellW = (W - m * 5) / 4;
     const int cellH = (H - gridTop - quitH - m * 2) / 4 - m;
     int keyIds[16];
@@ -222,8 +223,13 @@ static void calculator()
     scriptUiSet(result, SCRIPT_UI_BACK_COLOR, 0x0B1F14);
     scriptUiSet(result, SCRIPT_UI_TEXT_COLOR, 0x7CFC9A);
     scriptUiSet(result, SCRIPT_UI_BORDER_COLOR, 0x2E7D32);
+    scriptUiSet(pending, SCRIPT_UI_BACK_COLOR, 0x0B1F14);
+    scriptUiSet(pending, SCRIPT_UI_TEXT_COLOR, 0xFFD54F);
+    scriptUiSet(pending, SCRIPT_UI_BORDER_COLOR, 0x2E7D32);
     scriptUiButton(m, H - quitH - m, W - m * 2, quitH, "Quit");
+    // 84 typed, then *: the operation waiting at the right
     scriptUiSetNumber(result, 84);
+    scriptUiSetText(pending, "*");
     keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_RIGHT};
     scriptUiUpdate();
     save("7_calculator");
