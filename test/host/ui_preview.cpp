@@ -147,6 +147,7 @@ static void quit()
     scriptUiButton(20, 50, 180, 50, "Press me");
     scriptUiButton(220, 50, 120, 50, "Quit");
     scriptUiUpdate();
+    save("2_quit");
     messageShot("2_quit_question", "Quit", "Leave the application?", "Yes|No");
     // the keyboard: the frame of dots on a button
     keys = {SCRIPT_UI_KEY_TAB, SCRIPT_UI_KEY_TAB};
@@ -185,6 +186,10 @@ static void counter()
     scriptUiSetNumber(shown, 12);
     scriptUiUpdate();
     save("4_counter");
+    // from the keyboard: the frame moved to Reset with the arrows
+    keys = {SCRIPT_UI_KEY_RIGHT, SCRIPT_UI_KEY_RIGHT, SCRIPT_UI_KEY_RIGHT};
+    scriptUiUpdate();
+    save("4_counter_keyboard");
 }
 
 // docs/ui/5_options.sc
@@ -464,6 +469,14 @@ static void calculator()
     type("c12.5*4");
     scriptUiUpdate();
     save("7_calculator");
+    // a result with decimals: the root of 2
+    type("c2r");
+    scriptUiUpdate();
+    save("7_calculator_root");
+    // an error is a message
+    type("c1/0=");
+    scriptUiUpdate();
+    messageShot("7_calculator_error", "Calculator", "Cannot divide by 0.", "OK");
 }
 
 // docs/ui/8_paint.sc: menus, dropdown lists, a picture

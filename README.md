@@ -2327,7 +2327,17 @@ Buttons, labels, text boxes, checkboxes, sliders, dropdown lists, menus, message
 
 Without the `#define`, nothing of it is declared or registered and the linker leaves it out of the program (10.6 KB less on an ESP32-S3). A host that builds the library's sources itself can call `registerUiBuiltins()` instead.
 
-![A counter: a number and four buttons, on a 480 x 320 screen](docs/ui/4_counter.png)
+The tutorial's eight applications, on a 480 x 320 screen (each picture is drawn by the library itself, on a computer):
+
+| | |
+|---|---|
+| ![1. A button and a message](docs/ui/1_hello_message.png)<br>**1. A button and a message** · [1_hello.sc](docs/ui/1_hello.sc) | ![2. A question, and a key](docs/ui/2_quit_question.png)<br>**2. A question, and a key** · [2_quit.sc](docs/ui/2_quit.sc) |
+| ![3. A text box](docs/ui/3_textbox.png)<br>**3. A text box** · [3_textbox.sc](docs/ui/3_textbox.sc) | ![4. A counter](docs/ui/4_counter.png)<br>**4. A counter** · [4_counter.sc](docs/ui/4_counter.sc) |
+| ![5. A checkbox and a slider](docs/ui/5_options.png)<br>**5. A checkbox and a slider** · [5_options.sc](docs/ui/5_options.sc) | ![6. Colours and other properties](docs/ui/6_colors.png)<br>**6. Colours and other properties** · [6_colors.sc](docs/ui/6_colors.sc) |
+| ![7. A calculator](docs/ui/7_calculator.png)<br>**7. A calculator** · [7_calculator.sc](docs/ui/7_calculator.sc) | ![8. A paint application](docs/ui/8_paint_drawing.png)<br>**8. A paint application** · [8_paint.sc](docs/ui/8_paint.sc) |
+| ![Its File menu](docs/ui/8_paint_menu.png)<br>**Its File menu** | ![Its list of shapes](docs/ui/8_paint_list.png)<br>**Its list of shapes** |
+
+A counter, for instance:
 
 ```c
 int label;

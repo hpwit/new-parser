@@ -77,6 +77,8 @@ Press the button with a finger: it goes down while your finger is on it, and its
 
 [2_quit.sc](ui/2_quit.sc)
 
+![A window with two buttons](ui/2_quit.png)
+
 ```c
 void onQuit(int id)
 {
@@ -183,7 +185,9 @@ void onPlus(int id)
 
 - **The script keeps its own data** (`count`) in ordinary variables. A function changes the data, then updates the widget that shows it.
 - **`uiSetNumber(shown, count)`** writes a number in a widget. Only that widget is drawn again, so the screen doesn't flicker.
-- **Each button has its key**, so the counter can be driven entirely from the keyboard: `+`, `-`, `r`, `q`.
+- **Each button has its key**, so the counter can be driven entirely from the keyboard: `+`, `-`, `r`, `q`. The arrows and Enter work too: here the dotted frame was moved to Reset.
+
+![The dotted frame on Reset](ui/4_counter_keyboard.png)
 
 ## 5. A checkbox and a slider
 
@@ -353,6 +357,10 @@ Three more things to notice in the script:
 - **Properties work on array elements**: `keys[i].backColor = 0x8A5A00;` colours the operation keys.
 - **A label as a display.** The number is a label with dark colours, and a second, square label at its right shows the operation that is waiting (`+ - * /`) until `=` or the next operation.
 - **Errors are messages.** Dividing by 0 or taking the root of a negative number opens a `uiMessage()`.
+
+![The square root of 2](ui/7_calculator_root.png)
+
+![Dividing by 0: a message](ui/7_calculator_error.png)
 
 The sine comes from `sin()`, a function of the host (LiveScript has it). The square root is computed in the script, in `root()`.
 
