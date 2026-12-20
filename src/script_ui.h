@@ -78,11 +78,31 @@
 // uiCanvasClear(), uiCanvasSave(canvas, "name") and uiCanvasLoad() (0, or
 // -1). uiInput("Save", "File name:", "drawing") asks for a line of text.
 //
+// uiImage(x, y, w, h, "cover.bmp") shows a picture from a BMP file (read
+// with the port's loadFile(); uncompressed, 1, 4 or 8 bits with a palette,
+// 16, 24 or 32 bits), scaled to fit it whole, centred on its backColor.
+// cover.text = "other.bmp"; shows another one. Up to 4; with a function
+// (uiOnPress()) a touch on it calls it.
+//
+// uiList(x, y, w, h) is a list of lines to choose from: uiListAdd(list,
+// "A line") adds one (up to 32, of 39 characters), uiListClear(list)
+// empties it, uiListCount(list) counts them. Its value is the line chosen,
+// from 0 (-1: none; list.value = 2; chooses one and brings it into view),
+// uiText(list) that line. Its function is called when a line is touched or,
+// with the frame on it, Enter pressed (up and down choose the line). A
+// finger sliding on it scrolls it; a bar at its right shows where the lines
+// shown are. Up to 2.
+//
 // uiTheme(1) before uiBegin() gives the console look, in the style of the
 // LCARS screens of 1980s science fiction: a black panel in a frame of flat
 // coloured bars (a side bar joined by rounded elbows to segmented top and
 // bottom bars, the title at the top bar's end), pill buttons, tall
-// capitals in a condensed font of its own (script_ui_font_console.h). uiTheme(0) is the classic look. uiSideButton("Quit") puts a
+// capitals in a condensed font of its own (script_ui_font_console.h). uiTheme(0) is the classic look,
+// uiTheme(2) the compact look: the classic one with its texts at size 1
+// (the 5x7 font as it is) and thinner title bar, menu bar, side-button row,
+// lists and message windows, for small screens (480 x 320). uiRowHeight()
+// gives a comfortable height for a button or a line in the look in use
+// (at 480 wide: 18 in the compact look, 36 in the classic and console ones). uiSideButton("Quit") puts a
 // button in the frame's side bar (a row at the bottom in the classic look):
 // create them first. uiTop(), uiWidth() and uiHeight() give the room for
 // the widgets, whose x counts from its left: a layout computed from them
@@ -114,6 +134,7 @@
 // uiTheme()'s looks
 #define SCRIPT_UI_THEME_CLASSIC 0
 #define SCRIPT_UI_THEME_CONSOLE 1
+#define SCRIPT_UI_THEME_COMPACT 2
 
 // A look's colour scheme: the roles uiColor(role) gives and uiSetColor(role,
 // colour) changes. Their defaults, classic / console: background (grey /
@@ -221,6 +242,11 @@ int scriptUiMenu(const char *title);
 int scriptUiMenuItem(int menu, const char *text);
 int scriptUiDropdown(int x, int y, int w, int h, const char *options);
 int scriptUiCanvas(int x, int y, int w, int h);
+int scriptUiImage(int x, int y, int w, int h, const char *file);
+int scriptUiList(int x, int y, int w, int h);
+int scriptUiListAdd(int id, const char *text);
+void scriptUiListClear(int id);
+int scriptUiListCount(int id);
 void scriptUiPen(int color, int size);
 void scriptUiDraw(int id, int shape, int x0, int y0, int x1, int y1);
 void scriptUiPreview(int id, int shape, int x0, int y0, int x1, int y1);
@@ -256,6 +282,8 @@ void scriptUiSetColor(int role, int color);
 void scriptUiSound(int on);
 int scriptUiSoundOn();
 int scriptUiWidth();
+// a comfortable height for a button or a line of text in the look in use
+int scriptUiRowHeight();
 int scriptUiHeight();
 
 #endif

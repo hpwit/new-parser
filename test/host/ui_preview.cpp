@@ -85,6 +85,9 @@ static int pKey()
 }
 static void save(const char *name);
 static void pWait(int);
+static void gallery();
+static void player();
+static void playerCompact();
 
 // the pictures' names: "c_" before them in the console look
 static std::string prefix;
@@ -886,6 +889,141 @@ static void consoleScenes()
     consolePaint();
     consolePanel();
     consoleSound();
+    gallery();
+    player();
+}
+
+
+// the pictures of docs/ui/pictures, as files the port's loadFile() reads
+static void loadPictures()
+{
+    static const char *const names[4] = {"stage1.bmp", "stage2.bmp", "boss.bmp", "select.bmp"};
+    for (const char *name : names)
+    {
+        std::string path = std::string("../../docs/ui/pictures/") + name;
+        FILE *f = fopen(path.c_str(), "rb");
+        if (f == NULL)
+        {
+            printf("no %s\n", path.c_str());
+            continue;
+        }
+        std::string data;
+        char buffer[4096];
+        size_t n;
+        while ((n = fread(buffer, 1, sizeof(buffer), f)) > 0)
+            data.append(buffer, n);
+        fclose(f);
+        files.push_back({name, data});
+    }
+}
+
+// docs/ui/10_gallery.sc (and console/): a list of pictures, the one
+// chosen shown in an image
+static void gallery()
+{
+    static const char *const titles[4] = {"Green hills", "City at night", "The eye", "Stage select"};
+    static const char *const pictures[4] = {"stage1.bmp", "stage2.bmp", "boss.bmp", "select.bmp"};
+    scriptUiBegin("Gallery", 0);
+    scriptUiSideButton("Quit");
+    const int w = scriptUiWidth(), h = scriptUiHeight(), top = scriptUiTop(), m = 8, bh = 40;
+    const int lw = w * 2 / 5;
+    int list = scriptUiList(0, top, lw, h - top - bh - m);
+    for (int k = 0; k < 4; k++)
+        scriptUiListAdd(list, titles[k]);
+    const int iw = w - lw - m, ih = h - top - bh - m;
+    int image = scriptUiImage(lw + m, top, iw, ih, pictures[1]);
+    scriptUiSetValue(list, 1);
+    scriptUiButton(0, h - bh, lw, bh, "Previous");
+    scriptUiButton(lw + m, h - bh, iw, bh, "Next");
+    scriptUiUpdate();
+    save("10_gallery");
+    // another line touched: its picture
+    touch(10, top + 2 + 3 * (consoleLook ? 24 : 26) + 5);
+    lift();
+    scriptUiSetText(image, pictures[scriptUiValue(list) >= 0 ? scriptUiValue(list) : 0]);
+    scriptUiUpdate();
+    save("10_gallery_chosen");
+}
+
+// solaros-livescript's examples/player/player.sc: the same layout, a
+// track playing
+static void player()
+{
+    static const char *const titles[4] = {"Stage 1", "Stage 2", "Boss Fight", "Stage Select"};
+    scriptUiBegin("WAV player", 0);
+    scriptUiSideButton("Quit");
+    const int w = scriptUiWidth(), h = scriptUiHeight(), top = scriptUiTop(), m = 8, bh = 40;
+    // the classic script: a smaller cover, four taller lines under it
+    int s = consoleLook ? (h - top) / 2 - m : (h - top) * 2 / 5 - m;
+    if (s > 128)
+        s = 128;
+    scriptUiImage(0, top, s, s, "boss.bmp");
+    const int x = s + m * 2, rw = w - x;
+    int title = scriptUiLabel(x, top, rw, 30, "Boss Fight");
+    scriptUiSet(title, SCRIPT_UI_TEXT_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
+    int status = scriptUiLabel(x, top + 34, rw, 24, "Playing 0:05");
+    scriptUiSet(status, SCRIPT_UI_TEXT_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
+    int volume;
+    if (consoleLook)
+    {
+        scriptUiLabel(x, top + s - 54, rw, 22, "Volume");
+        volume = scriptUiSlider(x, top + s - 28, rw, 28, 0, 100);
+    }
+    else
+    {
+        scriptUiLabel(x, top + s - 28, 50, 28, "Vol");
+        volume = scriptUiSlider(x + 54, top + s - 28, rw - 54, 28, 0, 100);
+    }
+    scriptUiSetValue(volume, 60);
+    const int ly = top + s + m;
+    int list = scriptUiList(0, ly, w, h - bh - m - ly);
+    for (int k = 0; k < 4; k++)
+        scriptUiListAdd(list, titles[k]);
+    scriptUiSetValue(list, 2);
+    const int bw = (w - m * 3) / 4;
+    scriptUiButton(0, h - bh, bw, bh, "Back");
+    int go = scriptUiButton(bw + m, h - bh, bw, bh, "Play");
+    int halt = scriptUiButton((bw + m) * 2, h - bh, bw, bh, "Stop");
+    scriptUiButton((bw + m) * 3, h - bh, bw, bh, "Next");
+    scriptUiSet(go, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
+    scriptUiSet(halt, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ALERT));
+    scriptUiUpdate();
+    save("player");
+}
+
+
+// player_compact.sc: the layout from uiRowHeight()
+static void playerCompact()
+{
+    static const char *const titles[4] = {"Stage 1", "Stage 2", "Boss Fight", "Stage Select"};
+    scriptUiBegin("WAV player", 0);
+    scriptUiSideButton("Quit");
+    const int w = scriptUiWidth(), h = scriptUiHeight(), top = scriptUiTop();
+    const int r = scriptUiRowHeight(), m = 4, bh = r + 4;
+    int s = (h - top) / 2 - m;
+    if (s > 128)
+        s = 128;
+    scriptUiImage(0, top, s, s, "boss.bmp");
+    const int x = s + m * 2, rw = w - x;
+    scriptUiLabel(x, top, rw, r, "Boss Fight");
+    scriptUiLabel(x, top + r, rw, r, "Playing 0:05");
+    scriptUiLabel(x, top + s - r * 2, rw, r, "Volume");
+    int volume = scriptUiSlider(x, top + s - r, rw, r, 0, 100);
+    scriptUiSetValue(volume, 60);
+    const int ly = top + s + m;
+    int list = scriptUiList(0, ly, w, h - bh - m - ly);
+    for (int k = 0; k < 4; k++)
+        scriptUiListAdd(list, titles[k]);
+    scriptUiSetValue(list, 2);
+    const int bw = (w - m * 3) / 4;
+    scriptUiButton(0, h - bh, bw, bh, "Back");
+    int go = scriptUiButton(bw + m, h - bh, bw, bh, "Play");
+    int halt = scriptUiButton((bw + m) * 2, h - bh, bw, bh, "Stop");
+    scriptUiButton((bw + m) * 3, h - bh, bw, bh, "Next");
+    scriptUiSet(go, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ACCENT));
+    scriptUiSet(halt, SCRIPT_UI_BACK_COLOR, scriptUiColor(SCRIPT_UI_COLOR_ALERT));
+    scriptUiUpdate();
+    save("player");
 }
 
 static void pWait(int)
@@ -924,6 +1062,25 @@ int main(int argc, char **argv)
     colors();
     calculator();
     paint();
+    loadPictures();
+    gallery();
+    player();
+    // the compact look (k_): the classic scenes as they are, smaller texts
+    // and bars, and the compact player laid out from uiRowHeight()
+    scriptUiTheme(SCRIPT_UI_THEME_COMPACT);
+    prefix = "k_";
+    hello();
+    quit();
+    textbox();
+    counter();
+    options();
+    colors();
+    calculator();
+    paint();
+    gallery();
+    playerCompact();
+    scriptUiTheme(SCRIPT_UI_THEME_CLASSIC);
+    prefix = "";
     // the console look: docs/ui/console's scripts, at this size (c_) and
     // on an 800 x 480 screen (c800_)
     const int w0 = W, h0 = H;

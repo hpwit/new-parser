@@ -11,6 +11,7 @@
 #include "shader.h"
 #include "vector_builtins.h"
 #include <string>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -4922,6 +4923,23 @@ static void runUiTest()
             noError, "uiTheme", false,
         },
         {
+            "ui: the compact look, its row height",
+            "int main(){ uiTheme(2); uiBegin(\"Small\"); int r = uiRowHeight(); int quit = uiSideButton(\"Quit\");\n"
+            "  int b = uiButton(0, uiTop(), 80, r, \"OK\"); int m = uiMenu(\"File\"); uiMenuItem(m, \"Quit\");\n"
+            "  uiTheme(0); return b + quit + r; }",
+            noError, "uiRowHeight", false,
+        },
+        {
+            "ui: an image and a list",
+            "int cover; int list;\n"
+            "void onList(int id){ cover.text = list.text; }\n"
+            "int main(){ uiBegin(\"Player\"); cover = uiImage(0, uiTop(), 128, 128, \"a.bmp\");\n"
+            "  list = uiList(140, uiTop(), 200, 120); int n = uiListAdd(list, \"a.bmp\"); uiListAdd(list, \"b.bmp\");\n"
+            "  uiOnPress(list, onList); uiOnPress(cover, onList); list.value = n + 1;\n"
+            "  if (uiListCount(list) == 2) uiListClear(list); uiRun(); char *t = uiText(list); return t[0]; }",
+            noError, "uiListAdd", false,
+        },
+        {
             "ui: a number has no other member",
             "int main(){ uiBegin(\"a\"); int b = uiButton(0, 0, 10, 10, \"ok\"); int t = b.nothing; return t; }",
             memberdoesnotexist, NULL, false,
@@ -4935,6 +4953,204 @@ static void runUiTest()
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
         runTest(cases[i]);
+}
+
+
+// script_ui.cpp's image and list on a fake screen: BMP files decoded,
+// scaled and centred; a list's lines chosen by keys, scrolled, touched
+namespace uitest
+{
+static uint16_t screen[64 * 64]; // RGB565 of the last blit, by position
+static int pointerDown = 0, pointerX = 0, pointerY = 0;
+static std::vector<int> keys;
+static std::vector<std::pair<std::string, std::string>> files;
+static int width() { return 320; }
+static int height() { return 240; }
+static void fill(int, int, int, int, uint32_t) {}
+static void present() {}
+static int pointer(int *x, int *y) { *x = pointerX; *y = pointerY; return pointerDown; }
+static int key() { if (keys.empty()) return 0; int k = keys.front(); keys.erase(keys.begin()); return k; }
+static void wait(int) {}
+static void blit(int x, int y, int w, int h, const uint16_t *pixels, int stride)
+{
+    // only images placed at (0, 0) of the screen in this test
+    for (int j = 0; j < h && j < 64; j++)
+        for (int i = 0; i < w && i < 64; i++)
+            if (x == 0 && y >= 0 && y + j < 64)
+                screen[(y + j) * 64 + i] = pixels[(size_t)j * stride + i];
+}
+static int load(const char *name, void *data, int max)
+{
+    for (auto &f : files)
+        if (f.first == name)
+        {
+            const int n = (int)f.second.size() < max ? (int)f.second.size() : max;
+            memcpy(data, f.second.data(), (size_t)n);
+            return n;
+        }
+    return -1;
+}
+static void put32(std::string &s, size_t at, uint32_t v) { for (int i = 0; i < 4; i++) s[at + i] = (char)(v >> (8 * i)); }
+static void put16(std::string &s, size_t at, uint32_t v) { for (int i = 0; i < 2; i++) s[at + i] = (char)(v >> (8 * i)); }
+// a BMP of w x h: bpp 8 (a palette of `colours`), 16 (565 masks) or 24; pixel(x, y) = 0xRRGGBB
+static std::string bmp(int w, int h, int bpp, bool topDown, uint32_t (*pixel)(int, int), const uint32_t *palette = NULL,
+                       int colours = 0)
+{
+    const size_t stride = ((size_t)w * bpp + 31) / 32 * 4;
+    const size_t extra = bpp == 8 ? (size_t)colours * 4 : bpp == 16 ? 12 : 0;
+    const size_t offset = 54 + extra;
+    std::string s(offset + stride * h, '\0');
+    s[0] = 'B';
+    s[1] = 'M';
+    put32(s, 2, (uint32_t)s.size());
+    put32(s, 10, (uint32_t)offset);
+    put32(s, 14, 40);
+    put32(s, 18, (uint32_t)w);
+    put32(s, 22, (uint32_t)(topDown ? -h : h));
+    put16(s, 26, 1);
+    put16(s, 28, (uint32_t)bpp);
+    put32(s, 30, bpp == 16 ? 3 : 0);
+    put32(s, 46, bpp == 8 ? (uint32_t)colours : 0);
+    if (bpp == 8)
+        for (int i = 0; i < colours; i++)
+            put32(s, 54 + i * 4, palette[i] & 0xFFFFFF); // B G R 0 in memory
+    if (bpp == 16)
+    {
+        put32(s, 54, 0xF800);
+        put32(s, 58, 0x07E0);
+        put32(s, 62, 0x001F);
+    }
+    for (int y = 0; y < h; y++)
+    {
+        const size_t row = offset + stride * (size_t)(topDown ? y : h - 1 - y);
+        for (int x = 0; x < w; x++)
+        {
+            const uint32_t c = pixel(x, y);
+            if (bpp == 8)
+                s[row + x] = (char)c; // here pixel() gives the index
+            else if (bpp == 16)
+                put16(s, row + x * 2, (uint32_t)(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F)));
+            else
+            {
+                s[row + x * 3] = (char)c;
+                s[row + x * 3 + 1] = (char)(c >> 8);
+                s[row + x * 3 + 2] = (char)(c >> 16);
+            }
+        }
+    }
+    return s;
+}
+static uint32_t quarters(int x, int y) { return x < 2 ? (y < 2 ? 0xFF0000 : 0x00FF00) : (y < 2 ? 0x0000FF : 0xFFFFFF); }
+static uint32_t indexes(int x, int y) { return (uint32_t)(x < 2 ? (y < 2 ? 0 : 1) : (y < 2 ? 2 : 3)); }
+static uint16_t c565(uint32_t rgb) { return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x1F)); }
+} // namespace uitest
+
+static void runUiWidgetsTest()
+{
+    using namespace uitest;
+    static const uint32_t palette[4] = {0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF};
+    files.push_back({"q24.bmp", bmp(4, 4, 24, false, quarters)});
+    files.push_back({"q16.bmp", bmp(4, 4, 16, true, quarters)});
+    files.push_back({"q8.bmp", bmp(4, 4, 8, false, indexes, palette, 4)});
+    files.push_back({"wide.bmp", bmp(4, 2, 24, false, quarters)});
+    static const ScriptUiPort port = {width, height, fill, NULL, NULL, NULL, present, pointer, key, wait,
+                                      NULL, blit, NULL, load};
+    scriptSetUiPort(&port);
+    bool ok = true;
+    char why[160] = "";
+    scriptUiBegin("", 0);
+    // a 4 x 4 picture in an 8 x 8 image: each source pixel a 2 x 2 block
+    static const char *const names[3] = {"q24.bmp", "q16.bmp", "q8.bmp"};
+    for (int n = 0; n < 3 && ok; n++)
+    {
+        memset(screen, 0, sizeof(screen));
+        scriptUiBegin("", 0);
+        scriptUiImage(0, 0, 8, 8, names[n]);
+        scriptUiUpdate();
+        const struct { int x, y; uint32_t rgb; } probes[4] = {{1, 1, 0xFF0000}, {1, 6, 0x00FF00}, {6, 1, 0x0000FF}, {6, 6, 0xFFFFFF}};
+        for (auto &p : probes)
+            if (screen[p.y * 64 + p.x] != c565(p.rgb))
+            {
+                ok = false;
+                snprintf(why, sizeof(why), "%s: pixel (%d,%d) is %04x, not %04x", names[n], p.x, p.y,
+                         screen[p.y * 64 + p.x], c565(p.rgb));
+                break;
+            }
+    }
+    if (ok)
+    {
+        // a 4 x 2 picture in 8 x 8: 8 x 4, centred (rows 2 to 5), the back above and below
+        memset(screen, 0, sizeof(screen));
+        scriptUiBegin("", 0);
+        int image = scriptUiImage(0, 0, 8, 8, "wide.bmp");
+        scriptUiSet(image, SCRIPT_UI_BACK_COLOR, 0x123456);
+        scriptUiSetText(image, "q24.bmp");
+        scriptUiSetText(image, "wide.bmp"); // reloaded with the back
+        scriptUiUpdate();
+        if (screen[0] != c565(0x123456) || screen[2 * 64 + 1] != c565(0xFF0000) || screen[5 * 64 + 6] != c565(0x0000FF) ||
+            screen[7 * 64] != c565(0x123456))
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "wide.bmp not centred: %04x %04x %04x %04x", screen[0], screen[2 * 64 + 1],
+                     screen[5 * 64 + 6], screen[7 * 64]);
+        }
+    }
+    if (ok)
+    {
+        // a list of 6 lines: keys choose and scroll, a touch chooses, its text
+        scriptUiBegin("", 0);
+        int list = scriptUiList(0, 0, 200, 80);
+        static const char *const lines[6] = {"one", "two", "three", "four", "five", "six"};
+        for (int k = 0; k < 6; k++)
+            scriptUiListAdd(list, lines[k]);
+        if (scriptUiValue(list) != -1 || scriptUiListCount(list) != 6 || strcmp(scriptUiText(list), "") != 0)
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "a new list: value %d, %d lines", scriptUiValue(list), scriptUiListCount(list));
+        }
+        // the frame onto it (Tab), then down five times: the last line
+        keys = {SCRIPT_UI_KEY_TAB, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN,
+                SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_DOWN};
+        scriptUiUpdate();
+        if (ok && (scriptUiValue(list) != 5 || strcmp(scriptUiText(list), "six") != 0))
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "keys: value %d (%s), not 5 (six)", scriptUiValue(list), scriptUiText(list));
+        }
+        // chosen by the script: back at the top, the first line shown
+        scriptUiSetValue(list, 0);
+        // a touch on the second row shown: line 1
+        pointerDown = 1;
+        pointerX = 20;
+        pointerY = 2 + 30;
+        scriptUiUpdate();
+        pointerY = 2 + 30;
+        scriptUiUpdate();
+        pointerDown = 0;
+        const int pressed = scriptUiUpdate();
+        if (ok && scriptUiValue(list) < 1)
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "touch: value %d, pressed %d", scriptUiValue(list), pressed);
+        }
+        scriptUiListClear(list);
+        if (ok && (scriptUiValue(list) != -1 || scriptUiListCount(list) != 0))
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "cleared: value %d, %d lines", scriptUiValue(list), scriptUiListCount(list));
+        }
+    }
+    scriptSetUiPort(NULL);
+    if (ok)
+    {
+        passed++;
+        printf("[PASS] ui: images (8, 16, 24 bits, scaled, centred) and a list (keys, touch)\n");
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] ui: images and a list: %s\n", why);
+    }
 }
 
 int main()
@@ -5497,6 +5713,7 @@ int main()
     runCompileProgressTest();
     runNetworkTest(); // last: it binds the net functions for every later compile
     runUiTest();      // and the ui functions
+    runUiWidgetsTest();
     printf("\n%d passed, %d failed, %d known-crash (of %d)\n", passed, failed, knownCrashes, passed + failed + knownCrashes);
     return failed ? 1 : 0;
 }

@@ -1,6 +1,6 @@
 # Applications with buttons: a tutorial
 
-This tutorial builds small applications in ESPLiveScript, one step at a time: a button, a message, a text box, a counter, options, colours, a calculator, a paint application with menus and dropdown lists, and finally a second look for all of them. Each step is a complete script of its own in [docs/ui](ui), and each one adds one idea to the step before.
+This tutorial builds small applications in ESPLiveScript, one step at a time: a button, a message, a text box, a counter, options, colours, a calculator, a paint application with menus and dropdown lists, a second look for all of them, and finally a gallery of pictures chosen from a list. Each step is a complete script of its own in [docs/ui](ui), and each one adds one idea to the step before.
 
 You need to know how to write and run a script. You don't need to know anything about drawing: the widgets draw themselves, and they work with a touch screen, a keyboard, or both.
 
@@ -15,7 +15,8 @@ You need to know how to write and run a script. You don't need to know anything 
 7. [A calculator](#7-a-calculator)
 8. [A paint application: menus, lists, a picture](#8-a-paint-application-menus-lists-a-picture)
 9. [Another look: the console theme](#9-another-look-the-console-theme)
-10. [Reference](#reference)
+10. [Pictures and lists: a gallery](#10-pictures-and-lists-a-gallery)
+11. [Reference](#reference)
 
 ## Before you start
 
@@ -657,11 +658,73 @@ void onNight(int id)
 
 `uiTheme()` puts a look's scheme back to its defaults. In the classic look the scheme's accent is the title bar and what is selected; its greys are drawn as they are.
 
+### A smaller look: compact
+
+`uiTheme(2)` is the compact look: the classic one with its texts at size 1 (the 5x7 font as it is, 8 pixels high instead of 16) and a thinner title bar, menu bar, row of side buttons, dropdown lists and message windows. On a 480 x 320 screen it leaves more room for the widgets. It shares the classic look's colour scheme.
+
+![The paint application in the compact look](ui/k_8_paint_list.png)
+
+A widget keeps the size the script gives it, so a layout written for the classic look keeps its tall buttons. `uiRowHeight()` gives a comfortable height for a button or a line of text in the look in use (at 480 wide: 18 in the compact look, 36 in the classic and console ones): a layout computed from it fits each look.
+
+```c
+int r = uiRowHeight();
+int ok = uiButton(0, uiTop(), 100, r + 6, "OK");
+```
+
+![The calculator in the compact look](ui/k_7_calculator.png)
+
 ### A panel of controls
 
 [9_panel.sc](ui/console/9_panel.sc) is a home-control panel: the rooms' buttons switch their equipment on and off, their colour showing the state (the accent when on, grey when off), and All off and Exit are side buttons.
 
 ![The home-control panel](ui/c800_9_panel.png)
+
+## 10. Pictures and lists: a gallery
+
+[10_gallery.sc](ui/10_gallery.sc) shows four pictures, chosen from a list. Two widgets are new: `uiImage()` shows a picture from a file, and `uiList()` is a list of lines to choose from.
+
+![A list of pictures, and the one chosen](ui/10_gallery.png)
+
+### An image
+
+```c
+picture = uiImage(lw + m, top, w - lw - m, h - top - bh - m, "stage1.bmp");
+```
+
+The file is a BMP, read with the port's `loadFile()`: next to the script for LiveScript. Uncompressed BMPs of 1, 4 or 8 bits with a palette, or 16, 24 or 32 bits, all work. The picture is scaled to fit the image whole, keeping its proportions, and centred on the image's `backColor`. An 8-bit BMP keeps the file small: a 128 x 128 picture takes 17 KB.
+
+The image's `text` is its file. Writing it shows another picture:
+
+```c
+picture.text = "boss.bmp";
+```
+
+An image with a function is pressed like a button: here a touch on the picture shows the next one. Up to four images in an application.
+
+### A list
+
+```c
+list = uiList(0, top, lw, h - top - bh - m);
+uiListAdd(list, "Green hills");
+uiListAdd(list, "City at night");
+uiOnPress(list, onList);
+```
+
+`uiListAdd()` adds a line at the end (up to 32 lines of 39 characters) and returns its number; `uiListClear()` empties the list and `uiListCount()` counts its lines. The list's `value` is the line chosen, from 0 (-1 while none is), and `uiText(list)` that line's text. Setting the value chooses a line and scrolls the list to bring it into view:
+
+```c
+list.value = current;
+```
+
+A touch on a line chooses it and calls the list's function. With more lines than room, a bar at the right shows where the lines shown are: a finger sliding up or down scrolls them, and a touch on the bar, above or below its thumb, scrolls a page. From the keyboard, the frame goes onto the list like onto any widget, up and down choose the line, and Enter calls the function.
+
+![Another line touched](ui/10_gallery_chosen.png)
+
+In the console look the list has a bar down its left, its lines in capitals, the one chosen on an orange tab: [console/10_gallery.sc](ui/console/10_gallery.sc).
+
+![The gallery in the console look](ui/c800_10_gallery_chosen.png)
+
+The pictures of this example are in [docs/ui/pictures](ui/pictures): copy them next to the script. LiveScript's WAV player (examples/player in solaros-livescript) uses the same two widgets for its covers and its playlist.
 
 ## Reference
 
@@ -670,7 +733,8 @@ void onNight(int id)
 | | |
 |---|---|
 | `uiBegin(char *title)` | opens the window (no title bar for `""`) |
-| `uiTheme(int theme)` | the look of the next `uiBegin()`: 0 classic, 1 console, with its colour scheme's defaults |
+| `uiTheme(int theme)` | the look of the next `uiBegin()`: 0 classic, 1 console, 2 compact (classic with small texts and thin bars), with its colour scheme's defaults |
+| `int uiRowHeight()` | a comfortable height for a button or a line of text in the look in use |
 | `int uiColor(int role)` | a colour of the look's scheme: 0 background, 1 text, 2 button, 3 accent, 4 second, 5 third, 6 alert, 7 quiet, 8 highlight |
 | `uiSetColor(int role, int colour)` | changes a colour of the scheme for the whole application |
 | `int uiTop()` | the first row free for the widgets, under the title bar or the console's top bar |
@@ -680,7 +744,7 @@ void onNight(int id)
 | `int uiUpdate()` | one round of input and drawing, for a script that has a loop of its own instead of `uiRun()`; returns the widget pressed in that round, or -1 |
 | `int uiWidth()`, `int uiHeight()` | how far the room for the widgets goes: right, and down |
 
-**The widgets.** Each returns the widget's number, or -1 when there are already 32.
+**The widgets.** Each returns the widget's number, or -1 when there are already 48.
 
 | | |
 |---|---|
@@ -693,6 +757,8 @@ void onNight(int id)
 | `uiMenu(char *title)` | a menu in the bar under the title |
 | `uiMenuItem(menu, char *text)` | a line of a menu |
 | `uiCanvas(x, y, w, h)` | a picture to draw in |
+| `uiImage(x, y, w, h, char *file)` | a picture from a BMP file, scaled to fit; its `text` is the file |
+| `uiList(x, y, w, h)` | lines to choose from; its `value` is the line chosen (-1: none) |
 
 **Actions**
 
@@ -723,6 +789,14 @@ void onNight(int id)
 | `int uiCanvasSave(canvas, char *name)`, `int uiCanvasLoad(canvas, char *name)` | the picture to a file and back; 0, or -1 |
 | `int uiPointerX()`, `int uiPointerY()`, `int uiPointerDown()` | in a picture's function: where the finger is in it, and 1 while it is down |
 
+**Lists**
+
+| | |
+|---|---|
+| `int uiListAdd(list, char *text)` | a line at the end; its number, or -1 when the list has 32 |
+| `uiListClear(list)` | no line any more, none chosen |
+| `int uiListCount(list)` | how many lines it has |
+
 **The keyboard**
 
 | Key | What it does |
@@ -733,6 +807,7 @@ void onNight(int id)
 | A widget's own key (`uiKey()`) | presses it |
 | In a text box | typing writes, backspace deletes, Enter calls its function |
 | In a message | arrows or Tab choose a button, Enter presses it, Escape presses the last one |
-| In a menu or a list | up and down choose a line, Enter picks it, Escape closes; in a menu, left and right go to the next menu |
+| In a menu or a dropdown list | up and down choose a line, Enter picks it, Escape closes; in a menu, left and right go to the next menu |
+| In a list (`uiList()`) | up and down choose a line, Enter calls its function |
 
-**Limits.** 48 widgets in an application; a menu and each of its lines count as one. A text of up to 95 characters, which is also the room for a dropdown list's options (12 at most). Two pictures. A menu shows up to 12 lines. One application at a time: `uiBegin()` starts a new one. A message's text is cut into at most 6 lines.
+**Limits.** 48 widgets in an application; a menu and each of its lines count as one. A text of up to 95 characters, which is also the room for a dropdown list's options (12 at most). Two pictures to draw in, four images, two lists of up to 32 lines. A menu shows up to 12 lines. One application at a time: `uiBegin()` starts a new one. A message's text is cut into at most 6 lines.

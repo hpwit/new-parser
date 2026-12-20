@@ -32,6 +32,8 @@ enum UiKind : uint8_t
     uiDropdownKind,  // a choice among its text's options ("A|B|C"): value
     uiCanvasKind,    // a picture the script draws in: value is its canvas
     uiSideKind,      // a button in the frame's side bar (uiSideButton())
+    uiImageKind,     // a picture from a BMP file: value is its picture, text the file
+    uiListKind,      // lines to choose from: value is the line chosen (-1: none)
 };
 
 struct Widget
@@ -76,6 +78,23 @@ struct Canvas
     int previewSize = 1;
 };
 const int canvasMax = 2;
+
+// An image's picture: the file's pixels scaled to the widget, RGB565.
+struct Picture
+{
+    uint16_t *pixels = NULL;
+    int w = 0, h = 0;
+};
+const int pictureMax = 4;
+
+// A list's lines, and the first one shown.
+const int listMax = 2, listLines = 32, listText = 40;
+struct ListLines
+{
+    char lines[listLines][listText];
+    int count = 0;
+    int top = 0;
+};
 
 // The console theme: a black screen framed by flat coloured bars, pill
 // buttons, capitals (in the style of the LCARS screens of 1980s science
@@ -131,17 +150,31 @@ struct Ui
     int barTop = 0, barHeight = 0, barNext = 6; // the menu bar
     Canvas canvases[canvasMax];
     int canvasCount = 0;
+    Picture pictures[pictureMax];
+    int pictureCount = 0;
+    int listCount = 0;         // of listStore (outside: ui = Ui() stays small)
+    // a finger sliding a list: where it came down, the list's first line
+    // then, and whether it has moved enough to scroll rather than choose
+    int dragY = 0, dragTop = 0;
+    bool dragged = false;
     uint16_t pen = 0;          // the colour drawn with, RGB565
     int penSize = 2;
     // the finger on a canvas, for its function
     int pointerX = 0, pointerY = 0, pointerDown = 0;
 };
 Ui ui;
+ListLines listStore[listMax];
 // the theme of the next uiBegin()
 int nextTheme = SCRIPT_UI_THEME_CLASSIC;
 } // namespace
 
 static bool console() { return ui.theme == SCRIPT_UI_THEME_CONSOLE; }
+// the compact look: the classic one, its texts at size 1, its bars thinner
+static bool compact() { return ui.theme == SCRIPT_UI_THEME_COMPACT; }
+// the classic look's larger texts and buttons: on a screen 400 wide or more
+static bool big(int W) { return W >= 400 && !compact(); }
+// a look's colour scheme (the compact look shares the classic one's)
+static int schemeOf(int theme) { return theme == SCRIPT_UI_THEME_CONSOLE ? 1 : 0; }
 
 
 static bool ready(const char *what)
@@ -167,11 +200,15 @@ static Widget *widgetOf(int id)
 // what a finger presses
 static bool touchable(const Widget *w)
 {
-    return w->kind != uiNone && w->kind != uiLabelKind && w->kind != uiMenuItemKind && w->visible && w->enabled;
+    return w->kind != uiNone && w->kind != uiLabelKind && w->kind != uiMenuItemKind && w->visible && w->enabled &&
+           (w->kind != uiImageKind || w->function[0] != 0); // an image: when it has a function
 }
 
 // what the keyboard's frame goes on
-static bool focusable(const Widget *w) { return touchable(w) && w->kind != uiCanvasKind; }
+static bool focusable(const Widget *w)
+{
+    return touchable(w) && w->kind != uiCanvasKind && w->kind != uiImageKind;
+}
 
 static bool inside(const Widget *w, int x, int y)
 {
@@ -314,8 +351,11 @@ static void drawText(int x, int y, const char *s, uint32_t rgb, int size)
 }
 
 // the largest text size, up to max, at which s fits in w x h
+static bool compact();
 static int fitSize(const char *s, int w, int h, int max = 3)
 {
+    if (compact())
+        return 1;
     for (int size = max; size > 1; size--)
         if (textWidth(s, size) <= w && textHeight(size) <= h)
             return size;
@@ -733,6 +773,232 @@ static void showCanvas(const Widget *w, const Canvas *c, int x0, int y0, int x1,
     }
 }
 
+// ---- images ----
+
+static Picture *pictureOf(const Widget *w)
+{
+    return w->kind == uiImageKind && w->value >= 0 && w->value < ui.pictureCount ? &ui.pictures[w->value] : NULL;
+}
+
+// an image's picture to the screen, as a canvas's
+static void showPicture(const Widget *w, const Picture *p)
+{
+    if (g_ui->blit != NULL)
+    {
+        g_ui->blit(w->x, w->y, p->w, p->h, p->pixels, p->w);
+        return;
+    }
+    for (int y = 0; y < p->h; y++)
+    {
+        const uint16_t *row = p->pixels + (size_t)y * p->w;
+        for (int x = 0; x < p->w;)
+        {
+            int end = x;
+            while (end + 1 < p->w && row[end + 1] == row[x])
+                end++;
+            g_ui->fill(w->x + x, w->y + y, end - x + 1, 1, from565(row[x]));
+            x = end + 1;
+        }
+    }
+}
+
+static uint32_t le16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
+static uint32_t le32(const uint8_t *p) { return le16(p) | le16(p + 2) << 16; }
+
+// a colour field out of a pixel by its mask, to 8 bits
+static uint32_t maskTo8(uint32_t v, uint32_t mask)
+{
+    if (mask == 0)
+        return 0;
+    int shift = 0;
+    while (((mask >> shift) & 1) == 0)
+        shift++;
+    const uint32_t max = mask >> shift;
+    return ((v & mask) >> shift) * 255 / max;
+}
+
+// A BMP file (uncompressed: 1, 4 or 8 bits with a palette, 16, 24 or 32
+// bits) into the picture, scaled to fit it whole and centred on back. 0, or
+// -1 (the picture is then left back).
+static int decodeBmp(Picture *p, const uint8_t *d, int size, uint32_t back)
+{
+    const uint16_t fill = to565(back);
+    for (int i = 0; i < p->w * p->h; i++)
+        p->pixels[i] = fill;
+    if (size < 54 || d[0] != 'B' || d[1] != 'M')
+        return -1;
+    const uint32_t offset = le32(d + 10), dib = le32(d + 14);
+    const int sw = (int32_t)le32(d + 18);
+    int sh = (int32_t)le32(d + 22);
+    const int bpp = (int)le16(d + 28);
+    const uint32_t compression = le32(d + 30);
+    const bool topDown = sh < 0;
+    if (topDown)
+        sh = -sh;
+    if (sw <= 0 || sh <= 0 || sw > 4096 || sh > 4096 || (compression != 0 && compression != 3) ||
+        (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32))
+        return -1;
+    const size_t stride = ((size_t)sw * bpp + 31) / 32 * 4;
+    if (offset + stride * sh > (size_t)size)
+        return -1;
+    // the palette, or the masks of 16 and 32 bits
+    const uint8_t *palette = d + 14 + dib;
+    uint32_t colours = le32(d + 46);
+    if (bpp <= 8 && (colours == 0 || colours > (1u << bpp)))
+        colours = 1u << bpp;
+    if (bpp <= 8 && palette + colours * 4 > d + size)
+        return -1;
+    uint32_t rMask = 0x7C00, gMask = 0x03E0, bMask = 0x001F; // 16 bits: 5 5 5
+    if (bpp == 32)
+    {
+        rMask = 0xFF0000;
+        gMask = 0x00FF00;
+        bMask = 0x0000FF;
+    }
+    if (compression == 3 && size >= 66)
+    {
+        rMask = le32(d + 54);
+        gMask = le32(d + 58);
+        bMask = le32(d + 62);
+    }
+    // fitted: as big as the picture allows, its proportions kept
+    int tw = p->w, th = (int)((int64_t)sh * p->w / sw);
+    if (th > p->h)
+    {
+        th = p->h;
+        tw = (int)((int64_t)sw * p->h / sh);
+    }
+    if (tw < 1)
+        tw = 1;
+    if (th < 1)
+        th = 1;
+    const int ox = (p->w - tw) / 2, oy = (p->h - th) / 2;
+    for (int y = 0; y < th; y++)
+    {
+        const int sy = (int)((int64_t)y * sh / th);
+        const uint8_t *row = d + offset + stride * (size_t)(topDown ? sy : sh - 1 - sy);
+        uint16_t *out = p->pixels + (size_t)(oy + y) * p->w + ox;
+        for (int x = 0; x < tw; x++)
+        {
+            const int sx = (int)((int64_t)x * sw / tw);
+            uint32_t rgb;
+            if (bpp <= 8)
+            {
+                const int perByte = 8 / bpp;
+                const uint32_t index =
+                    (row[sx / perByte] >> ((perByte - 1 - sx % perByte) * bpp)) & ((1u << bpp) - 1);
+                const uint8_t *c = palette + (index < colours ? index : 0) * 4;
+                rgb = (uint32_t)c[2] << 16 | (uint32_t)c[1] << 8 | c[0];
+            }
+            else if (bpp == 24)
+            {
+                const uint8_t *c = row + sx * 3;
+                rgb = (uint32_t)c[2] << 16 | (uint32_t)c[1] << 8 | c[0];
+            }
+            else
+            {
+                const uint32_t v = bpp == 16 ? le16(row + sx * 2) : le32(row + sx * 4);
+                rgb = maskTo8(v, rMask) << 16 | maskTo8(v, gMask) << 8 | maskTo8(v, bMask);
+            }
+            out[x] = to565(rgb);
+        }
+    }
+    return 0;
+}
+
+// the image's file (its text) read through the port and decoded. 0, or -1.
+static int loadPicture(Widget *w)
+{
+    Picture *p = pictureOf(w);
+    if (p == NULL)
+        return -1;
+    const uint32_t back = w->backColor >= 0 ? (uint32_t)w->backColor : console() ? 0x000000 : colBack;
+    if (w->text[0] == 0 || g_ui->loadFile == NULL)
+    {
+        decodeBmp(p, NULL, 0, back);
+        return -1;
+    }
+    // the file whole: as much room as can be had, up to 512 KB
+    size_t max = 512 * 1024;
+    uint8_t *data = (uint8_t *)malloc(max);
+    while (data == NULL && max > 8192)
+    {
+        max /= 2;
+        data = (uint8_t *)malloc(max);
+    }
+    if (data == NULL)
+    {
+        decodeBmp(p, NULL, 0, back);
+        return -1;
+    }
+    const int size = g_ui->loadFile(w->text, data, (int)max);
+    const int result = decodeBmp(p, data, size, back);
+    free(data);
+    if (result != 0)
+        printf("uiImage: %s: not a BMP file it can show\r\n", w->text);
+    return result;
+}
+
+// ---- lists ----
+
+static int fieldSize(int h);
+
+static ListLines *listOf(const Widget *w)
+{
+    return w->kind == uiListKind && w->min >= 0 && w->min < ui.listCount ? &listStore[w->min] : NULL;
+}
+
+// size 2 when at least 4 lines (or all of them) fit at it, 1 otherwise
+static int listSize(const Widget *w)
+{
+    if (console())
+        return w->h >= 120 ? 2 : 1;
+    if (compact())
+        return 1;
+    const ListLines *l = w->kind == uiListKind && w->min >= 0 && w->min < listMax ? &listStore[w->min] : NULL;
+    const int rows2 = (w->h - 4) / (textHeight(2) + 8);
+    return rows2 >= 4 || (l != NULL && l->count > 0 && rows2 >= l->count) ? 2 : 1;
+}
+static int listRowH(const Widget *w) { return textHeight(listSize(w)) + (console() ? 10 : compact() ? 6 : 8); }
+// the lines it has room for
+static int listRows(const Widget *w)
+{
+    const int rows = (w->h - 4) / listRowH(w);
+    return rows > 0 ? rows : 1;
+}
+
+// the width of its scroll bar: 0 while all its lines fit
+static int listBar(const Widget *w)
+{
+    const ListLines *l = listOf(w);
+    return l != NULL && l->count > listRows(w) ? (console() ? 8 : 14) : 0;
+}
+
+// the first line shown, within bounds and so that line `keep` is seen
+static void listScroll(Widget *w, int top, int keep)
+{
+    ListLines *l = listOf(w);
+    if (l == NULL)
+        return;
+    const int rows = listRows(w);
+    if (keep >= 0)
+    {
+        if (keep < top)
+            top = keep;
+        if (keep >= top + rows)
+            top = keep - rows + 1;
+    }
+    if (top > l->count - rows)
+        top = l->count - rows;
+    if (top < 0)
+        top = 0;
+    if (top != l->top)
+    {
+        l->top = top;
+        w->dirty = true;
+    }
+}
+
 // a small triangle pointing down: a dropdown list's button
 static void downArrow(int cx, int cy, int half, uint32_t rgb)
 {
@@ -743,10 +1009,104 @@ static void downArrow(int cx, int cy, int half, uint32_t rgb)
 // the size at which a line of text is written in a field h high
 static int fieldSize(int h)
 {
+    if (compact())
+        return 1;
     for (int size = 3; size > 1; size--)
         if (textHeight(size) <= h - 8)
             return size;
     return 1;
+}
+
+// A list in either look: its lines from the first shown, the one chosen
+// marked, a bar at its right when there are more lines than room.
+static void drawList(int i)
+{
+    Widget *w = &ui.widgets[i];
+    ListLines *l = listOf(w);
+    const bool focused = ui.focusShown && ui.focus == i;
+    const int size = listSize(w), rowH = listRowH(w), rows = listRows(w);
+    const int bar = listBar(w);
+    const bool more = bar > 0;
+    const int32_t back = w->backColor, ink = w->textColor;
+    uint32_t field, text, chosenFace, chosenText;
+    if (console())
+    {
+        field = back >= 0 ? (uint32_t)back : 0x000000;
+        text = !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : conPeach;
+        chosenFace = focused ? conCream : conOrange;
+        chosenText = 0x000000;
+        g_ui->fill(w->x, w->y, w->w, w->h, field);
+        // a bar down its left, as the frame's
+        roundRect(w->x, w->y, 6, w->h, 3, !w->enabled ? conGrey : conLavender);
+    }
+    else
+    {
+        field = !w->enabled ? colBack : back >= 0 ? (uint32_t)back : colField;
+        text = ink >= 0 ? (uint32_t)ink : field == colField ? colText : readableOn(field);
+        chosenFace = colSelect;
+        chosenText = colTitleText;
+        g_ui->fill(w->x, w->y, w->w, w->h, field);
+        bevel(w->x, w->y, w->w, w->h, colField, false);
+    }
+    if (l == NULL)
+        return;
+    const int left = w->x + (console() ? 12 : 2), right = w->x + w->w - 2 - bar;
+    for (int r = 0; r < rows && l->top + r < l->count; r++)
+    {
+        const int n = l->top + r;
+        const int y = w->y + 2 + r * rowH;
+        const bool chosen = n == w->value;
+        if (chosen)
+        {
+            if (console())
+                roundRect(left, y + 1, right - left, rowH - 2, (rowH - 2) / 2, chosenFace, 2 | 8);
+            else
+                g_ui->fill(left, y, right - left, rowH, chosenFace);
+        }
+        char shown[listText];
+        snprintf(shown, sizeof(shown), "%s", l->lines[n]);
+        while (shown[0] != 0 && textWidth(shown, size) > right - left - 16)
+            shown[strlen(shown) - 1] = 0;
+        const int ty = y + (rowH - textHeight(size)) / 2 + (console() ? textDrop(size) / 2 : size / 2);
+        if (console())
+            drawCaps(left + 10, ty, shown, chosen ? chosenText : text, size);
+        else
+        {
+            drawLabelText(left + 6, ty, shown, chosen ? chosenText : text, size, w->enabled);
+            if (focused && chosen)
+                dotted(left + 1, y + 1, right - left - 2, rowH - 2, colWhite);
+        }
+    }
+    if (focused && !console() && (w->value < l->top || w->value >= l->top + rows))
+        dotted(w->x + 3, w->y + 3, w->w - 6 - bar, w->h - 6, colDark);
+    if (more)
+    {
+        // where the lines shown are among them all
+        const int tx = w->x + w->w - 2 - bar, ty = w->y + 2, th = w->h - 4;
+        const int thumbH = th * rows / l->count > 12 ? th * rows / l->count : 12;
+        const int thumbY = ty + (th - thumbH) * l->top / (l->count - rows);
+        if (console())
+        {
+            roundRect(tx + 2, ty, bar - 2, th, (bar - 2) / 2, conGrey);
+            roundRect(tx + 2, thumbY, bar - 2, thumbH, (bar - 2) / 2, conLavender);
+        }
+        else
+        {
+            g_ui->fill(tx, ty, bar, th, colLight);
+            g_ui->fill(tx, thumbY, bar, thumbH, colFace);
+            bevel(tx, thumbY, bar, thumbH, colFace, true);
+        }
+    }
+}
+
+// an image: its picture, or its back while it has none
+static void drawImage(Widget *w)
+{
+    Picture *p = pictureOf(w);
+    if (p != NULL && p->pixels != NULL)
+        showPicture(w, p);
+    else
+        g_ui->fill(w->x, w->y, w->w, w->h, w->backColor >= 0 ? (uint32_t)w->backColor : colBack);
 }
 
 // A widget in the console theme.
@@ -911,6 +1271,12 @@ static void drawConsoleWidget(int i, bool pressed)
         downArrow(w->x + w->w - button / 2 - 1, w->y + w->h / 2, button / 4 > 3 ? button / 4 : 3, color);
         break;
     }
+    case uiListKind:
+        drawList(i);
+        break;
+    case uiImageKind:
+        drawImage(w);
+        break;
     case uiCanvasKind:
     {
         Canvas *c = canvasOf(w);
@@ -1070,6 +1436,12 @@ static void drawWidget(int i, bool pressed)
             dotted(w->x + 3, w->y + 3, w->w - button - 4, w->h - 6, colDark);
         break;
     }
+    case uiListKind:
+        drawList(i);
+        break;
+    case uiImageKind:
+        drawImage(w);
+        break;
     case uiCanvasKind:
     {
         Canvas *c = canvasOf(w);
@@ -1212,8 +1584,9 @@ static void drawWindow()
         // the title bar ends where the menu bar starts
         g_ui->fill(0, 0, g_ui->width(), ui.barTop - 2, colTitle);
         // bold: written twice, a dot apart
-        drawText(8, 4, ui.title, colTitleText, 2);
-        drawText(9, 4, ui.title, colTitleText, 2);
+        const int ts = compact() ? 1 : 2;
+        drawText(8, (ui.barTop - 2 - textHeight(ts)) / 2, ui.title, colTitleText, ts);
+        drawText(9, (ui.barTop - 2 - textHeight(ts)) / 2, ui.title, colTitleText, ts);
         g_ui->fill(0, ui.barTop - 2, g_ui->width(), 1, colWhite);
         g_ui->fill(0, ui.barTop - 1, g_ui->width(), 1, colShadow);
     }
@@ -1383,8 +1756,8 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
     if (count <= 0)
         return popupCancelled;
     const int W = g_ui->width(), H = g_ui->height();
-    const int size = console() ? 1 : W >= 400 ? 2 : 1;
-    const int lineH = textHeight(size) + (console() ? 6 : 8);
+    const int size = console() ? 1 : big(W) ? 2 : 1;
+    const int lineH = textHeight(size) + (compact() ? 4 : console() ? 6 : 8);
     int w = aw;
     for (int i = 0; i < count; i++)
         if (textWidth(labels[i], size) + 24 > w)
@@ -1676,7 +2049,7 @@ static void pressByKey(int i)
 {
     // a menu's line by its key, a menu, a list: nothing to show pressed
     if (ui.widgets[i].kind == uiMenuItemKind || ui.widgets[i].kind == uiMenuKind ||
-        ui.widgets[i].kind == uiDropdownKind)
+        ui.widgets[i].kind == uiDropdownKind || ui.widgets[i].kind == uiListKind)
     {
         activate(i);
         return;
@@ -1749,6 +2122,19 @@ static int handleKey(int key)
         break;
     case SCRIPT_UI_KEY_UP:
     case SCRIPT_UI_KEY_DOWN:
+        if (ui.focusShown && f != NULL && f->kind == uiListKind)
+        {
+            // in a list: the line above or below, until its first or last
+            ListLines *l = listOf(f);
+            const int next = f->value + (key == SCRIPT_UI_KEY_DOWN ? 1 : -1);
+            if (l != NULL && next >= 0 && next < l->count)
+            {
+                f->value = next;
+                f->dirty = true;
+                listScroll(f, l->top, next);
+                break;
+            }
+        }
         setFocus(ui.focusShown ? focusTowards(0, key == SCRIPT_UI_KEY_DOWN ? 1 : -1) : nextFocus(-1, 1));
         break;
     case SCRIPT_UI_KEY_ENTER:
@@ -1797,7 +2183,24 @@ static int handlePointer()
                 if (touchable(&ui.widgets[i]) && inside(&ui.widgets[i], x, y))
                     ui.captured = i;
             if (ui.captured >= 0)
-                ui.widgets[ui.captured].dirty = true;
+            {
+                Widget *c = &ui.widgets[ui.captured];
+                c->dirty = true;
+                ListLines *l = listOf(c);
+                ui.dragged = false;
+                const int bar = c->kind == uiListKind ? listBar(c) : 0;
+                if (l != NULL && bar > 0 && x >= c->x + c->w - 2 - bar - 4)
+                {
+                    // on its scroll bar: a page up or down, above or below the
+                    // thumb (the middle of the lines shown); no line chosen
+                    const int rows = listRows(c);
+                    const int middle = c->y + 2 + (c->h - 4) * (2 * l->top + rows) / (2 * l->count);
+                    listScroll(c, l->top + (y < middle ? -rows : rows), -1);
+                    ui.dragged = true;
+                }
+                ui.dragY = y;
+                ui.dragTop = l != NULL ? l->top : 0;
+            }
             else if (console() && g_ui->feedback != NULL && x < ui.sideW && y < ui.topH * 3 + 4)
             {
                 // the frame's top left block: the sound on or off (heard
@@ -1816,6 +2219,16 @@ static int handlePointer()
         ui.wasDown = true;
         if (ui.captured >= 0 && ui.widgets[ui.captured].kind == uiSliderKind)
             slideTo(ui.captured, x);
+        if (ui.captured >= 0 && ui.widgets[ui.captured].kind == uiListKind)
+        {
+            // a finger sliding up or down scrolls it, a line for a line
+            Widget *w = &ui.widgets[ui.captured];
+            const int rowH = listRowH(w);
+            if (!ui.dragged && (y - ui.dragY > rowH / 2 || ui.dragY - y > rowH / 2))
+                ui.dragged = true;
+            if (ui.dragged)
+                listScroll(w, ui.dragTop - (y - ui.dragY) / rowH, -1);
+        }
         if (ui.captured >= 0 && ui.widgets[ui.captured].kind == uiCanvasKind && moved)
         {
             // on a picture: its function, with where the finger is in it
@@ -1838,6 +2251,21 @@ static int handlePointer()
             ui.pointerDown = 0;
             call(i);
             pressed = i;
+        }
+        else if (i >= 0 && ui.widgets[i].kind == uiListKind)
+        {
+            // lifted where it came down: that line chosen, the function called
+            Widget *w = &ui.widgets[i];
+            ListLines *l = listOf(w);
+            w->dirty = true;
+            const int row = (ui.lastY - w->y - 2) / listRowH(w);
+            if (!ui.dragged && l != NULL && inside(w, ui.lastX, ui.lastY) && row >= 0 && row < listRows(w) &&
+                l->top + row < l->count)
+            {
+                w->value = l->top + row;
+                activate(i);
+                pressed = i;
+            }
         }
         else if (i >= 0)
         {
@@ -1866,6 +2294,8 @@ void scriptUiBegin(const char *title, uint32_t handle)
     // the pictures of the application before
     for (int i = 0; i < ui.canvasCount; i++)
         free(ui.canvases[i].pixels);
+    for (int i = 0; i < ui.pictureCount; i++)
+        free(ui.pictures[i].pixels);
     ui = Ui();
     ui.begun = true;
     ui.ex = (executable *)(uintptr_t)handle;
@@ -1875,7 +2305,7 @@ void scriptUiBegin(const char *title, uint32_t handle)
     if (title != NULL && title[0] != 0)
     {
         snprintf(ui.title, sizeof(ui.title), "%s", title);
-        ui.top = textHeight(2) + 10;
+        ui.top = compact() ? textHeight(1) + 6 : textHeight(2) + 10;
     }
     ui.barTop = ui.top;
     ui.contentRight = W;
@@ -1953,6 +2383,11 @@ const char *scriptUiText(int id)
         optionAt(w->text, w->value, chosen, sizeof(chosen));
         return chosen;
     }
+    if (w->kind == uiListKind)
+    {
+        ListLines *l = listOf(w);
+        return l != NULL && w->value >= 0 && w->value < l->count ? l->lines[w->value] : "";
+    }
     return w->text;
 }
 
@@ -1974,9 +2409,9 @@ int scriptUiMenu(const char *title)
             ui.barNext += w + 4;
         return id;
     }
-    const int size = 2;
-    const int h = textHeight(size) + 10;
-    const int w = textWidth(title != NULL ? title : "", size) + 16;
+    const int size = compact() ? 1 : 2;
+    const int h = textHeight(size) + (compact() ? 6 : 10);
+    const int w = textWidth(title != NULL ? title : "", size) + (compact() ? 12 : 16);
     const bool first = ui.barHeight == 0;
     // (addWidget() adds the frame's width: barNext counts from there too)
     const int id = addWidget("uiMenu", uiMenuKind, ui.barNext, ui.barTop, w, h, title);
@@ -2039,14 +2474,14 @@ static void placeSideButtons()
         return;
     }
     const int H = g_ui->height(), W = g_ui->width();
-    const int bw = W >= 640 ? 140 : 100, bh = 34;
-    ui.bottomReserve = ui.sideCount > 0 ? bh + 10 : 0;
+    const int bw = compact() ? (W >= 640 ? 100 : 72) : W >= 640 ? 140 : 100, bh = compact() ? 20 : 34;
+    ui.bottomReserve = ui.sideCount > 0 ? bh + (compact() ? 5 : 10) : 0;
     for (int i = 0; i < ui.count; i++)
         if (ui.widgets[i].kind == uiSideKind)
         {
             Widget *w = &ui.widgets[i];
             w->x = (int16_t)(6 + k * (bw + 6));
-            w->y = (int16_t)(H - bh - 6);
+            w->y = (int16_t)(H - bh - (compact() ? 2 : 6));
             w->w = (int16_t)bw;
             w->h = (int16_t)bh;
             k++;
@@ -2112,6 +2547,96 @@ int scriptUiCanvas(int x, int y, int w, int h)
     }
     ui.widgets[id].value = ui.canvasCount++;
     return id;
+}
+
+// ---- images and lists ----
+
+int scriptUiImage(int x, int y, int w, int h, const char *file)
+{
+    if (!ready("uiImage"))
+        return -1;
+    if (ui.pictureCount >= pictureMax || w < 4 || h < 4)
+    {
+        printf("uiImage: %d images already, or too small\r\n", pictureMax);
+        return -1;
+    }
+    Picture *p = &ui.pictures[ui.pictureCount];
+    *p = Picture();
+    p->w = w;
+    p->h = h;
+    p->pixels = (uint16_t *)malloc((size_t)w * h * sizeof(uint16_t));
+    if (p->pixels == NULL)
+    {
+        printf("uiImage: no memory for %d x %d pixels\r\n", w, h);
+        return -1;
+    }
+    const int id = addWidget("uiImage", uiImageKind, x, y, w, h, file);
+    if (id < 0)
+    {
+        free(p->pixels);
+        p->pixels = NULL;
+        return -1;
+    }
+    ui.widgets[id].value = ui.pictureCount++;
+    loadPicture(&ui.widgets[id]);
+    return id;
+}
+
+int scriptUiList(int x, int y, int w, int h)
+{
+    if (!ready("uiList"))
+        return -1;
+    if (ui.listCount >= listMax)
+    {
+        printf("uiList: %d lists already\r\n", listMax);
+        return -1;
+    }
+    const int id = addWidget("uiList", uiListKind, x, y, w, h, "");
+    if (id < 0)
+        return -1;
+    ListLines *l = &listStore[ui.listCount];
+    l->count = 0;
+    l->top = 0;
+    ui.widgets[id].min = ui.listCount++;
+    ui.widgets[id].value = -1;
+    return id;
+}
+
+static ListLines *listFor(int id, Widget **w)
+{
+    *w = widgetOf(id);
+    return *w != NULL ? listOf(*w) : NULL;
+}
+
+// a line at the end: its number, or -1 when the list is full
+int scriptUiListAdd(int id, const char *text)
+{
+    Widget *w;
+    ListLines *l = listFor(id, &w);
+    if (l == NULL || l->count >= listLines)
+        return -1;
+    snprintf(l->lines[l->count], listText, "%s", text != NULL ? text : "");
+    w->dirty = true;
+    return l->count++;
+}
+
+void scriptUiListClear(int id)
+{
+    Widget *w;
+    ListLines *l = listFor(id, &w);
+    if (l == NULL)
+        return;
+    l->count = 0;
+    l->top = 0;
+    w->value = -1;
+    w->dirty = true;
+}
+
+int scriptUiListCount(int id)
+{
+    Widget *w;
+    ListLines *l = listFor(id, &w);
+    return l != NULL ? l->count : 0;
 }
 
 static Canvas *canvasFor(int id)
@@ -2294,11 +2819,11 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
     if (label == NULL)
         label = "";
     const int W = g_ui->width(), H = g_ui->height();
-    const int size = console() ? (W >= 640 ? 2 : 1) : W >= 400 ? 2 : 1;
-    const int buttonW = console() ? (W >= 640 ? 80 : 56) : W >= 400 ? 96 : 64;
-    const int buttonH = console() ? (W >= 640 ? 30 : 22) : W >= 400 ? 36 : 26, gap = 10;
+    const int size = console() ? (W >= 640 ? 2 : 1) : big(W) ? 2 : 1;
+    const int buttonW = console() ? (W >= 640 ? 80 : 56) : big(W) ? 96 : 64;
+    const int buttonH = console() ? (W >= 640 ? 30 : 22) : big(W) ? 36 : compact() ? 20 : 26, gap = 10;
     const int titleH = textHeight(size) + 8, fieldH = textHeight(size) + 12;
-    int boxW = W >= 400 ? 360 : W - 8;
+    int boxW = W >= 400 ? (compact() ? 280 : 360) : W - 8;
     if (boxW > W - 8)
         boxW = W - 8;
     const int boxH = 4 + titleH + 12 + textHeight(size) + 8 + fieldH + 14 + buttonH + 14;
@@ -2433,10 +2958,12 @@ void scriptUiKey(int id, int key)
 void scriptUiSetText(int id, const char *text)
 {
     Widget *w = widgetOf(id);
-    if (w == NULL || text == NULL || strncmp(w->text, text, sizeof(w->text) - 1) == 0)
+    if (w == NULL || text == NULL || w->kind == uiListKind || strncmp(w->text, text, sizeof(w->text) - 1) == 0)
         return;
     snprintf(w->text, sizeof(w->text), "%s", text);
     w->dirty = true;
+    if (w->kind == uiImageKind)
+        loadPicture(w); // its file: another picture
 }
 
 void scriptUiSetNumber(int id, int n)
@@ -2488,8 +3015,15 @@ void scriptUiSetValue(int id, int value)
         value = value < w->min ? w->min : value > w->max ? w->max : value;
     else if (w->kind == uiDropdownKind)
         value = value < 0 || value >= optionCount(w->text) ? 0 : value;
-    else if (w->kind == uiCanvasKind)
+    else if (w->kind == uiCanvasKind || w->kind == uiImageKind)
         return; // which picture it is: not the script's to change
+    else if (w->kind == uiListKind)
+    {
+        ListLines *l = listOf(w);
+        value = l == NULL || value < 0 || value >= l->count ? -1 : value;
+        if (l != NULL && value >= 0)
+            listScroll(w, l->top, value);
+    }
     if (value != w->value)
     {
         w->value = value;
@@ -2633,7 +3167,7 @@ int scriptUiMessage(const char *title, const char *text, const char *buttons)
     }
     // the text in lines: cut at spaces to the window's width, and at \n
     const int W = g_ui->width(), H = g_ui->height();
-    const int size = console() ? (W >= 640 ? 2 : 1) : W >= 400 ? 2 : 1;
+    const int size = console() ? (W >= 640 ? 2 : 1) : big(W) ? 2 : 1;
     const int maxLine = W - 60;
     char lines[6][SCRIPT_UI_TEXT * 2];
     int lineCount = 0, widest = 0;
@@ -2676,8 +3210,8 @@ int scriptUiMessage(const char *title, const char *text, const char *buttons)
         lineCount++;
     }
     // the window: as wide as its text or its buttons
-    const int buttonW = console() ? (W >= 640 ? 80 : 56) : W >= 400 ? 96 : 64;
-    const int buttonH = console() ? (W >= 640 ? 30 : 22) : W >= 400 ? 36 : 26, gap = 10;
+    const int buttonW = console() ? (W >= 640 ? 80 : 56) : big(W) ? 96 : 64;
+    const int buttonH = console() ? (W >= 640 ? 30 : 22) : big(W) ? 36 : compact() ? 20 : 26, gap = 10;
     const int titleH = textHeight(size) + 8, lineH = textHeight(size) + 4;
     int boxW = widest + (console() ? 60 : 40);
     if (boxW < count * (buttonW + gap) + gap + 20)
@@ -2810,7 +3344,7 @@ int scriptUiSoundOn() { return soundOn ? 1 : 0; }
 // selected.
 static void applyScheme()
 {
-    const uint32_t *classic = scheme[SCRIPT_UI_THEME_CLASSIC], *con = scheme[SCRIPT_UI_THEME_CONSOLE];
+    const uint32_t *classic = scheme[0], *con = scheme[1];
     colTitle = colSelect = classic[SCRIPT_UI_COLOR_ACCENT];
     conText = con[SCRIPT_UI_COLOR_TEXT];
     conPeach = con[SCRIPT_UI_COLOR_BUTTON];
@@ -2826,8 +3360,9 @@ static void applyScheme()
 // colour scheme's defaults
 void scriptUiTheme(int theme)
 {
-    nextTheme = theme == SCRIPT_UI_THEME_CONSOLE ? SCRIPT_UI_THEME_CONSOLE : SCRIPT_UI_THEME_CLASSIC;
-    memcpy(scheme[nextTheme], schemeDefaults[nextTheme], sizeof(scheme[nextTheme]));
+    nextTheme = theme == SCRIPT_UI_THEME_CONSOLE || theme == SCRIPT_UI_THEME_COMPACT ? theme : SCRIPT_UI_THEME_CLASSIC;
+    const int k = schemeOf(nextTheme);
+    memcpy(scheme[k], schemeDefaults[k], sizeof(scheme[k]));
     applyScheme();
 }
 
@@ -2837,7 +3372,7 @@ int scriptUiColor(int role)
 {
     if (role < 0 || role >= SCRIPT_UI_COLORS)
         return -1;
-    return (int)scheme[ui.begun ? ui.theme : nextTheme][role];
+    return (int)scheme[schemeOf(ui.begun ? ui.theme : nextTheme)][role];
 }
 
 // A colour of the scheme changed, for every widget that takes it from
@@ -2846,7 +3381,7 @@ void scriptUiSetColor(int role, int color)
 {
     if (role <= SCRIPT_UI_COLOR_BACKGROUND || role >= SCRIPT_UI_COLORS)
         return;
-    scheme[ui.begun ? ui.theme : nextTheme][role] = (uint32_t)color & 0xFFFFFF;
+    scheme[schemeOf(ui.begun ? ui.theme : nextTheme)][role] = (uint32_t)color & 0xFFFFFF;
     applyScheme();
     if (ui.begun && g_ui != NULL)
         drawWindow();
@@ -2866,7 +3401,20 @@ int scriptUiTop()
 {
     if (!ui.begun)
         return 0;
-    return console() ? ui.topH + 14 : ui.top + 4;
+    return console() ? ui.topH + 14 : ui.top + (compact() ? 3 : 4);
+}
+
+// a comfortable height for a button or a line of text in the look in use:
+// what a layout computed from it fits each look with
+int scriptUiRowHeight()
+{
+    const int W = g_ui != NULL ? g_ui->width() : 480;
+    const int theme = ui.begun ? ui.theme : nextTheme;
+    if (theme == SCRIPT_UI_THEME_CONSOLE)
+        return W >= 640 ? 48 : 36;
+    if (theme == SCRIPT_UI_THEME_COMPACT)
+        return W >= 640 ? 22 : 18;
+    return W >= 400 ? 36 : 28;
 }
 
 int scriptUiHeight()
@@ -2898,6 +3446,11 @@ void registerUiBuiltins()
         {"int", "uiMenuItem", "int,char*", (void *)scriptUiMenuItem},
         {"int", "uiDropdown", "int,int,int,int,char*", (void *)scriptUiDropdown},
         {"int", "uiCanvas", "int,int,int,int", (void *)scriptUiCanvas},
+        {"int", "uiImage", "int,int,int,int,char*", (void *)scriptUiImage},
+        {"int", "uiList", "int,int,int,int", (void *)scriptUiList},
+        {"int", "uiListAdd", "int,char*", (void *)scriptUiListAdd},
+        {"void", "uiListClear", "int", (void *)scriptUiListClear},
+        {"int", "uiListCount", "int", (void *)scriptUiListCount},
         {"void", "uiPen", "int,int", (void *)scriptUiPen},
         {"void", "uiDraw", "int,int,int,int,int,int", (void *)scriptUiDraw},
         {"void", "uiPreview", "int,int,int,int,int,int", (void *)scriptUiPreview},
@@ -2924,6 +3477,7 @@ void registerUiBuiltins()
         {"void", "uiSetColor", "int,int", (void *)scriptUiSetColor},
         {"int", "uiWidth", NULL, (void *)scriptUiWidth},
         {"int", "uiHeight", NULL, (void *)scriptUiHeight},
+        {"int", "uiRowHeight", NULL, (void *)scriptUiRowHeight},
         // the properties' (w.textColor = c;): see addProperty() below
         {"void", "__uiSet", "int,int,int", (void *)scriptUiSet},
         {"int", "__uiGet", "int,int", (void *)scriptUiGet},
