@@ -1781,6 +1781,7 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
     int result = -4;
     bool wasDown = true; // the finger that opened it lifts first
     bool tracking = false, redraw = true;
+    int lastX = -1, lastY = -1;
     while (result == -4)
     {
         if (redraw)
@@ -1814,8 +1815,15 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
             g_ui->present();
             redraw = false;
         }
-        int px = -1, py = -1;
+        // where the finger is; once lifted, where it last was (a port may
+        // give no position without a finger)
+        int px = lastX, py = lastY;
         const bool isDown = g_ui->pointer != NULL && g_ui->pointer(&px, &py) != 0;
+        if (isDown)
+        {
+            lastX = px;
+            lastY = py;
+        }
         const bool in = px >= x && px < x + w && py >= y + 2 && py < y + 2 + count * lineH;
         const int over = in ? (py - y - 2) / lineH : -1;
         if (isDown && !wasDown)
