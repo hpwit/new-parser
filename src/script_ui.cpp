@@ -1603,6 +1603,23 @@ static void drawWindow()
 
 static void drawDirty()
 {
+    // the hidden ones erased first, then the visible ones drawn: a widget
+    // hidden after another was created at its place (a page of widgets
+    // hidden where another is shown) does not wipe it out
+    for (int i = 0; i < ui.count; i++)
+    {
+        Widget *w = &ui.widgets[i];
+        if (!w->dirty || w->visible || w->kind == uiMenuItemKind)
+            continue;
+        drawWidget(i, false);
+        for (int k = 0; k < ui.count; k++)
+        {
+            Widget *o = &ui.widgets[k];
+            if (k != i && o->visible && o->x < w->x + w->w && w->x < o->x + o->w && o->y < w->y + w->h &&
+                w->y < o->y + o->h)
+                o->dirty = true;
+        }
+    }
     for (int i = 0; i < ui.count; i++)
     {
         Widget *w = &ui.widgets[i];
@@ -3061,6 +3078,15 @@ void scriptUiSet(int id, int property, int value)
     {
         g_ui->fill(w->x, w->y, w->w, w->h, colBack);
         ui.drawn = true;
+        // the widgets it covered, or that cover the same place, are drawn
+        // again: one page of widgets shown where another was hidden
+        for (int i = 0; i < ui.count; i++)
+        {
+            Widget *o = &ui.widgets[i];
+            if (i != id && o->visible && o->x < w->x + w->w && w->x < o->x + o->w && o->y < w->y + w->h &&
+                w->y < o->y + o->h)
+                o->dirty = true;
+        }
     }
     switch (property)
     {
