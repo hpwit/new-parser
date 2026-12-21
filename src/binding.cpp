@@ -207,10 +207,36 @@ void bindFunction(char * out,char * name,char *  in, void * ptr)
 
     vect<char *> j;
     str_split(&j,in,(char*)_comma_);
-    // the parameters' names, if the binding gives them, go
+    // The parameters' names, if the binding gives them ("int x,int y"),
+    // are taken off the types and kept for the declaration, so that a host
+    // can show them (an editor's hint: uiButton(int x,int y,...)); a
+    // parameter without one is a0, a1... as before.
+    vect<char *> names;
     for (int i=0;i<j.size();i++)
     {
       char *type = parameterType(j[i]);
+      // what is after the type, trimmed: the name
+      const char *given = j[i];
+      while (*given == ' ' || *given == '\t')
+        given++;
+      const size_t typeLen = strlen(type);
+      char *paramName = NULL;
+      if (strncmp(given, type, typeLen) == 0)
+      {
+        const char *rest = given + typeLen;
+        while (*rest == ' ' || *rest == '\t')
+          rest++;
+        size_t n = strlen(rest);
+        while (n > 0 && (rest[n - 1] == ' ' || rest[n - 1] == '\t'))
+          n--;
+        if (n > 0)
+        {
+          paramName = (char *)malloc(n + 1);
+          memcpy(paramName, rest, n);
+          paramName[n] = '\0';
+        }
+      }
+      names.push_back(paramName);
       free(j[i]);
       *j.getptr(i) = type;
     }
@@ -253,7 +279,10 @@ void bindFunction(char * out,char * name,char *  in, void * ptr)
        // asmex.signature= asmex.signature+"*";
        signature=str_concat(_s_s_,signature,"*");
      //asmex.name=string_format("%s%s a%d",asmex.name.c_str(),j[i].c_str(),i);
-      _name=str_concat("%s%s a%d",_name,j[i],i);
+      if (names[i] != NULL)
+        _name=str_concat("%s%s %s",_name,j[i],names[i]);
+      else
+        _name=str_concat("%s%s a%d",_name,j[i],i);
        if (i<j.size()-1)
        {
         // asmex.signature= asmex.signature+"|";
@@ -263,6 +292,7 @@ void bindFunction(char * out,char * name,char *  in, void * ptr)
        }
     }
     j.empty();
+    names.empty(); // (frees them)
 
    // asmex.signature= asmex.signature+")";
    // asmex.name=asmex.name+");";
