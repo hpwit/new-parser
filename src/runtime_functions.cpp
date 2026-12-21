@@ -282,17 +282,17 @@ static void registerCoreRuntimeFunctions()
     // test_sc_examples.cpp's host test harness does) rather than add a
     // second, permanently-shadowed entry.
     if (findLink((char *)"printf", function) < 0)
-        bindFunction((char *)"void", (char *)"printf", (char *)"char*,Args", (void *)artiPrintf);
+        bindFunction((char *)"void", (char *)"printf", (char *)"char* format,Args", (void *)artiPrintf);
     if (findLink((char *)"printfln", function) < 0)
-        bindFunction((char *)"void", (char *)"printfln", (char *)"char*,Args", (void *)artiPrintfln);
+        bindFunction((char *)"void", (char *)"printfln", (char *)"char* format,Args", (void *)artiPrintfln);
     if (findLink((char *)"alloc", function) < 0)
-        bindFunction((char *)"uint32_t", (char *)"alloc", (char *)"int", (void *)artiAlloc);
+        bindFunction((char *)"uint32_t", (char *)"alloc", (char *)"int bytes", (void *)artiAlloc);
     if (findLink((char *)"free", function) < 0)
-        bindFunction((char *)"void", (char *)"free", (char *)"uint32_t", (void *)artiFree);
+        bindFunction((char *)"void", (char *)"free", (char *)"uint32_t block", (void *)artiFree);
     if (findLink((char *)"writeInt", function) < 0)
-        bindFunction((char *)"void", (char *)"writeInt", (char *)"uint32_t,int,int", (void *)artiWriteInt);
+        bindFunction((char *)"void", (char *)"writeInt", (char *)"uint32_t block,int offset,int value", (void *)artiWriteInt);
     if (findLink((char *)"readInt", function) < 0)
-        bindFunction((char *)"int", (char *)"readInt", (char *)"uint32_t,int", (void *)artiReadInt);
+        bindFunction((char *)"int", (char *)"readInt", (char *)"uint32_t block,int offset", (void *)artiReadInt);
     if (findLink((char *)"safeModeError", function) < 0)
         bindFunction((char *)"void", (char *)"safeModeError", (char *)"char*,uint32_t,uint32_t,uint32_t",
                      (void *)artiSafeModeError);
