@@ -1704,7 +1704,14 @@ static void drawSoundLabel()
     const int S = ui.sideW, elbowTop = ui.topH * 3 + 4;
     char code[16];
     if (g_ui->feedback != NULL)
-        snprintf(code, sizeof(code), "%s", soundOn ? "SOUND ON" : "SOUND OFF");
+    {
+        // the longest that fits the side bar (a narrow screen's is ~57 px)
+        static const char *const words[3][2] = {{"SOUND OFF", "SOUND ON"}, {"SND OFF", "SND ON"}, {"OFF", "ON"}};
+        int k = 0;
+        while (k < 2 && textWidth(words[k][0], 1) > S - 8)
+            k++;
+        snprintf(code, sizeof(code), "%s", words[k][soundOn ? 1 : 0]);
+    }
     else
         frameCode(0, code, sizeof(code));
     const int th = textHeight(1);
