@@ -172,6 +172,7 @@
 #define SCRIPT_UI_WIDTH 8
 #define SCRIPT_UI_HEIGHT 9
 #define SCRIPT_UI_ALIGN 10
+#define SCRIPT_UI_VALIGN 11
 
 // the align property's values: automatic (a button's label in its middle,
 // a label's text at its left, or at its right on a colour), left, centre,
@@ -180,6 +181,15 @@
 #define SCRIPT_UI_ALIGN_LEFT 1
 #define SCRIPT_UI_ALIGN_CENTRE 2
 #define SCRIPT_UI_ALIGN_RIGHT 3
+
+// the valign property's values, in the console look (a button's label, a
+// side bar's button's, a label's text): automatic (a button's in its
+// middle, at the bottom when align is right; a side button's at the
+// bottom; a label's in the middle), top, middle, bottom
+#define SCRIPT_UI_VALIGN_AUTO 0
+#define SCRIPT_UI_VALIGN_TOP 1
+#define SCRIPT_UI_VALIGN_MIDDLE 2
+#define SCRIPT_UI_VALIGN_BOTTOM 3
 
 // The screen and the input, the host's: a display driver in an Arduino
 // sketch, SolarOS's services for LiveScript. Colours are 0xRRGGBB.

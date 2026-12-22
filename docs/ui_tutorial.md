@@ -280,6 +280,7 @@ Every widget has these properties, set and read the same way:
 | `borderColor` | a line around it |
 | `enabled` | 0: greyed, cannot be pressed |
 | `visible` | 0: hidden |
+| `valign` | in the console look, up and down: 0 automatic, 1 top, 2 middle, 3 bottom (buttons, side buttons, labels) |
 | `x`, `y`, `width`, `height` | where it is and how big |
 
 - **A colour is written `0xRRGGBB`**: two hexadecimal digits each for red, green and blue. `0xFF0000` is red, `0x00FF00` green, `0x0000FF` blue, `0xFFFFFF` white, `0x000000` black. `-1` gives back the default colour.
@@ -603,6 +604,15 @@ The **`align`** property places a widget's text: 0 automatic, 1 left, 2 centre, 
 ```
 
 The number's size comes from its label's height: a label as tall as a sixth of the screen gives large figures.
+
+
+In the console look, **`valign`** places it up and down: 0 automatic, 1 top, 2 middle, 3 bottom. It applies to buttons, to the buttons of the side bar and to labels. A side bar's button has its label at its bottom right; `align` and `valign` move it, for instance into the middle of a thin block:
+
+```c
+int sound = uiSideButton("Sound");
+sound.align = 2;     // centre
+sound.valign = 2;    // middle
+```
 
 ### The colour scheme
 

@@ -48,6 +48,7 @@ struct Widget
     int32_t textColor = -1, backColor = -1, borderColor = -1;
     bool visible = true, enabled = true;
     int8_t align = SCRIPT_UI_ALIGN_AUTO;
+    int8_t valign = SCRIPT_UI_VALIGN_AUTO;
     char text[SCRIPT_UI_TEXT] = "";
     char function[32] = "";    // the script's, "" : none
 };
@@ -510,7 +511,8 @@ static void frameCode(int n, char *out, size_t size)
 // its right end (in its middle when it is narrow); lighter while pressed,
 // a white ring where the keyboard is, grey when it cannot be pressed.
 static void consoleButton(int x, int y, int w, int h, const char *text, bool pressed, bool focused, bool enabled,
-                          uint32_t face, int32_t textColor, int align = SCRIPT_UI_ALIGN_AUTO, int maxSize = 3)
+                          uint32_t face, int32_t textColor, int align = SCRIPT_UI_ALIGN_AUTO, int maxSize = 3,
+                          int valign = SCRIPT_UI_VALIGN_AUTO)
 {
     // dark when pressed, cream where the keyboard is, grey when it cannot be
     if (!enabled)
@@ -535,6 +537,12 @@ static void consoleButton(int x, int y, int w, int h, const char *text, bool pre
     }
     else if (align == SCRIPT_UI_ALIGN_LEFT)
         tx = x + pad / 2 + 2;
+    if (valign == SCRIPT_UI_VALIGN_TOP)
+        ty = y + h / 10;
+    else if (valign == SCRIPT_UI_VALIGN_MIDDLE)
+        ty = y + (h - th) / 2 + textDrop(size) / 2;
+    else if (valign == SCRIPT_UI_VALIGN_BOTTOM)
+        ty = y + h - th - h / 10;
     drawCaps(tx, ty, text, ink, size);
 }
 
@@ -1120,7 +1128,7 @@ static void drawConsoleWidget(int i, bool pressed)
     case uiButtonKind:
         g_ui->fill(w->x, w->y, w->w, w->h, 0x000000);
         consoleButton(w->x, w->y, w->w, w->h, w->text, pressed, focused, w->enabled,
-                      back >= 0 ? (uint32_t)back : conPeach, ink, w->align);
+                      back >= 0 ? (uint32_t)back : conPeach, ink, w->align, 3, w->valign);
         break;
     case uiSideKind:
     {
@@ -1141,8 +1149,15 @@ static void drawConsoleWidget(int i, bool pressed)
             face = conCream;
         g_ui->fill(w->x, w->y, w->w, w->h, face);
         const int size = fitSize(w->text, w->w - 8, w->h / 2, 2);
-        drawCaps(w->x + w->w - textWidth(w->text, size) - 5, w->y + w->h - textHeight(size) - 3, w->text,
-                 !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : readableOn(face), size);
+        // its label at the bottom right, or where align and valign say
+        const int tw = textWidth(w->text, size), th = textHeight(size);
+        const int tx = w->align == SCRIPT_UI_ALIGN_LEFT     ? w->x + 5
+                     : w->align == SCRIPT_UI_ALIGN_CENTRE ? w->x + (w->w - tw) / 2
+                                                          : w->x + w->w - tw - 5;
+        const int ty = w->valign == SCRIPT_UI_VALIGN_TOP      ? w->y + 3
+                     : w->valign == SCRIPT_UI_VALIGN_MIDDLE ? w->y + (w->h - th) / 2 + textDrop(size) / 2
+                                                            : w->y + w->h - th - 3;
+        drawCaps(tx, ty, w->text, !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : readableOn(face), size);
         break;
     }
     case uiLabelKind:
@@ -1162,7 +1177,11 @@ static void drawConsoleWidget(int i, bool pressed)
         const int tw = textWidth(w->text, size);
         const int tx = align == SCRIPT_UI_ALIGN_RIGHT ? w->x + w->w - pad - tw
                      : align == SCRIPT_UI_ALIGN_CENTRE ? w->x + (w->w - tw) / 2 : w->x + pad;
-        drawCaps(tx, w->y + (w->h - textHeight(size)) / 2 + textDrop(size) / 2, w->text, color, size);
+        const int th = textHeight(size);
+        const int ty = w->valign == SCRIPT_UI_VALIGN_TOP      ? w->y + 2
+                     : w->valign == SCRIPT_UI_VALIGN_BOTTOM ? w->y + w->h - th - 2
+                                                            : w->y + (w->h - th) / 2 + textDrop(size) / 2;
+        drawCaps(tx, ty, w->text, color, size);
         break;
     }
     case uiCheckboxKind:
@@ -3108,6 +3127,9 @@ void scriptUiSet(int id, int property, int value)
     case SCRIPT_UI_ALIGN:
         w->align = (int8_t)(value >= SCRIPT_UI_ALIGN_AUTO && value <= SCRIPT_UI_ALIGN_RIGHT ? value : 0);
         break;
+    case SCRIPT_UI_VALIGN:
+        w->valign = (int8_t)(value >= SCRIPT_UI_VALIGN_AUTO && value <= SCRIPT_UI_VALIGN_BOTTOM ? value : 0);
+        break;
     case SCRIPT_UI_X:
         w->x = (int16_t)(value + ui.originX);
         break;
@@ -3152,6 +3174,8 @@ int scriptUiGet(int id, int property)
         return w->enabled ? 1 : 0;
     case SCRIPT_UI_ALIGN:
         return w->align;
+    case SCRIPT_UI_VALIGN:
+        return w->valign;
     case SCRIPT_UI_X:
         return w->x - ui.originX;
     case SCRIPT_UI_Y:
@@ -3538,7 +3562,7 @@ void registerUiBuiltins()
         {"visible", SCRIPT_UI_VISIBLE}, {"enabled", SCRIPT_UI_ENABLED},
         {"x", SCRIPT_UI_X},             {"y", SCRIPT_UI_Y},
         {"width", SCRIPT_UI_WIDTH},     {"height", SCRIPT_UI_HEIGHT},
-        {"align", SCRIPT_UI_ALIGN},
+        {"align", SCRIPT_UI_ALIGN},     {"valign", SCRIPT_UI_VALIGN},
     };
     for (unsigned i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++)
         addProperty(numbers[i].name, numbers[i].id, "__uiSet", "__uiGet");
