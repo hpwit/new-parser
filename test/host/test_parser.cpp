@@ -5041,6 +5041,25 @@ static std::string bmp(int w, int h, int bpp, bool topDown, uint32_t (*pixel)(in
     return s;
 }
 static uint32_t quarters(int x, int y) { return x < 2 ? (y < 2 ? 0xFF0000 : 0x00FF00) : (y < 2 ? 0x0000FF : 0xFFFFFF); }
+// a host's decoder for the files the toolkit does not read: "photo.jpg" is a
+// 4 x 2 picture (the quarters' top half and bottom half side by side), any
+// other name cannot be shown; what it was asked is kept
+static int imageFitW = 0, imageFitH = 0, imageCalls = 0;
+static uint16_t *loadImage(const char *name, int fitW, int fitH, int *w, int *h)
+{
+    imageCalls++;
+    imageFitW = fitW;
+    imageFitH = fitH;
+    if (strcmp(name, "photo.jpg") != 0)
+        return NULL;
+    uint16_t *pixels = (uint16_t *)malloc(8 * sizeof(uint16_t));
+    static const uint32_t colours[8] = {0xFF0000, 0xFF0000, 0x0000FF, 0x0000FF, 0x00FF00, 0x00FF00, 0xFFFFFF, 0xFFFFFF};
+    for (int i = 0; i < 8; i++)
+        pixels[i] = (uint16_t)(((colours[i] >> 8) & 0xF800) | ((colours[i] >> 5) & 0x07E0) | ((colours[i] >> 3) & 0x1F));
+    *w = 4;
+    *h = 2;
+    return pixels;
+}
 static uint32_t indexes(int x, int y) { return (uint32_t)(x < 2 ? (y < 2 ? 0 : 1) : (y < 2 ? 2 : 3)); }
 static uint16_t c565(uint32_t rgb) { return (uint16_t)(((rgb >> 8) & 0xF800) | ((rgb >> 5) & 0x07E0) | ((rgb >> 3) & 0x1F)); }
 } // namespace uitest
@@ -5097,6 +5116,55 @@ static void runUiWidgetsTest()
     }
     if (ok)
     {
+        // a host with a decoder of its own (loadImage): a JPEG in an image of
+        // the size chosen. 4 x 2 in 8 x 8: 8 x 4, centred as a BMP is; a file
+        // it cannot show leaves the back; a .bmp is still the toolkit's own
+        static const ScriptUiPort withDecoder = {width, height, fill, NULL, NULL, NULL, present, pointer, key, wait,
+                                                 NULL, blit, NULL, load, NULL, loadImage};
+        scriptSetUiPort(&withDecoder);
+        memset(screen, 0, sizeof(screen));
+        scriptUiBegin("", 0);
+        int image = scriptUiImage(0, 0, 8, 8, "photo.jpg");
+        scriptUiSet(image, SCRIPT_UI_BACK_COLOR, 0x123456);
+        scriptUiSetText(image, "q24.bmp");
+        scriptUiSetText(image, "photo.jpg"); // reloaded with the back
+        scriptUiUpdate();
+        if (imageFitW != 8 || imageFitH != 8 || screen[0] != c565(0x123456) || screen[2 * 64 + 1] != c565(0xFF0000) ||
+            screen[3 * 64 + 6] != c565(0x0000FF) || screen[5 * 64 + 1] != c565(0x00FF00) ||
+            screen[5 * 64 + 6] != c565(0xFFFFFF) || screen[7 * 64] != c565(0x123456))
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "photo.jpg (asked %d x %d): %04x %04x %04x %04x %04x %04x", imageFitW, imageFitH,
+                     screen[0], screen[2 * 64 + 1], screen[3 * 64 + 6], screen[5 * 64 + 1], screen[5 * 64 + 6],
+                     screen[7 * 64]);
+        }
+        if (ok)
+        {
+            scriptUiSetText(image, "other.jpg");
+            scriptUiUpdate();
+            if (screen[2 * 64 + 1] != c565(0x123456) || screen[5 * 64 + 6] != c565(0x123456))
+            {
+                ok = false;
+                snprintf(why, sizeof(why), "a file the host cannot show: %04x %04x, not the back", screen[2 * 64 + 1],
+                         screen[5 * 64 + 6]);
+            }
+        }
+        if (ok)
+        {
+            const int before = imageCalls;
+            scriptUiSetText(image, "q24.bmp");
+            scriptUiUpdate();
+            if (imageCalls != before || screen[1 * 64 + 1] != c565(0xFF0000) || screen[6 * 64 + 6] != c565(0xFFFFFF))
+            {
+                ok = false;
+                snprintf(why, sizeof(why), "a .bmp with a decoder: %d calls, %04x %04x", imageCalls - before,
+                         screen[1 * 64 + 1], screen[6 * 64 + 6]);
+            }
+        }
+        scriptSetUiPort(&port);
+    }
+    if (ok)
+    {
         // a list of 6 lines: keys choose and scroll, a touch chooses, its text
         scriptUiBegin("", 0);
         int list = scriptUiList(0, 0, 200, 80);
@@ -5139,6 +5207,25 @@ static void runUiWidgetsTest()
             ok = false;
             snprintf(why, sizeof(why), "cleared: value %d, %d lines", scriptUiValue(list), scriptUiListCount(list));
         }
+    }
+    if (ok)
+    {
+        // the script ended: the host gives the images' memory back (twice
+        // harms nothing), and the next application starts as any other
+        scriptUiBegin("", 0);
+        scriptUiImage(0, 0, 8, 8, "q24.bmp");
+        scriptUiRelease();
+        scriptUiRelease();
+        memset(screen, 0, sizeof(screen));
+        scriptUiBegin("", 0);
+        scriptUiImage(0, 0, 8, 8, "q24.bmp");
+        scriptUiUpdate();
+        if (screen[1 * 64 + 1] != c565(0xFF0000))
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "after scriptUiRelease(): pixel %04x", screen[1 * 64 + 1]);
+        }
+        scriptUiRelease();
     }
     scriptSetUiPort(NULL);
     if (ok)

@@ -82,7 +82,9 @@
 // with the port's loadFile(); uncompressed, 1, 4 or 8 bits with a palette,
 // 16, 24 or 32 bits), scaled to fit it whole, centred on its backColor.
 // cover.text = "other.bmp"; shows another one. Up to 4; with a function
-// (uiOnPress()) a touch on it calls it.
+// (uiOnPress()) a touch on it calls it. On a host whose port has
+// loadImage(), a file of another kind is shown the same way:
+// uiImage(x, y, w, h, "photo.jpg"), a JPEG picture at the size chosen.
 //
 // uiList(x, y, w, h) is a list of lines to choose from: uiListAdd(list,
 // "A line") adds one (up to 32, of 39 characters), uiListClear(list)
@@ -229,6 +231,14 @@ struct ScriptUiPort
     // (SCRIPT_UI_THEME_...). It must not wait. With it, the console look's
     // top left block is a switch, SOUND ON / SOUND OFF (scriptUiSound()).
     void (*feedback)(int theme) = NULL;
+    // Optional: a picture file the toolkit does not read itself (a JPEG, on
+    // a host that has a decoder) as RGB565 pixels, w x h of them in rows,
+    // no larger than fitW x fitH when the host can make it so (the toolkit
+    // scales what it gets all the same). The pixels are malloc()ed: the
+    // toolkit free()s them. NULL when the file cannot be shown (the host
+    // says why: the toolkit leaves the image empty). With it, uiImage()
+    // shows such files: every name that does not end in .bmp.
+    uint16_t *(*loadImage)(const char *name, int fitW, int fitH, int *w, int *h) = NULL;
 };
 void scriptSetUiPort(const ScriptUiPort *port);
 
@@ -238,6 +248,9 @@ void registerUiBuiltins();
 // The same calls from C++ (a host's own screens, tests). handle: the
 // script's _handle_, or 0 when no script's functions are to be called.
 void scriptUiBegin(const char *title, uint32_t handle);
+// For the host, once a script that used the toolkit has ended: the memory
+// of its images and canvases given back (the next uiBegin() does it too).
+void scriptUiRelease();
 int scriptUiButton(int x, int y, int w, int h, const char *text);
 int scriptUiLabel(int x, int y, int w, int h, const char *text);
 int scriptUiCheckbox(int x, int y, int w, int h, const char *text);

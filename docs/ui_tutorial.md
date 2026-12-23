@@ -711,6 +711,14 @@ picture.text = "boss.bmp";
 
 An image with a function is pressed like a button: here a touch on the picture shows the next one. Up to four images in an application.
 
+On a host that has a decoder (its port's `loadImage()`: XtOs32 has one for JPEG files), the same widget shows the other kinds of picture, at the size the image is given:
+
+```c
+photo = uiImage(10, top, 320, 240, "holiday.jpg");
+```
+
+Every name that does not end in `.bmp` goes to the host's decoder. The picture is fitted the same way: whole, its proportions kept, centred on the `backColor`. A file the host cannot show leaves the image empty and says why on the console.
+
 ### A list
 
 ```c
@@ -767,7 +775,7 @@ The pictures of this example are in [docs/ui/pictures](ui/pictures): copy them n
 | `uiMenu(char *title)` | a menu in the bar under the title |
 | `uiMenuItem(menu, char *text)` | a line of a menu |
 | `uiCanvas(x, y, w, h)` | a picture to draw in |
-| `uiImage(x, y, w, h, char *file)` | a picture from a BMP file, scaled to fit; its `text` is the file |
+| `uiImage(x, y, w, h, char *file)` | a picture from a BMP file (or a JPEG, on a host with a decoder), scaled to fit; its `text` is the file |
 | `uiList(x, y, w, h)` | lines to choose from; its `value` is the line chosen (-1: none) |
 
 **Actions**

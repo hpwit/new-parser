@@ -918,6 +918,46 @@ static int decodeBmp(Picture *p, const uint8_t *d, int size, uint32_t back)
     return 0;
 }
 
+// Pixels a host decoded (iw x ih, RGB565) into the picture: scaled to fit it
+// whole, their proportions kept, and centred on back, as a BMP file is.
+static void fitPixels(Picture *p, const uint16_t *pixels, int iw, int ih, uint32_t back)
+{
+    const uint16_t fill = to565(back);
+    for (int i = 0; i < p->w * p->h; i++)
+        p->pixels[i] = fill;
+    int tw = p->w, th = (int)((int64_t)ih * p->w / iw);
+    if (th > p->h)
+    {
+        th = p->h;
+        tw = (int)((int64_t)iw * p->h / ih);
+    }
+    if (tw < 1)
+        tw = 1;
+    if (th < 1)
+        th = 1;
+    const int ox = (p->w - tw) / 2, oy = (p->h - th) / 2;
+    for (int y = 0; y < th; y++)
+    {
+        const uint16_t *row = pixels + (size_t)((int64_t)y * ih / th) * iw;
+        uint16_t *out = p->pixels + (size_t)(oy + y) * p->w + ox;
+        if (tw == iw)
+            memcpy(out, row, (size_t)tw * sizeof(uint16_t));
+        else
+            for (int x = 0; x < tw; x++)
+                out[x] = row[(int64_t)x * iw / tw];
+    }
+}
+
+// whether a file's name ends in .bmp (in any case): the toolkit's own reader
+static bool bmpName(const char *name)
+{
+    const size_t n = strlen(name);
+    if (n < 4 || name[n - 4] != '.')
+        return false;
+    const char *e = name + n - 3;
+    return (e[0] == 'b' || e[0] == 'B') && (e[1] == 'm' || e[1] == 'M') && (e[2] == 'p' || e[2] == 'P');
+}
+
 // the image's file (its text) read through the port and decoded. 0, or -1.
 static int loadPicture(Widget *w)
 {
@@ -925,6 +965,22 @@ static int loadPicture(Widget *w)
     if (p == NULL)
         return -1;
     const uint32_t back = w->backColor >= 0 ? (uint32_t)w->backColor : console() ? 0x000000 : colBack;
+    // a file that is not a BMP (a JPEG): the host's decoder, when it has one
+    if (w->text[0] != 0 && g_ui->loadImage != NULL && !bmpName(w->text))
+    {
+        int iw = 0, ih = 0;
+        uint16_t *pixels = g_ui->loadImage(w->text, p->w, p->h, &iw, &ih);
+        if (pixels != NULL && iw > 0 && ih > 0)
+        {
+            fitPixels(p, pixels, iw, ih, back);
+            free(pixels);
+            return 0;
+        }
+        // (the host said why)
+        free(pixels);
+        decodeBmp(p, NULL, 0, back);
+        return -1;
+    }
     if (w->text[0] == 0 || g_ui->loadFile == NULL)
     {
         decodeBmp(p, NULL, 0, back);
@@ -2336,6 +2392,19 @@ static int handlePointer()
 }
 
 // ---- the calls ----
+
+// The memory of the application's images and canvases given back (they are
+// as large as their widgets: an image the size of the screen is 768 KB at
+// 800 x 480). For the host, once the script has ended; the next uiBegin()
+// does it too.
+void scriptUiRelease()
+{
+    for (int i = 0; i < ui.canvasCount; i++)
+        free(ui.canvases[i].pixels);
+    for (int i = 0; i < ui.pictureCount; i++)
+        free(ui.pictures[i].pixels);
+    ui = Ui();
+}
 
 void scriptUiBegin(const char *title, uint32_t handle)
 {
