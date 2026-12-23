@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <new>
 
 static const ScriptUiPort *g_ui = NULL;
 
@@ -163,7 +164,10 @@ struct Ui
     // the finger on a canvas, for its function
     int pointerX = 0, pointerY = 0, pointerDown = 0;
 };
-Ui ui;
+// (zeroed room, the state built in it at the start: a board may keep zeroed
+// data in its external RAM, not data with initial values)
+alignas(Ui) unsigned char uiRoom[sizeof(Ui)];
+Ui &ui = *new (uiRoom) Ui();
 ListLines listStore[listMax];
 // the theme of the next uiBegin()
 int nextTheme = SCRIPT_UI_THEME_CLASSIC;

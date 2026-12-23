@@ -1,3 +1,4 @@
+#include <string.h>
 #include "tokenize.h"
 #include "shader.h"
 #include "vect.h"
@@ -242,7 +243,10 @@ Text all_text;
 //Tokens *_tks;
 vect<_define> define_list;
 
-varType _varTypes[] = {
+// The built-in types. The table is constant (in flash on a board) and copied
+// at the start into _varTypes, which starts zeroed: a board may then keep it
+// in its external RAM (zeroed data can go there, initialized data cannot).
+static const varType varTypesInit[] = {
     {._varType = __none__,
      .varName = (char *)"void",
      ._varSize = 0,
@@ -455,6 +459,14 @@ varType _varTypes[] = {
      .size = 1,
      .total_size = 1},
 };
+varType _varTypes[sizeof(varTypesInit) / sizeof(varTypesInit[0])];
+namespace
+{
+struct VarTypesCopy
+{
+    VarTypesCopy() { memcpy(_varTypes, varTypesInit, sizeof(varTypesInit)); }
+} varTypesCopy;
+} // namespace
 
  Script::Script()
     {
