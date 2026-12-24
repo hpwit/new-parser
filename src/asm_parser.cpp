@@ -1806,13 +1806,16 @@ static uint8_t *createBinaryHeader(parsedLines *asm_parsed)
 // instruction (2 for the narrow ones), 6 for callExt (l32r + callx8), the
 // padding a label can get (up to 5 to align a function entry, 2 for a
 // branch target, see addInstr()), and a generous allowance for a data line.
-static int maxLineBytes(const char *line)
+// *colon: the line's ':' when it is a label (NULL otherwise), for the caller
+// that wants its name too.
+static int maxLineBytes(const char *line, const char **colon)
 {
+    *colon = NULL;
     while (*line == ' ')
         line++;
     if (*line == 0)
         return 0;
-    if (strchr(line, ':') != NULL)
+    if ((*colon = strchr(line, ':')) != NULL)
         return strncmp(line, "@_", 2) == 0 ? 5 : 2;
     if (strncmp(line, "callExt", 7) == 0)
         return 6;
@@ -1859,23 +1862,21 @@ static void relaxBranches(Text *t)
         int *offset = (int *)malloc((n + 1) * sizeof(int));
         assert(offset != NULL);
         offset[0] = 0;
+        // where each label is now (the first line of that name), kept up
+        // to date as relaxations insert lines. The names are the lines' own
+        // (a relaxation rewrites a branch and adds two lines: no label's
+        // line is freed while the index lives). Filled in the same pass
+        // over the lines as their offsets: each line is read once.
+        NameIndex labels(true);
         for (int i = 0; i < n; i++)
         {
             if ((i & 63) == 0)
                 compileProgressStep(i, n);
-            offset[i + 1] = offset[i] + maxLineBytes(t->getText(i));
-        }
-        // where each label is now (the first line of that name), kept up
-        // to date as relaxations insert lines. The names are the lines' own
-        // (a relaxation rewrites a branch and adds two lines: no label's
-        // line is freed while the index lives).
-        NameIndex labels(true);
-        for (int i = 0; i < n; i++)
-        {
             const char *l = t->getText(i);
             while (*l == ' ')
                 l++;
-            const char *colon = strchr(l, ':');
+            const char *colon;
+            offset[i + 1] = offset[i] + maxLineBytes(l, &colon);
             if (colon != NULL)
                 labels.put(l, (size_t)(colon - l), i, true);
         }

@@ -188,6 +188,45 @@ static void blankCopyIfDead(Text *text, int defPos, const char *reg, int usePos)
     text->replaceText(defPos, " ");
 }
 
+// A line cut at its blanks as SplitResult(line, " ") cuts it, for the first
+// two words only and without copying the line when it has one blank at
+// most (nearly every instruction: "op a,b,c"): the mnemonic alone is copied,
+// the operands are read where they are. Any other line goes to SplitResult.
+struct TwoWords
+{
+    TwoWords(const char *line)
+    {
+        const char *sp = strchr(line, ' ');
+        if (sp == NULL)
+        {
+            // no blank: the line is its only word (none when it is empty)
+            first = line;
+            n = line[0] != 0 ? 1 : 0;
+            return;
+        }
+        const size_t opLength = (size_t)(sp - line);
+        if (sp[1] != 0 && strchr(sp + 1, ' ') == NULL && opLength < sizeof(op))
+        {
+            memcpy(op, line, opLength);
+            op[opLength] = 0;
+            first = op;
+            second = sp + 1;
+            n = 2;
+            return;
+        }
+        slow = new SplitResult(line, " ");
+    }
+    ~TwoWords() { delete slow; }
+    int size() { return slow != NULL ? slow->size() : n; }
+    const char *get(int i) { return slow != NULL ? slow->get(i) : i == 0 ? first : second; }
+
+private:
+    char op[24];
+    const char *first = NULL, *second = NULL;
+    int n = 0;
+    SplitResult *slow = NULL;
+};
+
 void optimize(Text *text)
 {
     // Pass 1: for each register a3..a10, walk the buffer and blank out an
@@ -214,7 +253,7 @@ void optimize(Text *text)
                 }
                 else
                 {
-                    SplitResult d(tmp, " ");
+                    TwoWords d(tmp);
                     if (d.size() > 0 && base[0] != 0 && atoi(base + 1) >= 8 &&
                         (strcmp(d.get(0), "call8") == 0 || strcmp(d.get(0), "callExt") == 0))
                     {
@@ -248,7 +287,7 @@ void optimize(Text *text)
                             }
                             else
                             {
-                                char *op = d.get(0);
+                                const char *op = d.get(0);
                                 free(str);
                                 if (strcmp(op, "movi") == 0 || strcmp(op, "l32i") == 0 ||
                                     strcmp(op, "l16i") == 0 || strcmp(op, "l16ui") == 0 ||
