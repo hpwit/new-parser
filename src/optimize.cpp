@@ -1012,6 +1012,17 @@ static void trimmedLine(const char *src, char *dst, size_t n)
     dst[len] = 0;
 }
 
+// A line past its leading blanks ("" for none): what trimmedLine() starts
+// with, for a test that only looks at a line's start.
+static inline const char *pastBlanks(const char *line)
+{
+    if (line == NULL)
+        return "";
+    while (*line == ' ')
+        line++;
+    return line;
+}
+
 static bool isCallLine(const char *line)
 {
     return strncmp(line, "callExt ", 8) == 0 || strncmp(line, "call8 ", 6) == 0;
@@ -1240,7 +1251,11 @@ static int liveAcrossCall(Text *text, int callPos, int end, const char *live[])
         {
             if (!(open & bits[r]))
                 continue;
+#ifdef IR_VERIFY
             RegRole role = regRole(d, line, kCallClobbered[r]);
+#else
+            RegRole role = (RegRole)irRole(d, bits[r]); // (what regRole() gives for a register that has a bit)
+#endif
             if (role == REG_READ)
                 read |= bits[r];
             if (role != REG_UNTOUCHED)
@@ -1263,22 +1278,25 @@ static int liveAfterCalls(Text *text, int start, int end, uint32_t **out)
 {
     char line[160];
     int calls = 0;
+    // (isCallLine() looks at the line's start: past its blanks, no copy of it)
     for (int j = start; j < end; j++)
-    {
-        trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
-        if (isCallLine(line))
+        if (isCallLine(pastBlanks(*text->getChildAtPos(j))))
             calls++;
-    }
     *out = (uint32_t *)malloc(sizeof(uint32_t) * (calls > 0 ? calls : 1));
     if (*out == NULL)
         return -1;
+    uint32_t bits[NUM_CALL_CLOBBERED];
+    for (int r = 0; r < NUM_CALL_CLOBBERED; r++)
+        bits[r] = irRegisterBit(kCallClobbered[r]);
     uint32_t live = 0; // bit r: kCallClobbered[r]
     int k = calls;
     for (int j = end - 1; j >= start; j--)
     {
         const char *l = *text->getChildAtPos(j);
+#ifdef IR_VERIFY
         trimmedLine(l, line, sizeof(line));
-        if (isCallLine(line))
+#endif
+        if (isCallLine(pastBlanks(l)))
             (*out)[--k] = live;
         IRLine scratch;
         IRLine d = irDecodeCached(l, scratch);
@@ -1294,7 +1312,11 @@ static int liveAfterCalls(Text *text, int start, int end, uint32_t **out)
 #endif
         for (int r = 0; r < NUM_CALL_CLOBBERED; r++)
         {
+#ifdef IR_VERIFY
             RegRole role = regRole(d, line, kCallClobbered[r]);
+#else
+            RegRole role = (RegRole)irRole(d, bits[r]);
+#endif
             if (role == REG_READ)
                 live |= 1u << r;
             else if (role == REG_WRITTEN)

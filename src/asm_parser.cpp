@@ -508,6 +508,15 @@ static int findLabel(char *s, parsedLines *asm_parsed)
     return -1;
 }
 
+// a text's own copy (what string_format("%s", s) gave, without formatting it)
+static char *copyOf(const char *s)
+{
+    const size_t n = strlen(s) + 1;
+    char *copy = (char *)malloc(n);
+    memcpy(copy, s, n);
+    return copy;
+}
+
 static asm_line splitOpcodeOperande(char *s)
 {
     asm_line res;
@@ -527,12 +536,12 @@ static asm_line splitOpcodeOperande(char *s)
         res.opcde = (char *)malloc(oplen + 1);
         memcpy(res.opcde, s, oplen);
         res.opcde[oplen] = 0;
-        res.operandes = string_format("%s", space);
+        res.operandes = copyOf(space);
     }
     else
     {
-        res.opcde = string_format("%s", s);
-        res.operandes = string_format("%s", "");
+        res.opcde = copyOf(s);
+        res.operandes = copyOf("");
     }
     return res;
 }
@@ -552,13 +561,24 @@ static asm_line splitOpcodeOperande(char *s)
 // straddle.
 // Filled by parseASM() before assembling.
 static vect<char *> _loopHeads;
+static vect<uint32_t> _loopHeadHashes; // each one's hash, compared before its text
+
+static uint32_t loopHeadHash(const char *s)
+{
+    uint32_t h = 2166136261u;
+    for (; *s; s++)
+        h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
 
 // A plain scan: an index of them would be alive while the assembler holds
-// the most memory, for a lookup that costs little.
+// the most memory, for a lookup that costs little (4 bytes a name let it
+// compare numbers, and a text only when they are the same).
 static bool isLoopHead(const char *name)
 {
+    const uint32_t h = loopHeadHash(name);
     for (int i = 0; i < _loopHeads.size(); i++)
-        if (strcmp(_loopHeads.get(i), name) == 0)
+        if (_loopHeadHashes.get(i) == h && strcmp(_loopHeads.get(i), name) == 0)
             return true;
     return false;
 }
@@ -566,6 +586,7 @@ static bool isLoopHead(const char *name)
 static void addLoopHead(const char *name)
 {
     _loopHeads.push_back(strdup(name));
+    _loopHeadHashes.push_back(loopHeadHash(name));
 }
 
 // The label a branch or jump line goes to, or NULL: the last operand of
@@ -599,6 +620,7 @@ static void freeLoopHeads()
     for (int i = 0; i < _loopHeads.size(); i++)
         free(_loopHeads.get(i));
     _loopHeads.clear();
+    _loopHeadHashes.clear();
 }
 
 static void findLoopHeads(Text *t)
@@ -1300,6 +1322,8 @@ static const BranchForm *branchFormOf(const char *line)
 {
     while (*line == ' ')
         line++;
+    if (line[0] != 'b') // (every form's mnemonic starts with b)
+        return NULL;
     size_t len = strcspn(line, " ");
     for (size_t k = 0; k < sizeof(kBranchForms) / sizeof(kBranchForms[0]); k++)
         if (strlen(kBranchForms[k].op) == len && strncmp(line, kBranchForms[k].op, len) == 0)
@@ -1325,7 +1349,14 @@ static void assembleBuffer(Text *text, int lineOffset, parsedLines *asm_parsed, 
         {
             // the line as written, for an error message (an __ASM__ function's
             // instruction is there as its author typed it)
-            char *written = strdup(front);
+            // (on the stack when it fits: one allocation less for every line)
+            char writtenShort[160];
+            const size_t writtenLength = strlen(front);
+            char *written = writtenLength < sizeof(writtenShort) ? writtenShort : (char *)malloc(writtenLength + 1);
+            if (written == NULL)
+                written = writtenShort, writtenShort[0] = 0;
+            else
+                memcpy(written, front, writtenLength + 1);
             asm_line res = splitOpcodeOperande(front);
             if (!res.error)
             {
@@ -1351,7 +1382,8 @@ static void assembleBuffer(Text *text, int lineOffset, parsedLines *asm_parsed, 
             }
             free(res.opcde);
             free(res.operandes);
-            free(written);
+            if (written != writtenShort)
+                free(written);
         }
         text->releaseLine(i - lineOffset);
     }
