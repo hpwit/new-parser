@@ -52,6 +52,25 @@ static char *trim(char *s)
     return start;
 }
 
+// The jump-offset functions, by their number in an assembled line
+// (asmJumpRef, asm_types.h); 0 is none.
+static const asmJumpFunction kJumpFunctions[] = {NULL,      jump_bnez, jump_loop, jump_j,    jump_blt,
+                                                 jump_bge,  jump_beq,  jump_bne,  jump_l32r, jump_call8};
+
+uint8_t asmJumpNumber(asmJumpFunction function)
+{
+    for (uint8_t k = 0; k < sizeof(kJumpFunctions) / sizeof(kJumpFunctions[0]); k++)
+        if (kJumpFunctions[k] == function)
+            return k;
+    assert(!"a jump function that is not in kJumpFunctions");
+    return 0;
+}
+
+asmJumpFunction asmJumpOfNumber(uint8_t number)
+{
+    return number < sizeof(kJumpFunctions) / sizeof(kJumpFunctions[0]) ? kJumpFunctions[number] : NULL;
+}
+
 static result_parse_line *getInstrAtPos(int pos) { return _asm_parsed.getChildAtPos(pos); }
 
 // Appends `operande` to asm_parsed and encodes it into tmp_exec, handling

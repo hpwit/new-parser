@@ -90,6 +90,27 @@ struct result_parse_operande
     char *label; // non-owning: points into the source line's Text storage
 };
 
+// Which function works out a jump's offset once the addresses are known
+// (jump_blt(), jump_j()... in asm_encoders.h): kept in an assembled line as
+// its number in the assembler's list (asm_parser.cpp), one byte where the
+// pointer took four (eight on a computer). It is assigned, tested and
+// called as the pointer was.
+typedef uint32_t (*asmJumpFunction)(uint32_t value, uint32_t current_address, uint32_t destination_address);
+uint8_t asmJumpNumber(asmJumpFunction function); // 0: none
+asmJumpFunction asmJumpOfNumber(uint8_t number);
+struct asmJumpRef
+{
+    uint8_t number = 0;
+    asmJumpRef() {}
+    asmJumpRef(asmJumpFunction function) : number(asmJumpNumber(function)) {}
+    asmJumpRef &operator=(asmJumpFunction function)
+    {
+        number = asmJumpNumber(function);
+        return *this;
+    }
+    operator asmJumpFunction() const { return asmJumpOfNumber(number); }
+};
+
 class result_parse_line
 {
 public:
@@ -97,12 +118,11 @@ public:
     char *getText() { return asm_text.getText(nameref); }
     void addText(char *t) { nameref = asm_text.addText(t); }
     void addText(char *t, uint16_t si) { nameref = asm_text.addText(t, si); }
-    // Ordered by size so that the struct packs to 24 bytes on the ESP32:
-    // a large script assembles to thousands of these, all alive at once.
+    // Ordered by size so that the struct packs to 20 bytes (24 with the
+    // jump function as a pointer; 32 on a computer): a large script
+    // assembles to thousands of these, all alive at once.
     uint32_t bincode = 0;
     uint32_t address = 0;
-    uint32_t (*calculateOfssetJump)(uint32_t value, uint32_t current_address,
-                                     uint32_t destination_address) = NULL;
     uint16_t size = 0;
     int16_t nameref = EOF_TEXTARRAY;
     uint16_t line = 0;
@@ -117,7 +137,9 @@ public:
     // A loop/loopnez/loopgtz: padded with a nop.n when needed so that the
     // loop body, which starts right after it, doesn't straddle either.
     bool loopStart = false;
+    asmJumpRef calculateOfssetJump;
 };
+static_assert(sizeof(result_parse_line) == 20, "an assembled line is 20 bytes");
 
 // The assembled lines, in blocks of 64 (not one heap block each: on the
 // ESP32 every block costs 16 bytes on top of its size, more than half a
