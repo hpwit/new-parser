@@ -167,6 +167,8 @@ bool isIn0_9_x_b(unsigned char c);
 
 void displaytoken(Token *t);
 char *getDefine(char *deb, char *end);
+// (with every define_list.clear())
+void definesCleared();
 Token transNumber(char *str, char *end,Tokens *tks);
 
 int isUserDefined(char *s, char *end);

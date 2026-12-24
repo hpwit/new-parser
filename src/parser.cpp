@@ -6168,6 +6168,7 @@ void Parser::clean()
     _userDefinedTypes.clear();
    // printf("16\n");
    define_list.clear();
+   definesCleared();
     //printf("13\n");
     _for_depth_reg.clear();
    // printf("17\n");

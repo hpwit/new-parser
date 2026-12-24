@@ -20,18 +20,32 @@ struct SplitResult
         memcpy(buf, str, len + 1);
         size_t dl = strlen(delim);
         char *last = buf, *p = buf;
-        while (*p)
+        if (dl == 1)
         {
-            if (strncmp(delim, p, dl) == 0)
-            {
-                *p = 0;
-                add(last);
-                p += dl;
-                last = p;
-            }
-            else
-                p++;
+            // (one character between the parts, as nearly always: compared
+            // as it is, not by a call for each character of the line)
+            const char c = delim[0];
+            for (; *p; p++)
+                if (*p == c)
+                {
+                    *p = 0;
+                    add(last);
+                    last = p + 1;
+                }
         }
+        else
+            while (*p)
+            {
+                if (strncmp(delim, p, dl) == 0)
+                {
+                    *p = 0;
+                    add(last);
+                    p += dl;
+                    last = p;
+                }
+                else
+                    p++;
+            }
         if (last < buf + len)
             add(last);
     }

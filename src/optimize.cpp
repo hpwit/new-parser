@@ -1992,14 +1992,26 @@ static int promoteFunction(Text *text, int start, int end)
         return 0;
     for (int i = 0; i < len; i++)
         weight[i] = 1;
+    // (the labels met so far, in order: a branch looks for its target among
+    // them, not among every line before it)
+    int *labels = (int *)malloc(sizeof(int) * (len > 0 ? len : 1));
+    int nlabels = 0;
+    if (labels == NULL)
+    {
+        free(weight);
+        return 0;
+    }
     for (int i = start; i < end; i++)
     {
         trimmedLine(*text->getChildAtPos(i), line, sizeof(line));
-        if (!(line[0] == 'b' || strncmp(line, "j ", 2) == 0))
-            continue;
-        // a label of an __ASM__ function can start with b too ("burst_loop:"),
-        // and has no target: it crashed here (strchr() gave NULL)
         if (isLabelLine(line))
+        {
+            labels[nlabels++] = i;
+            // a label of an __ASM__ function can start with b too ("burst_loop:"),
+            // and has no target: it crashed here (strchr() gave NULL)
+            continue;
+        }
+        if (!(line[0] == 'b' || strncmp(line, "j ", 2) == 0))
             continue;
         const char *target = strrchr(line, ',');
         if (target == NULL)
@@ -2007,11 +2019,12 @@ static int promoteFunction(Text *text, int start, int end)
         if (target == NULL)
             continue;
         target++;
-        for (int k = start; k < i; k++)
+        const size_t tl = strlen(target);
+        for (int n = 0; n < nlabels; n++)
         {
+            const int k = labels[n];
             trimmedLine(*text->getChildAtPos(k), buf, sizeof(buf));
-            size_t tl = strlen(target);
-            if (isLabelLine(buf) && strncmp(buf, target, tl) == 0 && buf[tl] == ':')
+            if (strncmp(buf, target, tl) == 0 && buf[tl] == ':')
             {
                 for (int m = k; m <= i; m++)
                     if (weight[m - start] < (1 << 20))
@@ -2020,6 +2033,7 @@ static int promoteFunction(Text *text, int start, int end)
             }
         }
     }
+    free(labels);
 
     for (int i = start; i < end; i++)
     {

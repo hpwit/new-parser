@@ -1013,16 +1013,35 @@ void displaytoken(Token *t)
 {
     printf("%30s\t%20s\ttype:%15d\tline:%3d\tpos:%4d\n", tokenNames[t->type], t->getText(), t->_vartype, t->line, t->pos);
 }
+// The first characters of the #defines' names: a word that starts with none
+// of them is not one, and is not compared with each (every word of a script
+// comes here).
+static uint32_t defineFirstChars[8];
+
+void definesCleared()
+{
+    memset(defineFirstChars, 0, sizeof(defineFirstChars));
+}
+
+static void defineAdded(const char *name)
+{
+    const unsigned char c = (unsigned char)name[0];
+    defineFirstChars[c >> 5] |= 1u << (c & 31);
+}
+
 char *getDefine(char *deb, char *end)
 {
+    const unsigned char c = (unsigned char)deb[0];
+    if ((defineFirstChars[c >> 5] & (1u << (c & 31))) == 0)
+        return NULL;
+    const size_t length = (size_t)(end - deb) + 1;
     for (_define *it = define_list.begin();
          it != define_list.end(); ++it)
     {
-        if (strncmp(all_text.getText((*it).name), deb, strlen(all_text.getText((*it).name))) == 0  and strlen(all_text.getText((*it).name))==end-deb+1)
-        {
-            // printf("one rrent %s\n",(*it).content.c_str());
+        // the same text, of the same length
+        const char *name = all_text.getText((*it).name);
+        if (name[0] == deb[0] && strncmp(name, deb, length) == 0 && name[length] == 0)
             return all_text.getText((*it).content);
-        }
     }
     return NULL;
 }
@@ -1137,6 +1156,7 @@ int tokenizer(Script *script, bool update, bool increae_line,
             // all_text.clear();
 
             define_list.clear();
+            definesCleared();
         }
         line_ref = script->firstCharPtr();
     }
@@ -1575,6 +1595,7 @@ int tokenizer(Script *script, bool update, bool increae_line,
                         // printf("on push |%s|\n",newdef.content.c_str());
                         newdef.content = all_text.addText(vchar, endchar);
                         define_list.push_back(newdef);
+                        defineAdded(all_text.getText(newdef.name));
                          line_ref = script->currentCharPtr()+1;
                          pos_in_line=0;
                         if (increae_line)
@@ -1615,10 +1636,11 @@ int tokenizer(Script *script, bool update, bool increae_line,
                             continue;
                     }
 
-                    if (getDefine(vchar, endchar) != NULL)
+                    char *defined = getDefine(vchar, endchar);
+                    if (defined != NULL)
                     {
 
-                        script->insert(getDefine(vchar, endchar));
+                        script->insert(defined);
                         script->nextChar();
                         // nbReadToken--;
                         continue;
