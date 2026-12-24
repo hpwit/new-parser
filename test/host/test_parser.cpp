@@ -5284,6 +5284,83 @@ static void runUiWidgetsTest()
     }
 }
 
+// A touch the host says is cancelled (SCRIPT_UI_POINTER_CANCELLED: the
+// application lost the screen, a gesture taken by the system) presses
+// nothing: a checkbox stays as it was, a list's line is not chosen. The same
+// touch lifted presses.
+static void runUiCancelledTouchTest()
+{
+    using namespace uitest;
+    static const ScriptUiPort port = {width, height, fill, NULL, NULL, NULL, present, pointer, key, wait};
+    scriptSetUiPort(&port);
+    bool ok = true;
+    char why[160] = "";
+    keys.clear();
+    scriptUiBegin("", 0);
+    const int box = scriptUiCheckbox(10, 40, 120, 24, "Sound");
+    const int list = scriptUiList(10, 80, 200, 100);
+    scriptUiListAdd(list, "one");
+    scriptUiListAdd(list, "two");
+    scriptUiListAdd(list, "three");
+    scriptUiUpdate();
+    // down on the box, then cancelled: not ticked
+    pointerX = 20;
+    pointerY = 50;
+    pointerDown = 1;
+    scriptUiUpdate();
+    pointerDown = SCRIPT_UI_POINTER_CANCELLED;
+    int pressed = scriptUiUpdate();
+    if (scriptUiValue(box) != 0 || pressed == box)
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "a cancelled touch ticked the box (value %d, pressed %d)", scriptUiValue(box), pressed);
+    }
+    // down and lifted: ticked
+    pointerDown = 1;
+    scriptUiUpdate();
+    pointerDown = 0;
+    pressed = scriptUiUpdate();
+    if (ok && (scriptUiValue(box) != 1 || pressed != box))
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "a touch lifted on the box: value %d, pressed %d", scriptUiValue(box), pressed);
+    }
+    // down on the list's second row, then cancelled: no line chosen
+    pointerX = 30;
+    pointerY = 80 + 2 + 30;
+    pointerDown = 1;
+    scriptUiUpdate();
+    pointerDown = SCRIPT_UI_POINTER_CANCELLED;
+    pressed = scriptUiUpdate();
+    if (ok && (scriptUiValue(list) != -1 || pressed == list))
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "a cancelled touch chose a line (value %d, pressed %d)", scriptUiValue(list), pressed);
+    }
+    pointerDown = 1;
+    scriptUiUpdate();
+    pointerDown = 0;
+    pressed = scriptUiUpdate();
+    if (ok && (scriptUiValue(list) < 0 || pressed != list))
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "a touch lifted on the list: value %d, pressed %d", scriptUiValue(list), pressed);
+    }
+    pointerDown = 0;
+    scriptUiRelease();
+    scriptSetUiPort(NULL);
+    if (ok)
+    {
+        passed++;
+        printf("[PASS] ui: a cancelled touch presses nothing\n");
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] ui: a cancelled touch: %s\n", why);
+    }
+}
+
 int main()
 {
     registerBallEffectBindings();
@@ -5846,6 +5923,7 @@ int main()
     runNetworkTest(); // last: it binds the net functions for every later compile
     runUiTest();      // and the ui functions
     runUiWidgetsTest();
+    runUiCancelledTouchTest();
     printf("\n%d passed, %d failed, %d known-crash (of %d)\n", passed, failed, knownCrashes, passed + failed + knownCrashes);
     return failed ? 1 : 0;
 }

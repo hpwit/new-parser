@@ -74,7 +74,8 @@
 // _RECTANGLE (2), _ELLIPSE (3), _FILLED_RECTANGLE (4), _FILLED_ELLIPSE (5),
 // in the picture's own pixels. uiPreview() shows a shape over the picture
 // while it is being placed. Its function is called while a finger moves on
-// it and once when it lifts: uiPointerX(), uiPointerY(), uiPointerDown().
+// it, lifts or is cancelled: uiPointerX(), uiPointerY(), uiPointerDown().
+// uiPointerDown() gives 1 while down, 0 on release, -1 on cancellation.
 // uiCanvasClear(), uiCanvasSave(canvas, "name") and uiCanvasLoad() (0, or
 // -1). uiInput("Save", "File name:", "drawing") asks for a line of text.
 //
@@ -132,6 +133,8 @@
 #define SCRIPT_UI_KEY_DOWN 129
 #define SCRIPT_UI_KEY_LEFT 130
 #define SCRIPT_UI_KEY_RIGHT 131
+
+#define SCRIPT_UI_POINTER_CANCELLED (-1)
 
 // uiTheme()'s looks
 #define SCRIPT_UI_THEME_CLASSIC 0
@@ -208,7 +211,8 @@ struct ScriptUiPort
     int (*textHeight)(int size);
     // what was drawn since the last call, to the screen
     void (*present)(void);
-    // 1 while a finger (or a mouse button) is down, and where; NULL: no touch
+    // 1 while down, 0 when up, SCRIPT_UI_POINTER_CANCELLED on lost input.
+    // Report coordinates on release as well as while down. NULL: no touch.
     int (*pointer)(int *x, int *y);
     // the next key pressed, 0 when none is waiting; NULL: no keyboard
     int (*key)(void);

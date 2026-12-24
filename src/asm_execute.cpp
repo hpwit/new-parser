@@ -665,8 +665,8 @@ executable loadExecutableFromStream(ScriptReadFunction read, void *ctx)
 // A globalcall's name is the raw label text -- "@_fib(d)" (plain) or
 // "@__fib(d)" (wrapper), or "@_main()"/"@__main()" for a no-argument
 // function. Strips the "@_" or "@__" prefix and "(...)" suffix and
-// compares what's left against `name`.
-static bool functionNameMatches(const char *label, const char *name)
+// compares what's left against `name`. A signature also matches the suffix.
+static bool functionNameMatches(const char *label, const char *name, const char *signature = NULL)
 {
     const char *p = label;
     if (p[0] == '@' && p[1] == '_')
@@ -677,7 +677,8 @@ static bool functionNameMatches(const char *label, const char *name)
     }
     const char *paren = strchr(p, '(');
     size_t len = paren ? (size_t)(paren - p) : strlen(p);
-    return strlen(name) == len && strncmp(p, name, len) == 0;
+    return strlen(name) == len && strncmp(p, name, len) == 0 &&
+           (signature == NULL || (paren != NULL && strcmp(paren, signature) == 0));
 }
 
 // Same "@_"/"@__" prefix + "(...)" suffix strip as functionNameMatches(),
@@ -901,20 +902,26 @@ bool callFunction(executable *ex, const char *name, Arguments *args, int32_t *re
 
 bool callFunction(executable *ex, const char *name, const int32_t *args, int nargs, int32_t *result)
 {
-    if (ex->functions.size() == 0 || ex->start_program == NULL)
-        return false;
+    return callResolvedScriptFunction(ex, findScriptFunction(ex, name), args, nargs, result);
+}
 
-    globalcall *target = NULL;
+const globalcall *findScriptFunction(executable *ex, const char *name, const char *signature)
+{
+    if (ex == NULL || name == NULL)
+        return NULL;
     for (int i = 0; i < ex->functions.size(); i++)
     {
         globalcall *gc = ex->functions.getptr(i);
-        if (!isWrapperRecord(gc) && functionNameMatches(gc->name, name))
-        {
-            target = gc;
-            break;
-        }
+        if (!isWrapperRecord(gc) && functionNameMatches(gc->name, name, signature))
+            return gc;
     }
-    if (target == NULL)
+    return NULL;
+}
+
+bool callResolvedScriptFunction(executable *ex, const globalcall *target,
+                                const int32_t *args, int nargs, int32_t *result)
+{
+    if (ex == NULL || ex->start_program == NULL || target == NULL)
         return false;
 
     fillHandleWord(ex);
@@ -990,15 +997,8 @@ ScriptCodeMemory executableCodeMemory(const executable *ex)
 
 int scriptFunctionArgs(executable *ex, const char *name)
 {
-    if (ex == NULL || name == NULL)
-        return -1;
-    for (int i = 0; i < ex->functions.size(); i++)
-    {
-        globalcall *gc = ex->functions.getptr(i);
-        if (!isWrapperRecord(gc) && functionNameMatches(gc->name, name))
-            return gc->args_num;
-    }
-    return -1;
+    const globalcall *target = findScriptFunction(ex, name);
+    return target != NULL ? target->args_num : -1;
 }
 
 void freeExecutable(executable *ex)

@@ -2379,7 +2379,7 @@ int main()
 |`int uiTextBox(int x, int y, int w, int h, char *text)`|a line to type in (95 characters): `uiText()`, or its `text` property, is what was typed|
 |`int uiDropdown(int x, int y, int w, int h, char *options)`|a list of options (`"Pen\|Line\|Box"`, 12 at most): `uiValue()` is the number of the one chosen, `uiText()` that option|
 |`int uiMenu(char *title)`, `int uiMenuItem(int menu, char *text)`|a menu in the bar under the title, and a line of it: a widget like a button (`uiOnPress()`, `uiKey()`, the properties)|
-|`int uiCanvas(int x, int y, int w, int h)`|a picture the script draws in (2 bytes a pixel; -1 without the memory). Its function is called while a finger moves on it and when it lifts: `uiPointerX()`, `uiPointerY()`, `uiPointerDown()`|
+|`int uiCanvas(int x, int y, int w, int h)`|a picture the script draws in (2 bytes a pixel; -1 without the memory). Its function is called while a finger moves on it, when it lifts, and when the host cancels the touch: `uiPointerX()`, `uiPointerY()`, `uiPointerDown()` (1 down, 0 lifted, -1 cancelled)|
 |`void uiPen(int colour, int size)`, `void uiDraw(int canvas, int shape, int x0, int y0, int x1, int y1)`, `uiPreview(...)`|a shape in the picture: 1 line, 2 rectangle, 3 ellipse, 4 and 5 the filled ones; `uiPreview()` shows it over the picture while it is placed|
 |`void uiCanvasClear(int canvas, int colour)`, `int uiCanvasSave(int canvas, char *name)`, `int uiCanvasLoad(int canvas, char *name)`|the picture erased, written to a file and read back (0, or -1)|
 |`void uiTheme(int theme)`, `int uiRowHeight()`|the look of the next `uiBegin()`: 0 classic, 1 console, 2 compact (the classic look with texts at size 1 and thin bars, for 480 x 320); a comfortable row height in the look in use|

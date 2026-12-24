@@ -4,6 +4,14 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### Applications: corrections from SolarOS's LiveScript
+
+From the patch SolarOS's LiveScript 0.12.0 applied to the compiler (its maintainer's, `patches/compiler/01-widget-runtime-corrections.patch`), now here so that every host has them:
+
+- **A widget's function is found once**, when `uiOnPress()` names it, not at each press: `findScriptFunction()` and `callResolvedScriptFunction()` (asm_execute.h), which `callFunction()` now uses too. The function is one that takes the widget, `void f(int widget)`: another of the same name is not called.
+- **A cancelled touch presses nothing.** A port's `pointer()` may return `SCRIPT_UI_POINTER_CANCELLED` (-1) when the host takes the touch away (the application loses the screen); it should give the position when the finger lifts as well as while it is down. A button, a list's line, a message's button are pressed only by a finger really lifted on them; a picture's function is called with `uiPointerDown()` -1, and a shape being placed is dropped. A port that returns 1 and 0 only behaves as before.
+- **`uiCanvasLoad()` checks the whole file** (its size, each run, the total) before it changes the picture: a damaged file leaves the picture as it was.
+
 ### Faster compiles, less memory (the same code)
 
 A review of the compiler for speed and memory, nothing else: every script compiles to the same bytes as before (392 scripts compared, test/corpus/compare.py and the 99 examples of XtOs32; a binary compiled on the board is the computer's, byte for byte), and nothing a host or a script sees has changed.

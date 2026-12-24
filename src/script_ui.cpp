@@ -1,6 +1,6 @@
 // Applications with buttons for scripts: see script_ui.h. The widgets are
 // kept and drawn here, through the host's ScriptUiPort; their actions are
-// functions of the script, called by name with callFunction().
+// functions of the script, resolved when uiOnPress() registers them.
 #include "script_ui.h"
 #include "asm_types.h"
 #include "asm_execute.h"
@@ -51,7 +51,7 @@ struct Widget
     int8_t align = SCRIPT_UI_ALIGN_AUTO;
     int8_t valign = SCRIPT_UI_VALIGN_AUTO;
     char text[SCRIPT_UI_TEXT] = "";
-    char function[32] = "";    // the script's, "" : none
+    const globalcall *function = NULL;
 };
 
 // The look, the one of a classic Windows application: a grey window, a navy
@@ -206,7 +206,7 @@ static Widget *widgetOf(int id)
 static bool touchable(const Widget *w)
 {
     return w->kind != uiNone && w->kind != uiLabelKind && w->kind != uiMenuItemKind && w->visible && w->enabled &&
-           (w->kind != uiImageKind || w->function[0] != 0); // an image: when it has a function
+           (w->kind != uiImageKind || w->function != NULL); // an image: when it has a function
 }
 
 // what the keyboard's frame goes on
@@ -1736,11 +1736,11 @@ static void drawDirty()
 static void call(int i)
 {
     Widget *w = &ui.widgets[i];
-    if (ui.ex == NULL || w->function[0] == 0)
+    if (w->function == NULL)
         return;
     int32_t arg = i;
     // false when the script was stopped or failed in it: reported already
-    (void)callFunction(ui.ex, w->function, &arg, 1, NULL);
+    (void)callResolvedScriptFunction(ui.ex, w->function, &arg, 1, NULL);
 }
 
 static void setFocus(int i);
@@ -1921,7 +1921,8 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
         // where the finger is; once lifted, where it last was (a port may
         // give no position without a finger)
         int px = lastX, py = lastY;
-        const bool isDown = g_ui->pointer != NULL && g_ui->pointer(&px, &py) != 0;
+        const int pointer = g_ui->pointer != NULL ? g_ui->pointer(&px, &py) : 0;
+        const bool isDown = pointer > 0;
         if (isDown)
         {
             lastX = px;
@@ -1943,7 +1944,7 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
         if (!isDown && wasDown && tracking)
         {
             // lifted on a line
-            if (over >= 0 && enabled[over])
+            if (pointer == 0 && over >= 0 && enabled[over])
                 result = over;
             tracking = false;
         }
@@ -2282,7 +2283,8 @@ static void slideTo(int i, int x)
 static int handlePointer()
 {
     int x = ui.lastX, y = ui.lastY;
-    const bool down = g_ui->pointer != NULL && g_ui->pointer(&x, &y) != 0;
+    const int pointer = g_ui->pointer != NULL ? g_ui->pointer(&x, &y) : 0;
+    const bool down = pointer > 0;
     int pressed = -1;
     if (down)
     {
@@ -2352,16 +2354,24 @@ static int handlePointer()
     }
     else if (ui.wasDown)
     {
-        // lifted: a press if it is still on the widget it came down on
         ui.wasDown = false;
         const int i = ui.captured;
         ui.captured = -1;
         if (i >= 0 && ui.widgets[i].kind == uiCanvasKind)
         {
-            // lifted from a picture: its function once more
-            ui.pointerDown = 0;
+            if (pointer == 0)
+            {
+                ui.pointerX = x - ui.widgets[i].x - 2;
+                ui.pointerY = y - ui.widgets[i].y - 2;
+                pressed = i;
+            }
+            else if (Canvas *c = canvasOf(&ui.widgets[i]); c != NULL && c->preview)
+            {
+                c->preview = false;
+                c->previewChanged = true;
+            }
+            ui.pointerDown = pointer;
             call(i);
-            pressed = i;
         }
         else if (i >= 0 && ui.widgets[i].kind == uiListKind)
         {
@@ -2370,7 +2380,8 @@ static int handlePointer()
             ListLines *l = listOf(w);
             w->dirty = true;
             const int row = (ui.lastY - w->y - 2) / listRowH(w);
-            if (!ui.dragged && l != NULL && inside(w, ui.lastX, ui.lastY) && row >= 0 && row < listRows(w) &&
+            if (pointer == 0 && !ui.dragged && l != NULL && inside(w, ui.lastX, ui.lastY) && row >= 0 &&
+                row < listRows(w) &&
                 l->top + row < l->count)
             {
                 w->value = l->top + row;
@@ -2381,7 +2392,7 @@ static int handlePointer()
         else if (i >= 0)
         {
             ui.widgets[i].dirty = true;
-            if (ui.widgets[i].kind != uiSliderKind && inside(&ui.widgets[i], ui.lastX, ui.lastY))
+            if (pointer == 0 && ui.widgets[i].kind != uiSliderKind && inside(&ui.widgets[i], x, y))
             {
                 activate(i);
                 pressed = i;
@@ -2899,23 +2910,37 @@ int scriptUiCanvasLoad(int id, const char *given)
     if (data == NULL)
         return -1;
     const int size = g_ui->loadFile(name, data, (int)max);
-    if (size < 8 || memcmp(data, "LSP1", 4) != 0 || (size - 8) % 4 != 0)
+    if (size < 8 || (size_t)size > max || memcmp(data, "LSP1", 4) != 0 || (size - 8) % 4 != 0)
     {
         free(data);
         return -1;
     }
     const int w = data[4] | data[5] << 8, h = data[6] | data[7] << 8;
+    // Validate the entire run stream before changing the current picture.
+    size_t remaining = (size_t)w * h;
+    bool valid = remaining != 0;
+    for (const uint8_t *run = data + 8; valid && run < data + size; run += 4)
+    {
+        const size_t count = run[0] | run[1] << 8;
+        valid = count != 0 && count <= remaining;
+        if (valid)
+            remaining -= count;
+    }
+    if (!valid || remaining != 0)
+    {
+        free(data);
+        return -1;
+    }
     // its pixels in order, those that fall in this picture kept
     c->preview = false;
     const Target picture = {c, false, 0, 0};
     put(&picture, 0, 0, c->w, c->h, 0xFFFF);
     size_t at = 0;
-    const size_t total = (size_t)w * h;
-    for (const uint8_t *run = data + 8; run + 4 <= data + size && at < total; run += 4)
+    for (const uint8_t *run = data + 8; run < data + size; run += 4)
     {
         size_t n = run[0] | run[1] << 8;
         const uint16_t color = (uint16_t)(run[2] | run[3] << 8);
-        for (; n > 0 && at < total; n--, at++)
+        for (; n > 0; n--, at++)
         {
             const int x = (int)(at % w), y = (int)(at / w);
             if (x < c->w && y < c->h)
@@ -3003,7 +3028,8 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
         }
         ticks++;
         int x = -1, y = -1;
-        const bool isDown = g_ui->pointer != NULL && g_ui->pointer(&x, &y) != 0;
+        const int pointer = g_ui->pointer != NULL ? g_ui->pointer(&x, &y) : 0;
+        const bool isDown = pointer > 0;
         int over = -1;
         for (int i = 0; i < 2; i++)
             if (x >= buttonsX + i * (buttonW + gap) && x < buttonsX + i * (buttonW + gap) + buttonW &&
@@ -3012,7 +3038,7 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
         if (isDown && !wasDown)
             captured = over;
         const int shownDown = isDown && captured >= 0 && over == captured ? captured : -1;
-        if (!isDown && wasDown && captured >= 0 && down == captured)
+        if (pointer == 0 && wasDown && captured >= 0 && over == captured)
             result = captured;
         if (!isDown)
             captured = -1;
@@ -3069,7 +3095,7 @@ void scriptUiOnPress(int id, const char *function)
 {
     Widget *w = widgetOf(id);
     if (w != NULL)
-        snprintf(w->function, sizeof(w->function), "%s", function != NULL ? function : "");
+        w->function = findScriptFunction(ui.ex, function, "(num)");
 }
 
 void scriptUiKey(int id, int key)
@@ -3382,7 +3408,8 @@ int scriptUiMessage(const char *title, const char *text, const char *buttons)
             redraw = false;
         }
         int x = -1, y = -1;
-        const bool isDown = g_ui->pointer != NULL && g_ui->pointer(&x, &y) != 0;
+        const int pointer = g_ui->pointer != NULL ? g_ui->pointer(&x, &y) : 0;
+        const bool isDown = pointer > 0;
         int over = -1;
         for (int i = 0; i < count; i++)
             if (x >= buttonsX + i * (buttonW + gap) && x < buttonsX + i * (buttonW + gap) + buttonW &&
@@ -3395,7 +3422,7 @@ int scriptUiMessage(const char *title, const char *text, const char *buttons)
                 focus = over;
         }
         const int shown = isDown && captured >= 0 && over == captured ? captured : -1;
-        if (!isDown && wasDown && captured >= 0 && down == captured)
+        if (pointer == 0 && wasDown && captured >= 0 && over == captured)
             result = captured; // lifted on the button it came down on
         if (!isDown)
             captured = -1;

@@ -81,6 +81,12 @@ void printExecutableHex(executable *ex);
 // Returns false if no declared function is named `name`.
 bool callFunction(executable *ex, const char *name, const int32_t *args, int nargs, int32_t *result);
 
+// Resolve a function by name and, when provided, its parameter signature
+// (e.g. "(num)"). The returned record is owned by the executable.
+const globalcall *findScriptFunction(executable *ex, const char *name, const char *signature = NULL);
+bool callResolvedScriptFunction(executable *ex, const globalcall *target,
+                                const int32_t *args, int nargs, int32_t *result);
+
 // Same as above, but taking a typed Arguments list (arguments.h, ported
 // from upstream ESPLiveScript) instead of a raw int32_t array -- nicer
 // when the caller wants to mix int and float arguments without having to

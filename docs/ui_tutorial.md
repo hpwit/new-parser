@@ -805,7 +805,7 @@ The pictures of this example are in [docs/ui/pictures](ui/pictures): copy them n
 | `uiPreview(canvas, shape, x0, y0, x1, y1)` | the same shape shown over the picture, until the next `uiPreview()` or `uiDraw()` |
 | `uiCanvasClear(canvas, int colour)` | the whole picture one colour |
 | `int uiCanvasSave(canvas, char *name)`, `int uiCanvasLoad(canvas, char *name)` | the picture to a file and back; 0, or -1 |
-| `int uiPointerX()`, `int uiPointerY()`, `int uiPointerDown()` | in a picture's function: where the finger is in it, and 1 while it is down |
+| `int uiPointerX()`, `int uiPointerY()`, `int uiPointerDown()` | in a picture's function: where the finger is in it, and 1 while it is down, 0 when it lifts, -1 when the host cancels the touch (a host that never cancels gives 1 and 0 only) |
 
 **Lists**
 
