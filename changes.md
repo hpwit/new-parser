@@ -4,6 +4,24 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### Faster compiles, less memory (the same code)
+
+A review of the compiler for speed and memory, nothing else: every script compiles to the same bytes as before (392 scripts compared, test/corpus/compare.py and the 99 examples of XtOs32; a binary compiled on the board is the computer's, byte for byte), and nothing a host or a script sees has changed.
+
+- **Speed.** On a MaTouch 5" (ESP32-S3, PSRAM), `check` of GT 32 (63 KB of code): 26.8 s -> 19.9 s; of scripts of 8 to 16 KB of code: 2.7-3.8 s -> 2.1-3.0 s. On a computer, a 128 KB script (105 KB of code): 244 ms -> 144 ms. What changed:
+  - `removeUnreadWrites()` counts each register's readers once, where every written register cost a scan of the whole function; with `foldCopies()` it reads the function's decoded lines (IRCache) and copies a line only where its text is needed.
+  - `preserveAcrossCalls()` works on one function at a time, the rest of the program parked (`vect::park()`, as `allocateLoopRegisters()` does): a save or a restore put round a call moved every line of the program after it.
+  - `string_format()`, which writes nearly every line of assembly, formatted each text twice (once for its length): once now, into a buffer on the stack.
+  - `SplitResult` cuts a line at a one-character delimiter without a call for each character; `optimize()`'s first pass reads the operands in place (`TwoWords`) instead of copying and cutting every line on each of its eight sweeps.
+  - A function's flow (`buildFlow()`) is one block instead of four, its labels a short list while they are few; `tidyFunction()` keeps the flow it built when its first look changed nothing; `promoteFunction()` looks for a branch's target among the labels, not among every line before it.
+  - The label indexes (`NameIndex`) of `buildFlow()` and `relaxBranches()` borrow the names from the lines instead of copying each one; `relaxBranches()` reads each line once for its offset and its label.
+  - The parser: a word is compared with the `#define`s only when one starts with its first character, and with a keyword only when it starts the same; `findCandidate()` compared a called function's name by looking for it anywhere in every known name (`strstr`), and was called twice; `findFunction()` and `findVariable()` read each name once.
+  - The assembler: no allocation for the "line as written" kept for an error message, plain copies where a `%s` was formatted, a loop head found by halves in a sorted list (no memory more), a branch form looked for only in lines that start with `b`.
+- **Memory.** The peak of a compile, as the PSRAM-less budget test counts it (test/host `make run-large`): 260612 -> 208244 bytes of the 262144 allowed. A 128 KB script on a computer: 2.30 -> 1.73 MB, 519 000 -> 443 000 allocations.
+  - The assembled lines (`parsedLines`) come in blocks of 64 as the text is assembled and freed, instead of one array reserved while all the text was still there: the two were whole in memory together, and that was the peak.
+  - An assembled line is 20 bytes instead of 24 (32 on a computer): the function that works out a jump's offset is kept as its number in a list of nine, not as a pointer.
+- **Checked with:** test/host (110 tests, the scripts' suite, the large script's budget, AddressSanitizer, the -Os build), the 84 regression programs and 48 random ones under QEMU (test/fuzz), the vectorized programs on QEMU's ESP32-S3 (test/qemu_s3), and on the board through XtOs32.
+
 ### Fixed
 
 - **Tasks and the network on a host (from solaros-livescript 0.11.0's patches, by its maintainer):** `startTask()` fails (-1, with a message) instead of using the ordinary heap when the host's shared memory for the task table is exhausted; `lock(n)` calls the host's wait hook first, so a stop request reaches a task waiting there; when `main()` ends, its locks are given back before waiting for the tasks, so a task blocked on one of them can end. `ScriptNetPort` has an optional `lockSlots()` / `unlockSlots()` pair for hosts whose heap cannot hold an atomic lock (used instead of the spin lock), the socket table is created with `new (std::nothrow)`, and a slot is given back under the same lock that took it.
