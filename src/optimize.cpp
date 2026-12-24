@@ -1470,14 +1470,27 @@ static bool renameAcrossCall(Text *text, int callPos, int start, int end, const 
     return true;
 }
 
-// The registers `line` (trimmed) reads, as regRole(line, reg, true) ==
+// A line of the text decoded as its trimmedLine() is: from the function's
+// decoded lines (IRCache) when one is kept, decoded here otherwise. A line
+// too long for trimmedLine()'s buffers is decoded as they cut it.
+static const IRLine &decodedLine(const char *raw, IRLine &scratch)
+{
+    if (strlen(pastBlanks(raw)) >= 160)
+    {
+        char cut[160];
+        trimmedLine(raw, cut, sizeof(cut));
+        irDecode(cut, &scratch);
+        return scratch;
+    }
+    return irDecodeCached(raw, scratch);
+}
+
+// The registers a (decoded) line reads, as regRole(line, reg, true) ==
 // REG_READ says for each a0..a15 / f0..f15: a call's argument registers
 // (all six of a variadic one), an instruction's operands after the first,
 // and the first when the instruction does not only write it.
-static uint32_t readBits(const char *line)
+static uint32_t readBits(const IRLine &d)
 {
-    IRLine d;
-    irDecode(line, &d);
     if (d.kind == IR_CALL)
         return ((1u << d.callArgsAll) - 1) << 10;
     if (d.kind == IR_INSTR)
@@ -1501,8 +1514,8 @@ static int removeUnreadWrites(Text *text, int start, int end)
     // function cannot see; leave such a function as written.
     for (int j = start; j < end; j++)
     {
-        trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
-        if (strncmp(line, "call", 4) == 0 && !isCallLine(line))
+        const char *l = pastBlanks(*text->getChildAtPos(j));
+        if (strncmp(l, "call", 4) == 0 && !isCallLine(l))
             return 0;
     }
     // How many lines of the function read each register (regRole() with
@@ -1514,47 +1527,65 @@ static int removeUnreadWrites(Text *text, int start, int end)
     memset(readers, 0, sizeof(readers));
     for (int k = start; k < end; k++)
     {
-        trimmedLine(*text->getChildAtPos(k), line, sizeof(line));
-        uint32_t reads = readBits(line);
+        IRLine scratch;
+        uint32_t reads = readBits(decodedLine(*text->getChildAtPos(k), scratch));
         for (int r = 0; reads != 0; r++, reads >>= 1)
             if (reads & 1)
                 readers[r]++;
     }
+    // a3..a15 but a8: the registers a dead write is looked for in
+    const uint32_t kCandidates = 0xFEF8;
     while (changed)
     {
         changed = false;
         for (int j = start; j < end; j++)
         {
-            trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
+            const char *raw = *text->getChildAtPos(j);
             char op[16], a[16], b[16];
             bool dead = false;
             // (only a line that starts with "mov" can pass the first test)
-            if (strncmp(line, "mov", 3) == 0 && sscanf(line, "%15s %15[^,],%15s", op, a, b) == 3 &&
-                (strcmp(op, "mov") == 0 || strcmp(op, "movr") == 0 || strcmp(op, "mov.s") == 0) && strcmp(a, b) == 0)
-                dead = true;
-            else if (writtenRegister(line, reg, sizeof(reg)) && reg[0] == 'a' && atoi(reg + 1) >= 3 &&
-                     strcmp(reg, "a8") != 0 && lineWritesRegister(line, reg) &&
-                     regRole(line, reg) == REG_WRITTEN)
+            if (strncmp(pastBlanks(raw), "mov", 3) == 0)
             {
-                const uint32_t bit = irRegisterBit(reg);
-                if (bit != 0)
-                    dead = readers[__builtin_ctz(bit)] == 0;
-                else
-                {
-                    // (a register the decoded lines do not know: the text's answer)
+                trimmedLine(raw, line, sizeof(line));
+                if (sscanf(line, "%15s %15[^,],%15s", op, a, b) == 3 &&
+                    (strcmp(op, "mov") == 0 || strcmp(op, "movr") == 0 || strcmp(op, "mov.s") == 0) && strcmp(a, b) == 0)
                     dead = true;
-                    char other[160];
-                    for (int k = start; k < end && dead; k++)
+            }
+            IRLine scratch;
+            const IRLine d = decodedLine(raw, scratch);
+            // The test below wants an instruction that only writes its first
+            // operand, one of the candidates, and does not read it: seen in
+            // the decoded line, most lines are neither copied nor split. (A
+            // first operand the decoded line does not know, d.first == 0,
+            // gets the whole test.)
+            if (!dead && d.kind == IR_INSTR &&
+                (d.first == 0 ||
+                 ((d.flags & IR_WRITES_FIRST) != 0 && (d.later & d.first) == 0 && (d.first & kCandidates) != 0)))
+            {
+                trimmedLine(raw, line, sizeof(line));
+                if (writtenRegister(line, reg, sizeof(reg)) && reg[0] == 'a' && atoi(reg + 1) >= 3 &&
+                    strcmp(reg, "a8") != 0 && lineWritesRegister(line, reg) && regRole(d, line, reg) == REG_WRITTEN)
+                {
+                    const uint32_t bit = irRegisterBit(reg);
+                    if (bit != 0)
+                        dead = readers[__builtin_ctz(bit)] == 0;
+                    else
                     {
-                        trimmedLine(*text->getChildAtPos(k), other, sizeof(other));
-                        if (regRole(other, reg, true) == REG_READ)
-                            dead = false;
+                        // (a register the decoded lines do not know: the text's answer)
+                        dead = true;
+                        char other[160];
+                        for (int k = start; k < end && dead; k++)
+                        {
+                            trimmedLine(*text->getChildAtPos(k), other, sizeof(other));
+                            if (regRole(other, reg, true) == REG_READ)
+                                dead = false;
+                        }
                     }
                 }
             }
             if (dead)
             {
-                uint32_t reads = readBits(line);
+                uint32_t reads = readBits(d);
                 for (int r = 0; reads != 0; r++, reads >>= 1)
                     if (reads & 1)
                         readers[r]--;
@@ -1594,19 +1625,45 @@ static int foldCopies(Text *text, int start, int end)
         int reads[32], nReads = 0;
         bool srcChanged = false, ok = false;
         int k;
+        // With the two registers known to the decoded lines (always, but for
+        // a name like a16), the lines after are looked at decoded, and one
+        // is copied only where its text is needed: where it reads the copy,
+        // or names the source first.
+        const uint32_t tBit = irRegisterBit(t), srcBit = irRegisterBit(src);
+        const bool byBits = tBit != 0 && srcBit != 0;
         for (k = j + 1; k < end; k++)
         {
-            trimmedLine(*text->getChildAtPos(k), line, sizeof(line));
-            if (endsStraightLine(line) || isCallLine(line))
-                break;
-            // (decoded once for the two registers asked about)
+            const char *raw = *text->getChildAtPos(k);
+            IRLine scratch;
             IRLine decoded;
-            irDecode(line, &decoded);
-            RegRole role = regRole(decoded, line, t, true);
+            bool copied = false; // `line` holds this line
+            if (byBits)
+            {
+                const char *l = pastBlanks(raw);
+                decoded = decodedLine(raw, scratch);
+                // endsStraightLine(): nothing, a label, a branch, a jump, a return
+                if (decoded.kind == IR_EMPTY || decoded.kind == IR_LABEL || l[0] == 'b' || l[0] == 'j' ||
+                    strncmp(l, "retw", 4) == 0 || isCallLine(l))
+                    break;
+            }
+            else
+            {
+                trimmedLine(raw, line, sizeof(line));
+                copied = true;
+                if (endsStraightLine(line) || isCallLine(line))
+                    break;
+                irDecode(line, &decoded);
+            }
+            RegRole role = byBits ? (RegRole)irRole(decoded, tBit, true) : regRole(decoded, line, t, true);
             if (role == REG_READ)
             {
                 if (srcChanged || nReads == 32)
                     break;
+                if (!copied)
+                {
+                    trimmedLine(raw, line, sizeof(line));
+                    copied = true;
+                }
                 // As a first operand it is only safely a read for a store;
                 // anything else may write it (renaming would move the
                 // write to aS).
@@ -1626,6 +1683,11 @@ static int foldCopies(Text *text, int start, int end)
                 ok = true;
                 break;
             }
+            // (both tests want the source as the line's first operand)
+            if (byBits && (decoded.first & srcBit) == 0)
+                continue;
+            if (!copied)
+                trimmedLine(raw, line, sizeof(line));
             if (regRole(decoded, line, src, true) == REG_WRITTEN || lineWritesRegister(line, src))
                 srcChanged = true;
         }
@@ -3326,12 +3388,13 @@ static int tidyFunction(Text *text, int start, int end)
             changes++;
         }
     }
-    freeFlow(&f);
     if (changes > 0)
+    {
+        freeFlow(&f);
         return changes;
-
-    if (!buildFlow(text, start, end, &f))
-        return 0;
+    }
+    // (nothing changed: the flow built above is the text's still, as it was
+    // built, and serves the second look: no copy of it freed and made again)
     for (int i = 0; i + 1 < f.n; i++)
     {
         if (!opcodeIs(f.line[i], copyOpcodes))
