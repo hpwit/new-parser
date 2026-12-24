@@ -2292,12 +2292,36 @@ struct LineFlow
     int n;
 };
 
+// A flow's arrays are one block (at `line`): a function's flow is built
+// thousands of times in a compile, and each array of its own was four
+// allocations where one does.
+static bool allocFlow(LineFlow *f, int n)
+{
+    const size_t m = (size_t)(n > 0 ? n : 1);
+    const size_t bytes = m * (sizeof(char *) + sizeof(int) + 4 * sizeof(uint32_t) + sizeof(bool));
+    char *block = (char *)malloc(bytes);
+    f->n = n;
+    if (block == NULL)
+    {
+        f->line = NULL;
+        f->target = NULL;
+        f->falls = NULL;
+        f->use = NULL;
+        return false;
+    }
+    f->line = (const char **)block;
+    f->use = (uint32_t *)(block + m * sizeof(char *));
+    f->def = f->use + n;
+    f->liveIn = f->def + n;
+    f->liveOut = f->liveIn + n;
+    f->target = (int *)(f->use + 4 * m);
+    f->falls = (bool *)(f->target + m);
+    return true;
+}
+
 static void freeFlow(LineFlow *f)
 {
     free(f->line);
-    free(f->target);
-    free(f->falls);
-    free(f->use);
     f->line = NULL;
     f->target = NULL;
     f->falls = NULL;
@@ -2402,19 +2426,8 @@ static const char *branchTarget(const char *line)
 static bool buildFlowFresh(Text *text, int start, int end, LineFlow *f)
 {
     int n = end - start;
-    f->n = n;
-    f->line = (const char **)malloc(sizeof(char *) * (n > 0 ? n : 1));
-    f->target = (int *)malloc(sizeof(int) * (n > 0 ? n : 1));
-    f->falls = (bool *)malloc(sizeof(bool) * (n > 0 ? n : 1));
-    f->use = (uint32_t *)malloc(sizeof(uint32_t) * 4 * (n > 0 ? n : 1));
-    if (f->line == NULL || f->target == NULL || f->falls == NULL || f->use == NULL)
-    {
-        freeFlow(f);
+    if (!allocFlow(f, n))
         return false;
-    }
-    f->def = f->use + n;
-    f->liveIn = f->def + n;
-    f->liveOut = f->liveIn + n;
     for (int i = 0; i < n; i++)
     {
         const char *raw = *text->getChildAtPos(start + i);
@@ -2434,13 +2447,33 @@ static bool buildFlowFresh(Text *text, int start, int end, LineFlow *f)
             return false;
         }
     }
-    // the first line of each label name
+    // the first line of each label name: looked up in a list while they
+    // are few (most functions: no index to build and free each time), in
+    // an index of names beyond
+    const int fewLabels = 24;
+    int few[fewLabels], nfew = 0;
+    size_t fewLen[fewLabels];
+    bool indexed = false;
     NameIndex labels;
     for (int k = 0; k < n; k++)
     {
         const char *colon = strchr(f->line[k], ':');
-        if (colon != NULL)
-            labels.put(f->line[k], (size_t)(colon - f->line[k]), k, true);
+        if (colon == NULL)
+            continue;
+        if (!indexed && nfew < fewLabels)
+        {
+            few[nfew] = k;
+            fewLen[nfew++] = (size_t)(colon - f->line[k]);
+            continue;
+        }
+        if (!indexed)
+        {
+            // too many for the list: all of them into the index, in order
+            indexed = true;
+            for (int q = 0; q < nfew; q++)
+                labels.put(f->line[few[q]], fewLen[q], few[q], true);
+        }
+        labels.put(f->line[k], (size_t)(colon - f->line[k]), k, true);
     }
     for (int i = 0; i < n; i++)
     {
@@ -2449,7 +2482,17 @@ static bool buildFlowFresh(Text *text, int start, int end, LineFlow *f)
             continue;
         size_t len = strcspn(name, " ");
         if (memchr(name, ':', len) == NULL)
-            f->target[i] = labels.get(name, len);
+        {
+            if (indexed)
+                f->target[i] = labels.get(name, len);
+            else
+                for (int q = 0; q < nfew; q++)
+                    if (fewLen[q] == len && memcmp(f->line[few[q]], name, len) == 0)
+                    {
+                        f->target[i] = few[q];
+                        break;
+                    }
+        }
         else
             for (int k = 0; k < n && f->target[i] < 0; k++)
                 if (strncmp(f->line[k], name, len) == 0 && f->line[k][len] == ':')
@@ -2500,20 +2543,8 @@ static struct
 static bool copyFlow(const LineFlow *from, LineFlow *to)
 {
     int n = from->n;
-    int m = n > 0 ? n : 1;
-    to->n = n;
-    to->line = (const char **)malloc(sizeof(char *) * m);
-    to->target = (int *)malloc(sizeof(int) * m);
-    to->falls = (bool *)malloc(sizeof(bool) * m);
-    to->use = (uint32_t *)malloc(sizeof(uint32_t) * 4 * m);
-    if (to->line == NULL || to->target == NULL || to->falls == NULL || to->use == NULL)
-    {
-        freeFlow(to);
+    if (!allocFlow(to, n))
         return false;
-    }
-    to->def = to->use + n;
-    to->liveIn = to->def + n;
-    to->liveOut = to->liveIn + n;
     memcpy(to->line, from->line, sizeof(char *) * n);
     memcpy(to->target, from->target, sizeof(int) * n);
     memcpy(to->falls, from->falls, sizeof(bool) * n);

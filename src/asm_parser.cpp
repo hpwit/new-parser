@@ -561,32 +561,36 @@ static asm_line splitOpcodeOperande(char *s)
 // straddle.
 // Filled by parseASM() before assembling.
 static vect<char *> _loopHeads;
-static vect<uint32_t> _loopHeadHashes; // each one's hash, compared before its text
 
-static uint32_t loopHeadHash(const char *s)
-{
-    uint32_t h = 2166136261u;
-    for (; *s; s++)
-        h = (h ^ (uint8_t)*s) * 16777619u;
-    return h;
-}
-
-// A plain scan: an index of them would be alive while the assembler holds
-// the most memory, for a lookup that costs little (4 bytes a name let it
-// compare numbers, and a text only when they are the same).
+// No index of them: it would be alive while the assembler holds the most
+// memory. findLoopHeads() sorts the list once it is whole, and a name is
+// looked for by halves: no memory more, a few comparisons instead of one
+// with each name.
 static bool isLoopHead(const char *name)
 {
-    const uint32_t h = loopHeadHash(name);
-    for (int i = 0; i < _loopHeads.size(); i++)
-        if (_loopHeadHashes.get(i) == h && strcmp(_loopHeads.get(i), name) == 0)
+    int lo = 0, hi = _loopHeads.size() - 1;
+    while (lo <= hi)
+    {
+        const int mid = (lo + hi) / 2;
+        const int c = strcmp(_loopHeads.get(mid), name);
+        if (c == 0)
             return true;
+        if (c < 0)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
     return false;
 }
 
 static void addLoopHead(const char *name)
 {
     _loopHeads.push_back(strdup(name));
-    _loopHeadHashes.push_back(loopHeadHash(name));
+}
+
+static int compareLoopHeads(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
 // The label a branch or jump line goes to, or NULL: the last operand of
@@ -620,7 +624,6 @@ static void freeLoopHeads()
     for (int i = 0; i < _loopHeads.size(); i++)
         free(_loopHeads.get(i));
     _loopHeads.clear();
-    _loopHeadHashes.clear();
 }
 
 static void findLoopHeads(Text *t)
@@ -669,6 +672,9 @@ static void findLoopHeads(Text *t)
         if (last >= 0 && (unreachable || last > i))
             addLoopHead(name);
     }
+    // (in order, for isLoopHead())
+    if (_loopHeads.size() > 1)
+        qsort(_loopHeads.begin(), (size_t)_loopHeads.size(), sizeof(char *), compareLoopHeads);
 }
 
 // An ee.* line: the ESP32-S3's PIE (see asm_pie.h). Refused when built for
