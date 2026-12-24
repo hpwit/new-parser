@@ -2466,6 +2466,10 @@ void _visitprogramNode(NodeToken *nd)
             // given. _div[i] points into static, non-heap storage.
             content.addAfter(_div[i]);
         }
+        // (this script's: the next one gets it only if it divides too. It
+        // stayed set, and every script compiled after one that divided
+        // floats carried the 117 bytes of ___div, used or not.)
+        addfloatdivision = false;
     }
 }
 

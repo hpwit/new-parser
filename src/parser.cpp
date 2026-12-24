@@ -582,6 +582,7 @@ bool Parser::Match(tokenType tt, int index)
     return _tks->Match(tt, index);
 }
 
+extern bool addfloatdivision, addffloatdivision; // visitnode.cpp
 void (*parserPhaseHook)(const char *phase) = NULL;
 // the script being read, for the compile progress
 static Script *progressScript = NULL;
@@ -606,6 +607,11 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     // by the keyword in its own text -- not something a previous script
     // compiled in this process should be able to leave behind.
     safeMode = false;
+    // nor a script that divided floats and then failed to compile (the
+    // division routines are added at the end: see _visitprogramNode() and
+    // appendFfloatDivision(), which put these back when they get there)
+    addfloatdivision = false;
+    addffloatdivision = false;
 
     // `_handle_` -- the address of the executable running the script,
     // filled in by asm_execute.cpp's fillHandleWord() on every entry --

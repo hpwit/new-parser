@@ -1774,6 +1774,50 @@ static void runShaderTest()
     }
 }
 
+// A script that divides floats gets the ___div routine (117 bytes); the
+// script compiled after it does not, unless it divides too: the flag that
+// asks for it stayed set from one compile to the next.
+static void runDivisionRoutineTest()
+{
+    const char *name = "the float division routine is one script's, not the next one's";
+    const char *plain = "int main()\n{\n   int a = 6;\n   return a * 7;\n}\n";
+    const char *divides = "int main()\n{\n   float a = 6;\n   float b = a / 7;\n   return (int)(b);\n}\n";
+    const char *broken = "int main()\n{\n   float a = 6;\n   float b = a / 7;\n   return (int)(b)\n}\n";
+    bool ok = true;
+    uint32_t alone = 0, after = 0, afterBroken = 0, dividing = 0;
+    uint8_t *bin = parseScriptToBinary(plain, &alone);
+    ok = ok && bin != NULL;
+    free(bin);
+    bin = parseScriptToBinary(divides, &dividing);
+    ok = ok && bin != NULL;
+    free(bin);
+    bin = parseScriptToBinary(plain, &after);
+    ok = ok && bin != NULL;
+    free(bin);
+    // (one that divides and does not compile leaves nothing either)
+    bin = parseScriptToBinary(broken, &afterBroken);
+    free(bin);
+    bin = parseScriptToBinary(plain, &afterBroken);
+    ok = ok && bin != NULL;
+    free(bin);
+    if (!ok || after != alone || afterBroken != alone || dividing <= alone + 100)
+    {
+        printf("       alone %u bytes, after a script that divides %u, after one that divides and fails %u (the one that divides: %u)\n",
+               (unsigned)alone, (unsigned)after, (unsigned)afterBroken, (unsigned)dividing);
+        ok = false;
+    }
+    if (ok)
+    {
+        passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
 // vfill16/vcopy16/vadd16/vsub16/vmax16/vmin16 (vector_builtins.cpp): the
 // functions against a reference at every alignment and length (on the host
 // this is the plain path; the S3's PIE path is test/board_s3/VectorBuiltins),
@@ -5267,6 +5311,7 @@ int main()
     runDeepExpressionTest();
     runNamesAndStructLimitTest();
     runShaderTest();
+    runDivisionRoutineTest();
     runVectorBuiltinsTest();
     runSwitchErrorsTest();
     runFfloatConstantTest();

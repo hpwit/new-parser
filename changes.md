@@ -20,7 +20,8 @@ A review of the compiler for speed and memory, nothing else: every script compil
 - **Memory.** The peak of a compile, as the PSRAM-less budget test counts it (test/host `make run-large`): 260612 -> 208244 bytes of the 262144 allowed. A 128 KB script on a computer: 2.30 -> 1.73 MB, 519 000 -> 443 000 allocations.
   - The assembled lines (`parsedLines`) come in blocks of 64 as the text is assembled and freed, instead of one array reserved while all the text was still there: the two were whole in memory together, and that was the peak.
   - An assembled line is 20 bytes instead of 24 (32 on a computer): the function that works out a jump's offset is kept as its number in a list of nine, not as a pointer.
-- **Checked with:** test/host (110 tests, the scripts' suite, the large script's budget, AddressSanitizer, the -Os build), the 84 regression programs and 48 random ones under QEMU (test/fuzz), the vectorized programs on QEMU's ESP32-S3 (test/qemu_s3), and on the board through XtOs32.
+- **Found on the way, fixed:** a script that divides floats gets the `___div` routine (117 bytes of code) at its end; the flag that asks for it was never put back, so every script compiled after it in the same program (on a board: until its next restart) carried the routine too, used or not. A first compile is unchanged; a later one is now the same as a first. Test: "the float division routine is one script's, not the next one's" (a script that divides, and one that divides and fails to compile, before a plain one).
+- **Checked with:** test/host (111 tests, the scripts' suite, the large script's budget, AddressSanitizer, the -Os build), the 84 regression programs and 48 random ones under QEMU (test/fuzz), the vectorized programs on QEMU's ESP32-S3 (test/qemu_s3), and on the board through XtOs32.
 
 ### Fixed
 
