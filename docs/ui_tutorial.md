@@ -784,7 +784,10 @@ The pictures of this example are in [docs/ui/pictures](ui/pictures): copy them n
 |---|---|
 | `uiOnPress(widget, f)` | `f`, a `void f(int id)` of the script: called when a button is pressed, a checkbox ticked or unticked, a slider moved, or Enter typed in a text box |
 | `uiKey(widget, key)` | a key of the keyboard that presses the widget |
-| `char *uiInput(char *title, char *label, char *initial)` | a window with a line to type in, OK and Cancel; returns the text, empty when cancelled |
+| `int uiIcon(int x, int y, int w, int h, char *name)` | a button that shows an icon: `back`, `forward`, `up`, `down`, `home`, `close`, `menu`, `keyboard`, `reload`, `search`, `ok`, `plus`, `minus`; its function, key and colours as a button's |
+| `int uiPopup(int widget, char *options, int current)` | a list `"A|B|C"` that opens under a widget (a button's menu); the option chosen from 0, -1 when none; `current` is shown as the one in use |
+| `uiKeys(int on)` | 0: `uiUpdate()` leaves the keyboard to the application, which reads it itself |
+| `char *uiInput(char *title, char *label, char *initial)` | a window with a line to type in, OK and Cancel; returns the text, empty when cancelled; on a touched screen 480 pixels wide or more, with keys to tap |
 | `int uiMessage(char *title, char *text, char *buttons)` | a window over the application; `buttons` is `"OK"`, `"Yes\|No"`... (up to three); returns the number of the one pressed, from 0 |
 
 **Texts and values**, besides the properties above
@@ -804,6 +807,8 @@ The pictures of this example are in [docs/ui/pictures](ui/pictures): copy them n
 | `uiDraw(canvas, shape, x0, y0, x1, y1)` | a shape in the picture: 1 line, 2 rectangle, 3 ellipse, 4 filled rectangle, 5 filled ellipse |
 | `uiPreview(canvas, shape, x0, y0, x1, y1)` | the same shape shown over the picture, until the next `uiPreview()` or `uiDraw()` |
 | `uiCanvasClear(canvas, int colour)` | the whole picture one colour |
+| `int uiDrawText(canvas, int x, int y, char *text)` | a line of text in the picture from (x, y), in the pen's colour and at the pen's size (1: a character every 6 pixels, 8 high); the accented letters of Latin-1 (UTF-8) are drawn; returns the x after it |
+| `uiDrawPixels(canvas, int x, int y, uint16_t *pixels, int w, int h)` | a picture of w x h RGB565 pixels copied into the canvas's at (x, y), clipped to it |
 | `int uiCanvasSave(canvas, char *name)`, `int uiCanvasLoad(canvas, char *name)` | the picture to a file and back; 0, or -1 |
 | `int uiPointerX()`, `int uiPointerY()`, `int uiPointerDown()` | in a picture's function: where the finger is in it, and 1 while it is down, 0 when it lifts, -1 when the host cancels the touch (a host that never cancels gives 1 and 0 only) |
 

@@ -11,6 +11,7 @@
 #include "shader.h"
 #include "vector_builtins.h"
 #include <string>
+#include <array>
 #include <vector>
 #include <cstdio>
 #include <cstdlib>
@@ -5361,6 +5362,200 @@ static void runUiCancelledTouchTest()
     }
 }
 
+// uiDrawText() and uiDrawPixels() write in a canvas's picture; uiInput()
+// has keys to tap on a wide screen that is touched.
+namespace uitest
+{
+static std::vector<std::array<int, 3>> taps; // down, x, y: one for each look at the finger
+static size_t tapAt = 0;
+static int width480() { return 480; }
+static int height320() { return 320; }
+static int pointerPlayed(int *x, int *y)
+{
+    const std::array<int, 3> &t = taps[tapAt < taps.size() ? tapAt : taps.size() - 1];
+    tapAt++;
+    *x = t[1];
+    *y = t[2];
+    return t[0];
+}
+} // namespace uitest
+
+static void runUiCanvasTextTest()
+{
+    using namespace uitest;
+    static const ScriptUiPort port = {width, height, fill, NULL, NULL, NULL, present, pointer, key, wait, NULL, blit};
+    scriptSetUiPort(&port);
+    bool ok = true;
+    char why[160] = "";
+    keys.clear();
+    pointerDown = 0;
+    memset(screen, 0, sizeof(screen));
+    scriptUiBegin("", 0);
+    // (its picture starts 2 pixels inside the widget: at the screen's corner)
+    const int canvas = scriptUiCanvas(-2, -2, 64, 64);
+    scriptUiCanvasClear(canvas, 0xFFFFFF);
+    scriptUiPen(0xFF0000, 1);
+    // "e" with an acute accent (UTF-8), then "A": 6 pixels a character
+    const int after = scriptUiDrawText(canvas, 0, 0, "\xC3\xA9" "A");
+    static const uint16_t block[4] = {0x001F, 0x001F, 0x001F, 0x001F};
+    scriptUiDrawPixels(canvas, 20, 20, block, 2, 2);
+    scriptUiDrawPixels(canvas, -1, 30, block, 2, 2); // its left column falls outside
+    scriptUiUpdate();
+    const uint16_t red = 0xF800, white = 0xFFFF, blue = 0x001F;
+    auto at = [&](int x, int y) { return screen[y * 64 + x]; };
+    if (after != 12)
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "two characters end at x = %d, not 12", after);
+    }
+    // the accent: (3, 0) and (2, 1); the letter starts under it
+    if (ok && (at(3, 0) != red || at(2, 1) != red || at(0, 0) != white || at(4, 1) != white))
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "the acute accent: %04x %04x %04x %04x", at(3, 0), at(2, 1), at(0, 0), at(4, 1));
+    }
+    // the e has dots in its rows 2 to 6, the A in its first row
+    int eDots = 0, aTop = 0;
+    for (int y = 2; y < 7; y++)
+        for (int x = 0; x < 5; x++)
+            eDots += at(x, y) == red;
+    for (int x = 6; x < 11; x++)
+        aTop += at(x, 0) == red;
+    if (ok && (eDots < 8 || aTop < 1))
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "the letters: %d dots of e, %d of A's top row", eDots, aTop);
+    }
+    if (ok && (at(20, 20) != blue || at(21, 21) != blue || at(22, 20) != white || at(0, 30) != blue ||
+               at(1, 30) != white))
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "the pixels: %04x %04x %04x %04x %04x", at(20, 20), at(21, 21), at(22, 20), at(0, 30),
+                 at(1, 30));
+    }
+    scriptUiRelease();
+
+    // the keys of uiInput(): h, Shift then i, OK
+    static const ScriptUiPort wide = {width480, height320, fill, NULL, NULL, NULL, present, pointerPlayed, key, wait};
+    scriptSetUiPort(&wide);
+    scriptUiBegin("", 0);
+    taps = {{0, 0, 0}, {1, 262, 179}, {0, 262, 179}, {1, 64, 239}, {0, 64, 239}, {1, 350, 149},
+            {0, 350, 149}, {1, 187, 286}, {0, 187, 286}};
+    tapAt = 0;
+    const char *typed = scriptUiInput("Title", "Label:", "");
+    if (ok && strcmp(typed, "hI") != 0)
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "the keys h, Shift, i then OK gave \"%s\"", typed);
+    }
+    // a keyboard still types, 200 characters and more
+    taps = {{0, 0, 0}};
+    tapAt = 0;
+    for (int i = 0; i < 200; i++)
+        keys.push_back('a' + i % 26);
+    keys.push_back(SCRIPT_UI_KEY_ENTER);
+    typed = scriptUiInput("Title", "Label:", "");
+    if (ok && strlen(typed) != 200)
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "200 characters typed gave %d", (int)strlen(typed));
+    }
+    keys.clear();
+    scriptUiRelease();
+    scriptSetUiPort(NULL);
+    if (ok)
+    {
+        passed++;
+        printf("[PASS] ui: text and pixels in a canvas; uiInput()'s keys to tap\n");
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] ui: canvas text, pixels, uiInput() keys: %s\n", why);
+    }
+}
+
+// uiIcon() is a button that shows an icon; uiPopup() opens a list under a widget.
+namespace uitest
+{
+static int iconDots = 0; // the fills inside (100..128, 50..72), other than the button's own
+static void fillCounted(int x, int y, int w, int h, uint32_t rgb)
+{
+    if (x >= 104 && x + w <= 124 && y >= 54 && y + h <= 68 && w < 16 && h < 4 && rgb == 0x000000)
+        iconDots++;
+}
+} // namespace uitest
+
+static void runUiIconPopupTest()
+{
+    using namespace uitest;
+    static const ScriptUiPort port = {width, height, fillCounted, NULL, NULL, NULL, present, pointer, key, wait};
+    scriptSetUiPort(&port);
+    bool ok = true;
+    char why[160] = "";
+    keys.clear();
+    pointerDown = 0;
+    scriptUiBegin("", 0);
+    const int home = scriptUiIcon(100, 50, 28, 22, "home");
+    scriptUiKey(home, 'h');
+    iconDots = 0;
+    scriptUiUpdate();
+    if (iconDots < 8)
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "the icon's dots: %d rectangles drawn", iconDots);
+    }
+    // a button: a touch lifted on it presses it, and so does its key
+    pointerX = 110;
+    pointerY = 60;
+    pointerDown = 1;
+    scriptUiUpdate();
+    pointerDown = 0;
+    int pressed = scriptUiUpdate();
+    keys.push_back('h');
+    const int byKey = scriptUiUpdate();
+    if (ok && (pressed != home || byKey != home))
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "the icon pressed: by touch %d, by its key %d (it is %d)", pressed, byKey, home);
+    }
+    // uiKeys(0): the key stays for the application to read
+    scriptUiKeys(0);
+    keys.push_back('h');
+    const int left = scriptUiUpdate();
+    if (ok && (left != -1 || keys.size() != 1))
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "uiKeys(0): pressed %d, %d keys left (-1 and 1 expected)", left, (int)keys.size());
+    }
+    keys.clear();
+    scriptUiKeys(1);
+    // its list: Down then Enter from the option in use, then Escape
+    pointerX = pointerY = 0;
+    keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_ENTER};
+    const int chosen = scriptUiPopup(home, "Small|Normal|Large", 1);
+    keys = {SCRIPT_UI_KEY_ESCAPE};
+    const int none = scriptUiPopup(home, "Small|Normal|Large", 1);
+    if (ok && (chosen != 2 || none != -1))
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "uiPopup(): Down, Enter gave %d (2 expected); Escape gave %d (-1 expected)", chosen, none);
+    }
+    keys.clear();
+    scriptUiRelease();
+    scriptSetUiPort(NULL);
+    if (ok)
+    {
+        passed++;
+        printf("[PASS] ui: uiIcon() is a button with an icon; uiPopup() opens its list\n");
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] ui: uiIcon(), uiPopup(): %s\n", why);
+    }
+}
+
 int main()
 {
     registerBallEffectBindings();
@@ -5924,6 +6119,8 @@ int main()
     runUiTest();      // and the ui functions
     runUiWidgetsTest();
     runUiCancelledTouchTest();
+    runUiCanvasTextTest();
+    runUiIconPopupTest();
     printf("\n%d passed, %d failed, %d known-crash (of %d)\n", passed, failed, knownCrashes, passed + failed + knownCrashes);
     return failed ? 1 : 0;
 }

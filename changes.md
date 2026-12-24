@@ -4,6 +4,17 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### Applications: icons, a button's menu, text and pictures in a canvas, keys to tap in `uiInput()`
+
+- **`uiIcon(x, y, w, h, "home")`** is a button that shows an icon in place of a text. Thirteen come with the toolkit (`src/script_ui_icons.h`, 16 x 12 dots each): `back`, `forward`, `up`, `down`, `home`, `close`, `menu`, `keyboard`, `reload`, `search`, `ok`, `plus`, `minus`. Each dot is a pixel, two on a large button; the icon is greyed with its button, and follows its colours in the three looks. In all the rest it is a button: `uiOnPress()`, `uiKey()`, and `icon.text = "close";` shows another icon.
+- **`uiPopup(widget, "Small|Normal|Large", current)`** opens a list under a widget, which makes a menu of any button or icon: it returns the option chosen (from 0), or -1 when the list is closed without a choice; `current` is shown as the one in use.
+- **`uiKeys(0)`** leaves the keyboard to the application: `uiUpdate()` no longer reads it, so a script that scrolls with the arrows or takes what is typed itself reads every key. Windows and lists that are open still read it.
+
+- **`uiDrawText(canvas, x, y, text)`** writes a line of text in a canvas's picture, in the pen's colour and at the pen's size (1: the 5x7 font as it is, a character every 6 pixels). The text is UTF-8: the accented letters of Latin-1 are drawn, small ones with their accent above them (or the cedilla below), capitals bare. It returns the x after the text. An application can now show a page of text of its own, as many lines as fit, coloured word by word.
+- **`uiDrawPixels(canvas, x, y, pixels, w, h)`** copies a picture of RGB565 pixels (what a host's picture loader gives) into the canvas's, clipped to it.
+- **`uiInput()` has keys to tap** on a screen that is touched and 480 pixels wide or more: four rows of ten (digits, letters, `-` `.` `/` `:`), then Shift (one capital, or a sign: `!@#$%^&*()`, `_`, `,`, `?`, `;`), `=`, `&`, Space and Del. A board without a keyboard can answer it. The text it returns may be 255 characters long (it was 95), and only the field is drawn again when the caret blinks.
+- **A widget whose key is Enter** (`uiKey(widget, 10)`) is pressed by either code of that key (10 or 13).
+
 ### Applications: corrections from SolarOS's LiveScript
 
 From the patch SolarOS's LiveScript 0.12.0 applied to the compiler (its maintainer's, `patches/compiler/01-widget-runtime-corrections.patch`), now here so that every host has them:

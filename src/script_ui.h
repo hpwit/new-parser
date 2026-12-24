@@ -64,6 +64,13 @@
 // A menu opens at a touch or, with the frame on it, Enter; the arrows
 // choose a line and go from menu to menu, Escape closes it.
 //
+// uiIcon(x, y, w, h, "home") is a button that shows an icon in place of a
+// text: back, forward, up, down, home, close, menu, keyboard, reload,
+// search, ok, plus, minus. uiPopup(widget, "Small|Normal|Large", current)
+// opens a list under a widget, a button's menu: the number of the option
+// chosen, -1 when none is. uiKeys(0) leaves the keyboard to the
+// application: uiUpdate() no longer reads it.
+//
 // uiDropdown(x, y, w, h, "Pen|Line|Rectangle") is a list that opens to
 // choose one of its options (up to 12): its value is the number of the one
 // chosen, from 0, uiText() that option; its function is called when
@@ -76,6 +83,10 @@
 // while it is being placed. Its function is called while a finger moves on
 // it, lifts or is cancelled: uiPointerX(), uiPointerY(), uiPointerDown().
 // uiPointerDown() gives 1 while down, 0 on release, -1 on cancellation.
+// uiDrawText(canvas, x, y, "text") writes a line of text in the picture
+// (the pen's colour; its size is the text's, 1: a character every 6 pixels;
+// UTF-8, the accented letters of Latin-1 are drawn), uiDrawPixels(canvas,
+// x, y, pixels, w, h) copies RGB565 pixels into it.
 // uiCanvasClear(), uiCanvasSave(canvas, "name") and uiCanvasLoad() (0, or
 // -1). uiInput("Save", "File name:", "drawing") asks for a line of text.
 //
@@ -256,6 +267,9 @@ void scriptUiBegin(const char *title, uint32_t handle);
 // of its images and canvases given back (the next uiBegin() does it too).
 void scriptUiRelease();
 int scriptUiButton(int x, int y, int w, int h, const char *text);
+int scriptUiIcon(int x, int y, int w, int h, const char *name);
+int scriptUiPopup(int id, const char *options, int current);
+void scriptUiKeys(int on);
 int scriptUiLabel(int x, int y, int w, int h, const char *text);
 int scriptUiCheckbox(int x, int y, int w, int h, const char *text);
 int scriptUiSlider(int x, int y, int w, int h, int min, int max);
@@ -278,6 +292,8 @@ void scriptUiPen(int color, int size);
 void scriptUiDraw(int id, int shape, int x0, int y0, int x1, int y1);
 void scriptUiPreview(int id, int shape, int x0, int y0, int x1, int y1);
 void scriptUiCanvasClear(int id, int color);
+int scriptUiDrawText(int id, int x, int y, const char *text);
+void scriptUiDrawPixels(int id, int x, int y, const uint16_t *pixels, int w, int h);
 int scriptUiCanvasSave(int id, const char *name);
 int scriptUiCanvasLoad(int id, const char *name);
 int scriptUiPointerX();

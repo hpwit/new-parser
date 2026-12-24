@@ -7,6 +7,7 @@
 #include "binding.h"
 #include "runtime_functions.h"
 #include "script_ui_font.h"
+#include "script_ui_icons.h"
 #include "script_ui_font_console.h"
 #include <math.h>
 #include <stdio.h>
@@ -52,6 +53,7 @@ struct Widget
     int8_t valign = SCRIPT_UI_VALIGN_AUTO;
     char text[SCRIPT_UI_TEXT] = "";
     const globalcall *function = NULL;
+    bool icon = false; // a button that shows the icon its text names (uiIcon())
 };
 
 // The look, the one of a classic Windows application: a grey window, a navy
@@ -181,6 +183,8 @@ static bool big(int W) { return W >= 400 && !compact(); }
 // a look's colour scheme (the compact look shares the classic one's)
 static int schemeOf(int theme) { return theme == SCRIPT_UI_THEME_CONSOLE ? 1 : 0; }
 
+
+static bool appKeys = false; // uiKeys(0): the application reads the keyboard
 
 static bool ready(const char *what)
 {
@@ -576,6 +580,35 @@ static void drawButtonFace(int x, int y, int w, int h, const char *text, bool pr
                   text, ink, size, enabled);
     if (focused && w > 12 && h > 12)
         dotted(x + 4, y + 4, w - 8, h - 8, face == colFace ? colDark : readableOn(face));
+}
+
+// The icon `name` in the middle of w x h at (x, y): each dot a pixel, two on
+// a button large enough. A name that is no icon's: a question mark.
+static void drawIcon(int x, int y, int w, int h, const char *name, uint32_t rgb, int push)
+{
+    const ScriptUiIcon *icon = NULL;
+    for (int i = 0; i < scriptUiIconCount && icon == NULL; i++)
+        if (strcmp(scriptUiIcons[i].name, name) == 0)
+            icon = &scriptUiIcons[i];
+    if (icon == NULL)
+    {
+        const int size = h >= 40 ? 2 : 1;
+        drawText(x + (w - 6 * size) / 2 + push, y + (h - 8 * size) / 2 + push, "?", rgb, size);
+        return;
+    }
+    const int scale = w >= 44 && h >= 36 ? 2 : 1;
+    const int left = x + (w - 16 * scale) / 2 + push, top = y + (h - 12 * scale) / 2 + push;
+    for (int row = 0; row < 12; row++)
+        for (int col = 0; col < 16; col++)
+        {
+            if ((icon->rows[row] & (0x8000 >> col)) == 0)
+                continue;
+            int end = col;
+            while (end + 1 < 16 && (icon->rows[row] & (0x8000 >> (end + 1))) != 0)
+                end++;
+            g_ui->fill(left + col * scale, top + row * scale, (end - col + 1) * scale, scale, rgb);
+            col = end;
+        }
 }
 
 // ---- the options of a dropdown list: its text, "Pen|Line|Rectangle" ----
@@ -1187,8 +1220,10 @@ static void drawConsoleWidget(int i, bool pressed)
     {
     case uiButtonKind:
         g_ui->fill(w->x, w->y, w->w, w->h, 0x000000);
-        consoleButton(w->x, w->y, w->w, w->h, w->text, pressed, focused, w->enabled,
+        consoleButton(w->x, w->y, w->w, w->h, w->icon ? "" : w->text, pressed, focused, w->enabled,
                       back >= 0 ? (uint32_t)back : conPeach, ink, w->align, 3, w->valign);
+        if (w->icon)
+            drawIcon(w->x, w->y, w->w, w->h, w->text, w->enabled ? 0x000000 : 0x404040, 0);
         break;
     case uiSideKind:
     {
@@ -1397,10 +1432,17 @@ static void drawWidget(int i, bool pressed)
     {
     case uiButtonKind:
     case uiSideKind:
-        drawButtonFace(w->x, w->y, w->w, w->h, w->text, pressed, focused, w->enabled,
-                       w->backColor >= 0 ? (uint32_t)w->backColor : colFace,
+    {
+        const uint32_t face = w->backColor >= 0 ? (uint32_t)w->backColor : colFace;
+        drawButtonFace(w->x, w->y, w->w, w->h, w->icon ? "" : w->text, pressed, focused, w->enabled, face,
                        w->textColor, w->borderColor);
+        if (w->icon)
+            drawIcon(w->x, w->y, w->w, w->h, w->text,
+                     !w->enabled ? colDim : w->textColor >= 0 ? (uint32_t)w->textColor
+                                                           : face == colFace ? colText : readableOn(face),
+                     pressed ? 1 : 0);
         break;
+    }
     case uiLabelKind:
     {
         // a label is written on the window; with a colour of its own or
@@ -2209,8 +2251,10 @@ static int handleKey(int key)
         if (key == SCRIPT_UI_KEY_LEFT || key == SCRIPT_UI_KEY_RIGHT)
             return -1;
     }
+    // (Enter comes as 10 or as 13: a widget whose key it is takes both)
+    const int asked = key == 13 ? SCRIPT_UI_KEY_ENTER : key;
     for (int i = 0; i < ui.count; i++)
-        if (ui.widgets[i].key == key && (focusable(&ui.widgets[i]) ||
+        if (ui.widgets[i].key == asked && (focusable(&ui.widgets[i]) ||
                                          (ui.widgets[i].kind == uiMenuItemKind && ui.widgets[i].enabled)))
         {
             pressByKey(i);
@@ -2419,6 +2463,7 @@ void scriptUiRelease()
 
 void scriptUiBegin(const char *title, uint32_t handle)
 {
+    appKeys = false;
     if (g_ui == NULL)
     {
         printf("uiBegin: no screen for applications on this platform\r\n");
@@ -2488,6 +2533,48 @@ static int addWidget(const char *what, UiKind kind, int x, int y, int w, int h, 
 int scriptUiButton(int x, int y, int w, int h, const char *text)
 {
     return addWidget("uiButton", uiButtonKind, x, y, w, h, text);
+}
+
+// A button that shows an icon: back, forward, up, down, home, close, menu,
+// keyboard, reload, search, ok, plus, minus (script_ui_icons.h). A button
+// in all the rest: its function, its key, its colours; icon.text = "close";
+// shows another one.
+int scriptUiIcon(int x, int y, int w, int h, const char *name)
+{
+    const int id = addWidget("uiIcon", uiButtonKind, x, y, w, h, name);
+    if (id >= 0)
+        ui.widgets[id].icon = true;
+    return id;
+}
+
+// A list that opens under a widget (a button's menu): the options of
+// "Small|Normal|Large" (12 at most), `current` shown as the one in use (-1:
+// none). The number of the one chosen, from 0; -1 when it is closed without
+// a choice (Escape, a touch elsewhere).
+int scriptUiPopup(int id, const char *options, int current)
+{
+    if (!ready("uiPopup"))
+        return -1;
+    Widget *w = widgetOf(id);
+    if (w == NULL || options == NULL)
+        return -1;
+    static char labels[12][SCRIPT_UI_TEXT];
+    bool enabled[12];
+    int count = optionCount(options);
+    if (count > 12)
+        count = 12;
+    for (int n = 0; n < count; n++)
+    {
+        optionAt(options, n, labels[n], sizeof(labels[n]));
+        enabled[n] = true;
+    }
+    const int chosen = popupList(w->x, w->y, w->w, w->h, labels, enabled, count, current, false);
+    ui.wasDown = false;
+    ui.captured = -1;
+    // the window as it was, at once: another list may open right after
+    drawWindow();
+    drawDirty();
+    return chosen >= 0 ? chosen : -1;
 }
 
 int scriptUiLabel(int x, int y, int w, int h, const char *text)
@@ -2834,6 +2921,182 @@ void scriptUiCanvasClear(int id, int color)
     put(&picture, 0, 0, c->w, c->h, to565((uint32_t)color));
 }
 
+// ---- text and pixels in a picture ----
+
+// The 5x7 font's letters with an accent (Latin-1, 160 to 255): the letter
+// each is drawn with, and its mark: 0 none, 1 grave, 2 acute, 3 circumflex,
+// 4 tilde, 5 diaeresis, 6 ring, 7 cedilla. A small letter has two free rows
+// above it for the mark; a capital has none and is drawn bare.
+static const char latinBase[97] = " !cLoY|S\"ca<--R-"
+                                  "o+23'uP.,1o>///?"
+                                  "AAAAAAACEEEEIIII"
+                                  "DNOOOOOxOUUUUYPB"
+                                  "aaaaaaaceeeeiiii"
+                                  "dnooooo/ouuuuypy";
+static const char latinMark[97] = "0000000000000000"
+                                  "0000000000000000"
+                                  "0000000700000000"
+                                  "0000000000000000"
+                                  "1234560712351235"
+                                  "0412345001235205";
+
+// the five columns of a character (0 to 255, Latin-1), a bit a row from the top
+static void glyphColumns(int code, uint8_t cols[5])
+{
+    int base = code >= 32 && code < 127 ? code : '?';
+    int mark = 0;
+    if (code >= 160 && code <= 255)
+    {
+        base = latinBase[code - 160];
+        mark = latinMark[code - 160] - '0';
+    }
+    for (int i = 0; i < 5; i++)
+        cols[i] = scriptUiFont[(base - 32) * 5 + i];
+    if (code == 176 || code == 186) // the degree sign: a small ring at the top
+    {
+        static const uint8_t ring[5] = {0x00, 0x02, 0x05, 0x02, 0x00};
+        memcpy(cols, ring, 5);
+        return;
+    }
+    if (code == 183) // the middle dot
+    {
+        static const uint8_t dotGlyph[5] = {0x00, 0x00, 0x08, 0x00, 0x00};
+        memcpy(cols, dotGlyph, 5);
+        return;
+    }
+    if (mark == 7)
+    {
+        cols[2] |= 0x80; // under the letter
+        return;
+    }
+    if (mark == 0 || base < 'a' || base > 'z')
+        return;
+    if (base == 'i')
+        for (int i = 0; i < 5; i++)
+            cols[i] &= (uint8_t)~0x03; // without its dot
+    // (column, row) of each dot of the mark, rows 0 and 1
+    static const uint8_t marks[6][5] = {
+        {0x10, 0x21, 0xFF, 0xFF, 0xFF},       // grave
+        {0x30, 0x21, 0xFF, 0xFF, 0xFF},       // acute
+        {0x20, 0x11, 0x31, 0xFF, 0xFF},       // circumflex
+        {0x11, 0x20, 0x31, 0x40, 0xFF},       // tilde
+        {0x10, 0x30, 0xFF, 0xFF, 0xFF},       // diaeresis
+        {0x20, 0x30, 0x21, 0x31, 0xFF},       // ring
+    };
+    for (int k = 0; k < 5 && marks[mark - 1][k] != 0xFF; k++)
+        cols[marks[mark - 1][k] >> 4] |= (uint8_t)(1 << (marks[mark - 1][k] & 15));
+}
+
+// A line of text in the picture, its top left corner at (x, y), in the
+// pen's colour; the pen's size is the text's (1: the 5x7 font as it is, a
+// character every 6 pixels, 8 high). UTF-8: the letters with an accent of
+// Latin-1 are drawn (small ones with their mark), any other character
+// as ?. Where the text ends: the x of what would follow it.
+int scriptUiDrawText(int id, int x, int y, const char *text)
+{
+    Canvas *c = canvasFor(id);
+    if (c == NULL || text == NULL)
+        return x;
+    if (c->preview)
+    {
+        c->preview = false;
+        c->previewChanged = true;
+    }
+    const Target picture = {c, false, 0, 0};
+    const int size = ui.penSize > 8 ? 8 : ui.penSize;
+    for (const uint8_t *s = (const uint8_t *)text; *s != 0; x += 6 * size)
+    {
+        int code = *s++;
+        if (code >= 0xC0)
+        {
+            // a character of several bytes: Latin-1's are two (C2, C3)
+            int value = code;
+            int more = code >= 0xF0 ? 3 : code >= 0xE0 ? 2 : 1;
+            bool whole = true;
+            for (int k = 0; k < more; k++)
+            {
+                if ((*s & 0xC0) != 0x80)
+                {
+                    whole = false;
+                    break;
+                }
+                value = k == 0 ? ((code & (more == 1 ? 0x1F : more == 2 ? 0x0F : 0x07)) << 6) | (*s & 0x3F)
+                               : (value << 6) | (*s & 0x3F);
+                s++;
+            }
+            // (a byte that starts no such character: Latin-1's own)
+            code = !whole ? code : value <= 255 ? value : '?';
+        }
+        if (x + 6 * size <= 0 || x >= c->w || code == ' ')
+            continue;
+        uint8_t cols[5];
+        glyphColumns(code, cols);
+        for (int col = 0; col < 5; col++)
+            for (int row = 0; row < 8; row++)
+            {
+                if ((cols[col] & (1 << row)) == 0)
+                    continue;
+                int end = row;
+                while (end + 1 < 8 && (cols[col] & (1 << (end + 1))) != 0)
+                    end++;
+                put(&picture, x + col * size, y + row * size, size, (end - row + 1) * size, ui.pen);
+                row = end;
+            }
+    }
+    return x;
+}
+
+// A picture of w x h pixels (RGB565, rows one after the other: what
+// loadPicture() gives) copied into the canvas's, its top left corner at
+// (x, y); what falls outside is left out.
+void scriptUiDrawPixels(int id, int x, int y, const uint16_t *pixels, int w, int h)
+{
+    Canvas *c = canvasFor(id);
+    if (c == NULL || pixels == NULL || w <= 0 || h <= 0)
+        return;
+    if (c->preview)
+    {
+        c->preview = false;
+        c->previewChanged = true;
+    }
+    int fromX = 0, fromY = 0, cw = w, ch = h;
+    if (x < 0)
+    {
+        fromX = -x;
+        cw += x;
+        x = 0;
+    }
+    if (y < 0)
+    {
+        fromY = -y;
+        ch += y;
+        y = 0;
+    }
+    if (x + cw > c->w)
+        cw = c->w - x;
+    if (y + ch > c->h)
+        ch = c->h - y;
+    if (cw <= 0 || ch <= 0)
+        return;
+    for (int j = 0; j < ch; j++)
+        memcpy(c->pixels + (size_t)(y + j) * c->w + x, pixels + (size_t)(fromY + j) * w + fromX,
+               (size_t)cw * sizeof(uint16_t));
+    if (c->x1 < c->x0)
+    {
+        c->x0 = x;
+        c->y0 = y;
+        c->x1 = x + cw - 1;
+        c->y1 = y + ch - 1;
+    }
+    else
+    {
+        c->x0 = x < c->x0 ? x : c->x0;
+        c->y0 = y < c->y0 ? y : c->y0;
+        c->x1 = x + cw - 1 > c->x1 ? x + cw - 1 : c->x1;
+        c->y1 = y + ch - 1 > c->y1 ? y + ch - 1 : c->y1;
+    }
+}
+
 // where the finger is in the picture whose function is called, and
 // whether it is still down (0: it was just lifted)
 int scriptUiPointerX() { return ui.pointerX; }
@@ -2955,10 +3218,20 @@ int scriptUiCanvasLoad(int id, const char *given)
 //
 // A window over the application with a text, a field to type in and the
 // buttons OK and Cancel: Enter is OK, Escape Cancel. What was typed, or ""
-// when cancelled.
+// when cancelled. On a screen that is touched and 480 pixels wide or more,
+// the window has keys to tap under the field (letters, digits, the signs
+// of an address, Shift for one capital or sign, Space, Del), so that a
+// board without a keyboard can answer.
+static const char *const inputRows[2][4] = {
+    {"1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm./:"},
+    {"!@#$%^&*()", "QWERTYUIOP", "ASDFGHJKL_", "ZXCVBNM,?;"},
+};
+// the fifth row: Shift, two signs, Space, Del; how many keys' widths each takes
+static const int inputWide[5] = {2, 1, 1, 4, 2};
+
 const char *scriptUiInput(const char *title, const char *label, const char *initial)
 {
-    static char typed[SCRIPT_UI_TEXT];
+    static char typed[256];
     typed[0] = 0;
     if (!ready("uiInput"))
         return typed;
@@ -2972,59 +3245,135 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
     const int buttonW = console() ? (W >= 640 ? 80 : 56) : big(W) ? 96 : 64;
     const int buttonH = console() ? (W >= 640 ? 30 : 22) : big(W) ? 36 : compact() ? 20 : 26, gap = 10;
     const int titleH = textHeight(size) + 8, fieldH = textHeight(size) + 12;
+    // the keys to tap: ten a row, five rows
+    const bool keys = g_ui->pointer != NULL && W >= 480 && H >= 300;
+    int keyH = keys ? (compact() ? 26 : 34) : 0;
     int boxW = W >= 400 ? (compact() ? 280 : 360) : W - 8;
+    if (keys)
+        boxW = W >= 640 ? (compact() ? 440 : 560) : W - 8;
     if (boxW > W - 8)
         boxW = W - 8;
-    const int boxH = 4 + titleH + 12 + textHeight(size) + 8 + fieldH + 14 + buttonH + 14;
+    const int plainH = 4 + titleH + 12 + textHeight(size) + 8 + fieldH + 14 + buttonH + 14;
+    if (keys && plainH + 5 * keyH + 10 > H)
+        keyH = (H - plainH - 10) / 5;
+    const int keysH = keys ? 5 * keyH + 10 : 0;
+    const int boxH = plainH + keysH;
     const int bx = (W - boxW) / 2, by = (H - boxH) / 2 > 0 ? (H - boxH) / 2 : 0;
     const int fieldY = by + 4 + titleH + 12 + textHeight(size) + 8;
-    const int buttonsY = fieldY + fieldH + 14;
+    const int keysY = fieldY + fieldH + 10;
+    const int buttonsY = fieldY + fieldH + 14 + keysH;
     const int buttonsX = bx + (boxW - (2 * buttonW + gap)) / 2;
+    const int keyW = (boxW - 32) / 10, keysX = bx + (boxW - 10 * keyW) / 2;
     static const char *const labels[2] = {"OK", "Cancel"};
+    const int in = console() ? 30 : 16; // the console's bracket on the left
+
+    // the key at (x, y): 0 to 39 a character's, 40 to 44 the fifth row's; -1 none
+    auto keyAt = [&](int x, int y) -> int
+    {
+        if (!keys || x < keysX || x >= keysX + 10 * keyW || y < keysY || y >= keysY + 5 * keyH)
+            return -1;
+        const int row = (y - keysY) / keyH, col = (x - keysX) / keyW;
+        if (row < 4)
+            return row * 10 + col;
+        int at = 0;
+        for (int k = 0; k < 5; k++)
+        {
+            at += inputWide[k];
+            if (col < at)
+                return 40 + k;
+        }
+        return -1;
+    };
+    bool shift = false;
+    int keyDown = -1;
+    auto drawKey = [&](int k)
+    {
+        char name[8];
+        int x = keysX, w = keyW;
+        const int y = keysY + (k < 40 ? k / 10 : 4) * keyH;
+        if (k < 40)
+        {
+            x += (k % 10) * keyW;
+            name[0] = inputRows[shift ? 1 : 0][k / 10][k % 10];
+            name[1] = 0;
+        }
+        else
+        {
+            for (int n = 0; n < k - 40; n++)
+                x += inputWide[n] * keyW;
+            w = inputWide[k - 40] * keyW;
+            static const char *const wide[2][5] = {{"Shift", "=", "&", "Space", "Del"}, {"Shift", "+", "'", "Space", "Del"}};
+            snprintf(name, sizeof(name), "%s", wide[shift ? 1 : 0][k - 40]);
+        }
+        dialogButton(x + 1, y + 1, w - 2, keyH - 2, name, keyDown == k || (k == 40 && shift), false, 1);
+    };
+    auto drawField = [&](bool caret)
+    {
+        const uint32_t typedColor = console() ? conOrange : colText;
+        consoleTyped = true; // as typed
+        const char *shown = typed;
+        while (*shown != 0 && textWidth(shown, size) > boxW - in - 16 - 12 - 4 * size)
+            shown++;
+        if (console())
+        {
+            // as a text box: an orange line under it, two upright bars
+            const int fx = bx + in, fw = boxW - in - 16;
+            g_ui->fill(fx, fieldY, fw, fieldH, 0x000000);
+            roundRect(fx, fieldY, 4, fieldH, 2, conOrange);
+            roundRect(fx + fw - 4, fieldY, 4, fieldH, 2, conOrange);
+            g_ui->fill(fx, fieldY + fieldH - 3, fw, 3, conOrange);
+            drawText(fx + 10, fieldY + 4, shown, typedColor, size);
+            if (caret)
+                g_ui->fill(fx + 10 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 4, 3 * size,
+                           textHeight(size) - textDrop(size), typedColor);
+        }
+        else
+        {
+            g_ui->fill(bx + 16, fieldY, boxW - 32, fieldH, colField);
+            bevel(bx + 16, fieldY, boxW - 32, fieldH, colField, false);
+            drawText(bx + 22, fieldY + 6, shown, typedColor, size);
+            if (caret)
+                g_ui->fill(bx + 22 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 5, 2,
+                           textHeight(size), typedColor);
+        }
+        consoleTyped = false;
+    };
+    auto type = [&](int key)
+    {
+        const size_t len = strlen(typed);
+        if (key >= 32 && key < 127 && len + 1 < sizeof(typed))
+        {
+            typed[len] = (char)key;
+            typed[len + 1] = 0;
+        }
+        else if ((key == 8 || key == 127) && len > 0)
+            typed[len - 1] = 0;
+    };
 
     int result = -1, captured = -1, down = -1, ticks = 0;
-    bool wasDown = true, redraw = true;
+    bool wasDown = true, redraw = true, fieldChanged = false;
     while (result < 0)
     {
-        if (redraw || ticks % 40 == 0)
+        if (redraw)
         {
             dialogFrame(bx, by, boxW, boxH, titleH, title, size);
-            const int in = console() ? 30 : 16; // the console's bracket on the left
             dialogText(bx + in, by + 4 + titleH + 12, label, size);
-            const uint32_t typedColor = console() ? conOrange : colText;
-            consoleTyped = true; // as typed
-            const char *shown = typed;
-            while (*shown != 0 && textWidth(shown, size) > boxW - in - 16 - 12 - 4 * size)
-                shown++;
-            if (console())
-            {
-                // as a text box: an orange line under it, two upright bars
-                const int fx = bx + in, fw = boxW - in - 16;
-                g_ui->fill(fx, fieldY, fw, fieldH, 0x000000);
-                roundRect(fx, fieldY, 4, fieldH, 2, conOrange);
-                roundRect(fx + fw - 4, fieldY, 4, fieldH, 2, conOrange);
-                g_ui->fill(fx, fieldY + fieldH - 3, fw, 3, conOrange);
-                drawText(fx + 10, fieldY + 4, shown, typedColor, size);
-                if ((ticks / 40) % 2 == 0)
-                    g_ui->fill(fx + 10 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 4, 3 * size,
-                               textHeight(size) - textDrop(size), typedColor);
-            }
-            else
-            {
-                g_ui->fill(bx + 16, fieldY, boxW - 32, fieldH, colField);
-                bevel(bx + 16, fieldY, boxW - 32, fieldH, colField, false);
-                drawText(bx + 22, fieldY + 6, shown, typedColor, size);
-                if ((ticks / 40) % 2 == 0)
-                    g_ui->fill(bx + 22 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 5, 2,
-                               textHeight(size), typedColor);
-            }
-            consoleTyped = false;
+            drawField((ticks / 40) % 2 == 0);
+            for (int k = 0; keys && k < 45; k++)
+                drawKey(k);
             for (int i = 0; i < 2; i++)
                 // (the console look shows OK as the one Enter presses)
                 dialogButton(buttonsX + i * (buttonW + gap), buttonsY, buttonW, buttonH, labels[i], down == i,
                              console() && i == 0, 2);
             g_ui->present();
-            redraw = false;
+            redraw = fieldChanged = false;
+        }
+        else if (fieldChanged || ticks % 40 == 0)
+        {
+            // what is typed and its caret, which blinks: the field alone
+            drawField((ticks / 40) % 2 == 0);
+            g_ui->present();
+            fieldChanged = false;
         }
         ticks++;
         int x = -1, y = -1;
@@ -3036,7 +3385,45 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
                 y >= buttonsY && y < buttonsY + buttonH)
                 over = i;
         if (isDown && !wasDown)
+        {
             captured = over;
+            // a key: typed as the finger comes down
+            const int k = keyAt(x, y);
+            if (k >= 0)
+            {
+                const bool wasShift = shift;
+                if (k == 40)
+                    shift = !shift;
+                else
+                {
+                    if (k < 40)
+                        type(inputRows[shift ? 1 : 0][k / 10][k % 10]);
+                    else if (k == 41)
+                        type(shift ? '+' : '=');
+                    else if (k == 42)
+                        type(shift ? '\'' : '&');
+                    else if (k == 43)
+                        type(' ');
+                    else
+                        type(8);
+                    shift = false;
+                }
+                keyDown = k;
+                if (shift != wasShift)
+                    for (int n = 0; n < 45; n++)
+                        drawKey(n);
+                else
+                    drawKey(k);
+                fieldChanged = true;
+            }
+        }
+        if (!isDown && keyDown >= 0)
+        {
+            const int k = keyDown;
+            keyDown = -1;
+            drawKey(k);
+            fieldChanged = true;
+        }
         const int shownDown = isDown && captured >= 0 && over == captured ? captured : -1;
         if (pointer == 0 && wasDown && captured >= 0 && over == captured)
             result = captured;
@@ -3053,19 +3440,13 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
             const int key = g_ui->key();
             if (key == 0)
                 break;
-            const size_t len = strlen(typed);
-            if (key >= 32 && key < 127 && len + 1 < sizeof(typed))
-            {
-                typed[len] = (char)key;
-                typed[len + 1] = 0;
-            }
-            else if ((key == 8 || key == 127) && len > 0)
-                typed[len - 1] = 0;
-            else if (key == SCRIPT_UI_KEY_ENTER || key == 13)
+            if (key == SCRIPT_UI_KEY_ENTER || key == 13)
                 result = 0;
             else if (key == SCRIPT_UI_KEY_ESCAPE)
                 result = 1;
-            redraw = true;
+            else
+                type(key);
+            fieldChanged = true;
         }
         if (result < 0)
             g_ui->wait(10);
@@ -3467,7 +3848,8 @@ int scriptUiUpdate()
     if (ui.ticks % 40 == 0 && ui.focusShown && ui.focus >= 0 && ui.widgets[ui.focus].kind == uiTextBoxKind)
         ui.widgets[ui.focus].dirty = true;
     int pressed = handlePointer();
-    for (int n = 0; n < 8 && g_ui->key != NULL; n++)
+    // (uiKeys(0): the keyboard is the application's)
+    for (int n = 0; n < 8 && g_ui->key != NULL && !appKeys; n++)
     {
         const int key = g_ui->key();
         if (key == 0)
@@ -3493,6 +3875,12 @@ void scriptUiRun()
 }
 
 void scriptUiQuit() { ui.quit = true; }
+
+// uiKeys(0): uiUpdate() leaves the keyboard alone, for an application that
+// reads its keys itself (the widgets' keys and the arrows no longer act;
+// a window or a list that is open still reads them). uiKeys(1), and each
+// uiBegin(): the widgets have it again.
+void scriptUiKeys(int on) { appKeys = on == 0; }
 
 // the sound when a widget is pressed (a host that has one): 1 on, 0 off
 void scriptUiSound(int on)
@@ -3600,6 +3988,8 @@ void registerUiBuiltins()
     static const Builtin builtins[] = {
         {"void", "uiBegin", "char* title,uint32_t handle", (void *)scriptUiBegin},
         {"int", "uiButton", "int x,int y,int w,int h,char* text", (void *)scriptUiButton},
+        {"int", "uiIcon", "int x,int y,int w,int h,char* name", (void *)scriptUiIcon},
+        {"int", "uiPopup", "int widget,char* options,int current", (void *)scriptUiPopup},
         {"int", "uiLabel", "int x,int y,int w,int h,char* text", (void *)scriptUiLabel},
         {"int", "uiCheckbox", "int x,int y,int w,int h,char* text", (void *)scriptUiCheckbox},
         {"int", "uiSlider", "int x,int y,int w,int h,int minimum,int maximum", (void *)scriptUiSlider},
@@ -3620,6 +4010,8 @@ void registerUiBuiltins()
         {"void", "uiDraw", "int canvas,int shape,int x0,int y0,int x1,int y1", (void *)scriptUiDraw},
         {"void", "uiPreview", "int canvas,int shape,int x0,int y0,int x1,int y1", (void *)scriptUiPreview},
         {"void", "uiCanvasClear", "int canvas,int color", (void *)scriptUiCanvasClear},
+        {"int", "uiDrawText", "int canvas,int x,int y,char* text", (void *)scriptUiDrawText},
+        {"void", "uiDrawPixels", "int canvas,int x,int y,uint16_t* pixels,int w,int h", (void *)scriptUiDrawPixels},
         {"int", "uiCanvasSave", "int canvas,char* file", (void *)scriptUiCanvasSave},
         {"int", "uiCanvasLoad", "int canvas,char* file", (void *)scriptUiCanvasLoad},
         {"int", "uiPointerX", NULL, (void *)scriptUiPointerX},
@@ -3635,6 +4027,7 @@ void registerUiBuiltins()
         {"int", "uiUpdate", NULL, (void *)scriptUiUpdate},
         {"void", "uiRun", NULL, (void *)scriptUiRun},
         {"void", "uiQuit", NULL, (void *)scriptUiQuit},
+        {"void", "uiKeys", "int on", (void *)scriptUiKeys},
         {"void", "uiTheme", "int theme", (void *)scriptUiTheme},
         {"int", "uiSideButton", "char* text", (void *)scriptUiSideButton},
         {"int", "uiTop", NULL, (void *)scriptUiTop},
