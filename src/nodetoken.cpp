@@ -946,15 +946,15 @@ bool findCandidate(NodeToken *nd, char *str)
 		return false;
 	if (nd->children_size() < 1)
 		return false;
+	// a name that starts with str (compared at its start: looking for str
+	// anywhere in each name, to see whether it was found at the start, read
+	// every name to its end)
+	const size_t length = strlen(str);
 	for (int i = 0; i < nd->children_size(); i++)
 	{
-		if (nd->getChildPtr(i)->getText() != NULL)
-		{
-			if (strstr(nd->getChildPtr(i)->getText(), str) == nd->getChildPtr(i)->getText())
-			{
-				return true;
-			}
-		}
+		const char *text = nd->getChildPtr(i)->getText();
+		if (text != NULL && strncmp(text, str, length) == 0)
+			return true;
 	}
 	return false;
 }
@@ -973,17 +973,20 @@ void findFunction(NodeToken *nd, char *t)
 	for (int i = 0; i < nd->children_size(); i++)
 	{
 		NodeToken *it = nd->getChildPtr(i);
-		if (it->getText() != NULL)
+		const char *text = it->getText();
+		// (a name that does not start as t does is not it, unless it starts
+		// with its parameters: no need to look for its varargs marker)
+		if (text != NULL && (text[0] == t[0] || text[0] == '('))
 		{
 			// the varargs marker is in the parameters: withArgs() is a name
-			const char *open = strchr(it->getText(), '(');
+			const char *open = strchr(text, '(');
 			const char *args = open != NULL ? strstr(open, "Args") : NULL;
 			if (args != NULL)
 			{
-				int l = args - it->getText();
+				int l = args - text;
 				if (l > 0)
 					l--;
-				if (strncmp(it->getText(), t, l) == 0)
+				if (strncmp(text, t, l) == 0)
 				{
 					search_result = it;
 					search_result_index = tmp_index;
@@ -993,7 +996,7 @@ void findFunction(NodeToken *nd, char *t)
 			else
 			{
 
-				if (strcmp(it->getText(), t) == 0)
+				if (strcmp(text, t) == 0)
 				{
 					search_result = it;
 					search_result_index = tmp_index;
@@ -1024,10 +1027,11 @@ void findVariable(NodeToken *nd, char *t, bool isCreation)
 		for (int i = 0; i < nd->children_size(); i++)
 		{
 			NodeToken *it = nd->getChildPtr(i);
-			if (it->getText() != _end_text)
+			const char *text = it->getText();
+			if (text != _end_text)
 			{
 				// PARSER_LOG("on a %s",it->getText());
-				if (strcmp(it->getText(), t) == 0)
+				if (strcmp(text, t) == 0)
 				{
 					search_result = it;
 					return;
@@ -1049,11 +1053,12 @@ void findVariable(NodeToken *nd, char *t, bool isCreation)
 					if(it!=NULL)
 					{
 					
-					if (it->getText() != _end_text)
+					const char *text = it->getText();
+					if (text != _end_text)
 					{
 						//	PARSER_LOG("on a %s",it->getText());
 						//  //////printf("is equalt to |%s|\n", (*it)._token->text.c_str());
-						if (strcmp(it->getText(), t) == 0)
+						if (strcmp(text, t) == 0)
 						{
 							search_result = it;
 							return;

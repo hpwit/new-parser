@@ -942,9 +942,13 @@ bool isIna_zA_Z_(unsigned char c)
 }
 int isKeyword(char *str, char *end)
 {
+    // (every word of a script comes here: a keyword that does not start
+    // with the word's first character is not compared with it)
+    const size_t length = (size_t)(end - str) + 1;
+    const char first = str[0];
     for (int i = 0; i < nb_keywords; i++)
     {
-        if (strncmp(keyword_array[i], str, end - str + 1) == 0 and strlen(keyword_array[i])==end-str+1)
+        if (keyword_array[i][0] == first && strncmp(keyword_array[i], str, length) == 0 && keyword_array[i][length] == 0)
         {
             return i;
         }
@@ -1091,7 +1095,7 @@ Token transNumber(char *str, char *end,Tokens *_tks)
             return b;
         }
     }
-    char *p = strpbrk(str, ".");
+    char *p = strchr(str, '.');
     Token t;
     if (p != NULL and p < end)
     {
@@ -1444,12 +1448,12 @@ int tokenizer(Script *script, bool update, bool increae_line,
             {
                 // printf("keyword;%s\n",v.c_str());
                 // t.type = TokenKeyword;
-                t.type = (int)__keywordTypes[isKeyword(vchar, endchar)];
-                if (isKeyword(vchar, endchar) < nb_typeVariables)
-                    t._vartype = isKeyword(vchar, endchar);
-                if (isKeyword(vchar, endchar) == nb_keywords - 1) // "ffloat"
+                t.type = (int)__keywordTypes[keyword];
+                if (keyword < nb_typeVariables)
+                    t._vartype = keyword;
+                if (keyword == nb_keywords - 1) // "ffloat"
                     t._vartype = __ffloat__;
-                if (isKeyword(vchar, endchar) == nb_keywords - 2) // "int8_t"
+                if (keyword == nb_keywords - 2) // "int8_t"
                     t._vartype = __int8_t__;
                 if (t.getType() == TokenKeywordExternalVar)
                 {

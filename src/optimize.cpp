@@ -1582,9 +1582,11 @@ static int foldCopies(Text *text, int start, int end)
     char line[160], op[16], t[16], src[16];
     for (int j = start; j < end; j++)
     {
-        trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
-        if (strncmp(line, "mov", 3) != 0) // only mov/movr pass the test below
+        // only mov/movr pass the test below (looked at in place: most lines
+        // are not copied)
+        if (strncmp(pastBlanks(*text->getChildAtPos(j)), "mov", 3) != 0)
             continue;
+        trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
         if (sscanf(line, "%15s %15[^,],%15s", op, t, src) != 3 ||
             (strcmp(op, "mov") != 0 && strcmp(op, "movr") != 0) || t[0] != 'a' || src[0] != 'a' ||
             strcmp(t, src) == 0 || strcmp(t, "a1") == 0 || strcmp(src, "a1") == 0)
@@ -1597,7 +1599,10 @@ static int foldCopies(Text *text, int start, int end)
             trimmedLine(*text->getChildAtPos(k), line, sizeof(line));
             if (endsStraightLine(line) || isCallLine(line))
                 break;
-            RegRole role = regRole(line, t, true);
+            // (decoded once for the two registers asked about)
+            IRLine decoded;
+            irDecode(line, &decoded);
+            RegRole role = regRole(decoded, line, t, true);
             if (role == REG_READ)
             {
                 if (srcChanged || nReads == 32)
@@ -1621,7 +1626,7 @@ static int foldCopies(Text *text, int start, int end)
                 ok = true;
                 break;
             }
-            if (regRole(line, src, true) == REG_WRITTEN || lineWritesRegister(line, src))
+            if (regRole(decoded, line, src, true) == REG_WRITTEN || lineWritesRegister(line, src))
                 srcChanged = true;
         }
         if (!ok)
@@ -2454,7 +2459,7 @@ static bool buildFlowFresh(Text *text, int start, int end, LineFlow *f)
     int few[fewLabels], nfew = 0;
     size_t fewLen[fewLabels];
     bool indexed = false;
-    NameIndex labels;
+    NameIndex labels(true); // (the names are in the function's lines, which stay)
     for (int k = 0; k < n; k++)
     {
         const char *colon = strchr(f->line[k], ':');

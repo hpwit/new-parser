@@ -2379,7 +2379,6 @@ void Parser::parseFunctionCall()
     next();
     next();
 
-    findCandidate(&functions, sav_t.back().getText());
     if (!findCandidate(&functions, sav_t.back().getText()))
     {
         if (struct_name != NULL)

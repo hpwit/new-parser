@@ -1847,8 +1847,10 @@ static void relaxBranches(Text *t)
             offset[i + 1] = offset[i] + maxLineBytes(t->getText(i));
         }
         // where each label is now (the first line of that name), kept up
-        // to date as relaxations insert lines
-        NameIndex labels;
+        // to date as relaxations insert lines. The names are the lines' own
+        // (a relaxation rewrites a branch and adds two lines: no label's
+        // line is freed while the index lives).
+        NameIndex labels(true);
         for (int i = 0; i < n; i++)
         {
             const char *l = t->getText(i);

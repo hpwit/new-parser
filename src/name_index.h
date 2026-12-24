@@ -5,6 +5,10 @@
 // findLoopHeads() and buildFlow() grow with the square of a script's
 // size. Open addressing, FNV-1a, its own copies of the names; lives for
 // one pass (compile_alloc()/free(), nothing kept between compiles).
+// NameIndex(true) borrows the names instead: it keeps the pointers it is
+// given, for a pass whose names stay where they are for as long as the
+// index lives (labels in the lines of a text no line of which is freed
+// meanwhile). No allocation for each name then.
 #include "vect.h" // compile_alloc()
 #include <stdint.h>
 #include <stdlib.h>
@@ -13,6 +17,7 @@
 class NameIndex
 {
 public:
+    explicit NameIndex(bool borrowNames = false) : _borrow(borrowNames) {}
     ~NameIndex() { clear(); }
 
     // The number stored for the `len` characters at `name`, or `missing`.
@@ -50,11 +55,17 @@ public:
                 return true;
             }
         }
-        char *copy = (char *)malloc(len + 1);
-        if (copy == NULL)
-            return false;
-        memcpy(copy, name, len);
-        copy[len] = 0;
+        char *copy;
+        if (_borrow)
+            copy = (char *)name; // (never written through, never freed)
+        else
+        {
+            copy = (char *)malloc(len + 1);
+            if (copy == NULL)
+                return false;
+            memcpy(copy, name, len);
+            copy[len] = 0;
+        }
         _e[i].name = copy;
         _e[i].len = (uint32_t)len;
         _e[i].value = value;
@@ -76,8 +87,9 @@ public:
 
     void clear()
     {
-        for (uint32_t i = 0; i < _cap; i++)
-            free(_e[i].name);
+        if (!_borrow)
+            for (uint32_t i = 0; i < _cap; i++)
+                free(_e[i].name);
         free(_e);
         _e = NULL;
         _cap = _used = 0;
@@ -92,6 +104,7 @@ private:
     };
     Entry *_e = NULL;
     uint32_t _cap = 0, _used = 0;
+    bool _borrow = false;
 
     static uint32_t hash(const char *s, size_t len)
     {
