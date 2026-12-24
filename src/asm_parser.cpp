@@ -1496,8 +1496,8 @@ static asm_error_message_struct parseASM(Text *_footer, Text *_header, Text *_co
 
     int tmp_size = _header->size();
     int tmp_size2 = _content->size() + _header->size();
-    // One entry per line, two for a callExt: reserved up front so that the
-    // array is allocated once and pointers into it stay valid.
+    // One entry per line, two for a callExt: the table of their blocks is
+    // sized here, the blocks come as the lines are assembled (parsedLines).
     asm_parsed->reserve(_header->size() + _content->size() + _footer->size() + nb_callExt + 8);
     assembleTotal = _header->size() + _content->size() + _footer->size();
     compileProgress(PROGRESS_ASM_LINES, "assembling");

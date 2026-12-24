@@ -119,10 +119,14 @@ public:
     bool loopStart = false;
 };
 
-// The assembled lines, in one array (not one heap block each: on the ESP32
-// every block costs 16 bytes on top of its size, more than half a line).
-// Pointers into it are only valid until the next push_back() -- reserve()
-// the expected count first to keep them stable.
+// The assembled lines, in blocks of 64 (not one heap block each: on the
+// ESP32 every block costs 16 bytes on top of its size, more than half a
+// line). A block is made when the first of its lines is assembled, not all
+// of them before the first: the assembler frees each line of text as it
+// assembles it, so the text and its assembled lines are never whole in
+// memory together (they were, with one array reserved up front: the peak
+// of a compile). Pointers into it stay valid until clear(). reserve() only
+// sizes the table of blocks.
 class parsedLines
 {
 public:
@@ -131,38 +135,52 @@ public:
     result_parse_line *getChildAtPos(int pos)
     {
         if (pos >= 0 && pos < count)
-            return &items[pos];
+            return &blocks[pos >> kShift][pos & kMask];
         return NULL;
     }
     void reserve(int n)
     {
-        if (n <= capacity)
+        int wanted = (n + kBlock - 1) >> kShift;
+        if (wanted <= tableSize)
             return;
-        result_parse_line *grown = (result_parse_line *)realloc(items, n * sizeof(result_parse_line));
+        result_parse_line **grown = (result_parse_line **)realloc(blocks, wanted * sizeof(result_parse_line *));
         assert(grown != NULL);
-        items = grown;
-        capacity = n;
+        for (int k = tableSize; k < wanted; k++)
+            grown[k] = NULL;
+        blocks = grown;
+        tableSize = wanted;
     }
     result_parse_line *push_back(result_parse_line res)
     {
-        if (count == capacity)
-            reserve(capacity < 16 ? 16 : capacity + capacity / 2);
-        memcpy(&items[count], &res, sizeof(result_parse_line));
-        return &items[count++];
+        const int b = count >> kShift;
+        if (b >= tableSize)
+            reserve((b + 1 + tableSize / 2) << kShift);
+        if (blocks[b] == NULL)
+        {
+            blocks[b] = (result_parse_line *)malloc(kBlock * sizeof(result_parse_line));
+            assert(blocks[b] != NULL);
+        }
+        result_parse_line *line = &blocks[b][count & kMask];
+        memcpy(line, &res, sizeof(result_parse_line));
+        count++;
+        return line;
     }
-    result_parse_line *last() { return &items[count - 1]; }
+    result_parse_line *last() { return &blocks[(count - 1) >> kShift][(count - 1) & kMask]; }
     void clear()
     {
-        free(items);
-        items = NULL;
+        for (int k = 0; k < tableSize; k++)
+            free(blocks[k]);
+        free(blocks);
+        blocks = NULL;
         count = 0;
-        capacity = 0;
+        tableSize = 0;
     }
 
 private:
-    result_parse_line *items = NULL;
+    static const int kShift = 6, kBlock = 1 << kShift, kMask = kBlock - 1;
+    result_parse_line **blocks = NULL;
     int count = 0;
-    int capacity = 0;
+    int tableSize = 0; // blocks the table has room for
 };
 
 struct Binary
