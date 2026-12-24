@@ -1448,6 +1448,21 @@ static bool renameAcrossCall(Text *text, int callPos, int start, int end, const 
     return true;
 }
 
+// The registers `line` (trimmed) reads, as regRole(line, reg, true) ==
+// REG_READ says for each a0..a15 / f0..f15: a call's argument registers
+// (all six of a variadic one), an instruction's operands after the first,
+// and the first when the instruction does not only write it.
+static uint32_t readBits(const char *line)
+{
+    IRLine d;
+    irDecode(line, &d);
+    if (d.kind == IR_CALL)
+        return ((1u << d.callArgsAll) - 1) << 10;
+    if (d.kind == IR_INSTR)
+        return d.later | ((d.flags & IR_WRITES_FIRST) ? 0 : d.first);
+    return 0;
+}
+
 // Deletes, between `start` and `end`, register-to-itself copies and pure
 // writes (see writesFirstOperandOnly()) to a3..a15 that no line of the
 // function reads, a call reading its argument registers (see
@@ -1468,6 +1483,21 @@ static int removeUnreadWrites(Text *text, int start, int end)
         if (strncmp(line, "call", 4) == 0 && !isCallLine(line))
             return 0;
     }
+    // How many lines of the function read each register (regRole() with
+    // every argument register of a variadic call counted): a write is dead
+    // when no line reads its register. Counted once and kept up to date as
+    // lines go, where each written register used to cost a scan of the
+    // whole function.
+    int readers[32];
+    memset(readers, 0, sizeof(readers));
+    for (int k = start; k < end; k++)
+    {
+        trimmedLine(*text->getChildAtPos(k), line, sizeof(line));
+        uint32_t reads = readBits(line);
+        for (int r = 0; reads != 0; r++, reads >>= 1)
+            if (reads & 1)
+                readers[r]++;
+    }
     while (changed)
     {
         changed = false;
@@ -1476,23 +1506,36 @@ static int removeUnreadWrites(Text *text, int start, int end)
             trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
             char op[16], a[16], b[16];
             bool dead = false;
-            if (sscanf(line, "%15s %15[^,],%15s", op, a, b) == 3 &&
+            // (only a line that starts with "mov" can pass the first test)
+            if (strncmp(line, "mov", 3) == 0 && sscanf(line, "%15s %15[^,],%15s", op, a, b) == 3 &&
                 (strcmp(op, "mov") == 0 || strcmp(op, "movr") == 0 || strcmp(op, "mov.s") == 0) && strcmp(a, b) == 0)
                 dead = true;
             else if (writtenRegister(line, reg, sizeof(reg)) && reg[0] == 'a' && atoi(reg + 1) >= 3 &&
                      strcmp(reg, "a8") != 0 && lineWritesRegister(line, reg) &&
                      regRole(line, reg) == REG_WRITTEN)
             {
-                dead = true;
-                for (int k = start; k < end && dead; k++)
+                const uint32_t bit = irRegisterBit(reg);
+                if (bit != 0)
+                    dead = readers[__builtin_ctz(bit)] == 0;
+                else
                 {
-                    trimmedLine(*text->getChildAtPos(k), line, sizeof(line));
-                    if (regRole(line, reg, true) == REG_READ)
-                        dead = false;
+                    // (a register the decoded lines do not know: the text's answer)
+                    dead = true;
+                    char other[160];
+                    for (int k = start; k < end && dead; k++)
+                    {
+                        trimmedLine(*text->getChildAtPos(k), other, sizeof(other));
+                        if (regRole(other, reg, true) == REG_READ)
+                            dead = false;
+                    }
                 }
             }
             if (dead)
             {
+                uint32_t reads = readBits(line);
+                for (int r = 0; reads != 0; r++, reads >>= 1)
+                    if (reads & 1)
+                        readers[r]--;
                 text->eraseLine(j);
                 end--;
                 j--;
