@@ -66,9 +66,13 @@
 //
 // uiIcon(x, y, w, h, "home") is a button that shows an icon in place of a
 // text: back, forward, up, down, home, close, menu, keyboard, reload,
-// search, ok, plus, minus. uiPopup(widget, "Small|Normal|Large", current)
+// search, ok, plus, minus (drawn larger on a button of 32 x 24 pixels or
+// more). uiPopup(widget, "Small|Normal|Large", current)
 // opens a list under a widget, a button's menu: the number of the option
-// chosen, -1 when none is. uiKeys(0) leaves the keyboard to the
+// chosen, -1 when none is. An option written "Size >" has a list of its
+// own (an arrow at its right): once it is chosen,
+// uiPopupBeside(line, "Small|Normal|Large", current) opens that list beside
+// it, the first one still shown. uiKeys(0) leaves the keyboard to the
 // application: uiUpdate() no longer reads it.
 //
 // uiDropdown(x, y, w, h, "Pen|Line|Rectangle") is a list that opens to
@@ -269,6 +273,7 @@ void scriptUiRelease();
 int scriptUiButton(int x, int y, int w, int h, const char *text);
 int scriptUiIcon(int x, int y, int w, int h, const char *name);
 int scriptUiPopup(int id, const char *options, int current);
+int scriptUiPopupBeside(int line, const char *options, int current);
 void scriptUiKeys(int on);
 int scriptUiLabel(int x, int y, int w, int h, const char *text);
 int scriptUiCheckbox(int x, int y, int w, int h, const char *text);

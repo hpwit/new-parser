@@ -784,8 +784,9 @@ The pictures of this example are in [docs/ui/pictures](ui/pictures): copy them n
 |---|---|
 | `uiOnPress(widget, f)` | `f`, a `void f(int id)` of the script: called when a button is pressed, a checkbox ticked or unticked, a slider moved, or Enter typed in a text box |
 | `uiKey(widget, key)` | a key of the keyboard that presses the widget |
-| `int uiIcon(int x, int y, int w, int h, char *name)` | a button that shows an icon: `back`, `forward`, `up`, `down`, `home`, `close`, `menu`, `keyboard`, `reload`, `search`, `ok`, `plus`, `minus`; its function, key and colours as a button's |
-| `int uiPopup(int widget, char *options, int current)` | a list `"A|B|C"` that opens under a widget (a button's menu); the option chosen from 0, -1 when none; `current` is shown as the one in use |
+| `int uiIcon(int x, int y, int w, int h, char *name)` | a button that shows an icon: `back`, `forward`, `up`, `down`, `home`, `close`, `menu`, `keyboard`, `reload`, `search`, `ok`, `plus`, `minus`; its function, key and colours as a button's. The drawing is 16 x 12 pixels, 20 x 15 on a button of 32 x 24 or more, 32 x 24 on one of 44 x 36 or more |
+| `int uiPopup(int widget, char *options, int current)` | a list `"A|B|C"` that opens under a widget (a button's menu); the option chosen from 0, -1 when none; `current` is shown as the one in use. An option written `"Size >"` has a list of its own (an arrow at its right; the right arrow chooses it too) |
+| `int uiPopupBeside(int line, char *options, int current)` | that list, beside the line `line` of the one `uiPopup()` just gave, which stays shown; the option chosen from 0, -1 when it is closed (Escape, the left arrow, a touch elsewhere) |
 | `uiKeys(int on)` | 0: `uiUpdate()` leaves the keyboard to the application, which reads it itself |
 | `char *uiInput(char *title, char *label, char *initial)` | a window with a line to type in, OK and Cancel; returns the text, empty when cancelled; on a touched screen 480 pixels wide or more, with keys to tap |
 | `int uiMessage(char *title, char *text, char *buttons)` | a window over the application; `buttons` is `"OK"`, `"Yes\|No"`... (up to three); returns the number of the one pressed, from 0 |

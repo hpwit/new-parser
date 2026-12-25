@@ -5478,10 +5478,10 @@ static void runUiCanvasTextTest()
 // uiIcon() is a button that shows an icon; uiPopup() opens a list under a widget.
 namespace uitest
 {
-static int iconDots = 0; // the fills inside (100..128, 50..72), other than the button's own
+static int iconDots = 0; // the fills inside the button at (100, 50), other than the button's own
 static void fillCounted(int x, int y, int w, int h, uint32_t rgb)
 {
-    if (x >= 104 && x + w <= 124 && y >= 54 && y + h <= 68 && w < 16 && h < 4 && rgb == 0x000000)
+    if (x >= 102 && x + w <= 132 && y >= 52 && y + h <= 74 && w < 20 && h < 4 && rgb == 0x000000)
         iconDots++;
 }
 } // namespace uitest
@@ -5500,6 +5500,7 @@ static void runUiIconPopupTest()
     scriptUiKey(home, 'h');
     iconDots = 0;
     scriptUiUpdate();
+    const int smallDots = iconDots;
     if (iconDots < 8)
     {
         ok = false;
@@ -5541,13 +5542,48 @@ static void runUiIconPopupTest()
         ok = false;
         snprintf(why, sizeof(why), "uiPopup(): Down, Enter gave %d (2 expected); Escape gave %d (-1 expected)", chosen, none);
     }
+    // on a button of 32 x 24 or more, the larger drawing: more of it
+    scriptUiBegin("", 0);
+    scriptUiIcon(100, 50, 34, 26, "home");
+    iconDots = 0;
+    scriptUiUpdate();
+    if (ok && iconDots <= smallDots)
+    {
+        ok = false;
+        snprintf(why, sizeof(why), "the larger icon: %d rectangles, the small one %d", iconDots, smallDots);
+    }
+    scriptUiBegin("", 0);
+    const int home2 = scriptUiIcon(100, 50, 28, 22, "home");
+    (void)home2;
+    // a line that opens a list of its own ("Size >"): Enter or the right
+    // arrow chooses it, and uiPopupBeside() opens that list (the left arrow
+    // closes it); the right arrow does nothing on another line
+    keys = {SCRIPT_UI_KEY_ENTER};
+    const int first = scriptUiPopup(home, "Size >|Again", 0);
+    keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_ENTER};
+    const int second = scriptUiPopupBeside(first, "Small|Normal|Large", 0);
+    keys = {SCRIPT_UI_KEY_RIGHT};
+    const int byArrow = scriptUiPopup(home, "Size >|Again", 0);
+    keys = {SCRIPT_UI_KEY_LEFT};
+    const int closed = scriptUiPopupBeside(byArrow, "Small|Normal|Large", 0);
+    keys = {SCRIPT_UI_KEY_DOWN, SCRIPT_UI_KEY_RIGHT, SCRIPT_UI_KEY_ESCAPE};
+    const int plainLine = scriptUiPopup(home, "Size >|Again", 0);
+    keys = {SCRIPT_UI_KEY_ENTER};
+    const int noLine = scriptUiPopupBeside(7, "Small|Normal|Large", 0);
+    if (ok && (first != 0 || second != 1 || byArrow != 0 || closed != -1 || plainLine != -1 || noLine != -1))
+    {
+        ok = false;
+        snprintf(why, sizeof(why),
+                 "a list beside a line: %d %d %d %d %d %d (0 1 0 -1 -1 -1 expected)", first, second, byArrow, closed,
+                 plainLine, noLine);
+    }
     keys.clear();
     scriptUiRelease();
     scriptSetUiPort(NULL);
     if (ok)
     {
         passed++;
-        printf("[PASS] ui: uiIcon() is a button with an icon; uiPopup() opens its list\n");
+        printf("[PASS] ui: uiIcon() is a button with an icon; uiPopup() opens its list, uiPopupBeside() a second one\n");
     }
     else
     {

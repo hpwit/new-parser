@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #if (defined(ESP32) || defined(ARDUINO_ARCH_ESP32) || defined(ESP_PLATFORM)) && __has_include("lwip/sockets.h")
 #define SCRIPT_NET_LWIP 1
@@ -19,6 +20,22 @@
 #include "lwip/netdb.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
+#if __has_include("esp_idf_version.h")
+#include "esp_idf_version.h"
+#endif
+// The stack of the task that makes a connection (netConnectBegin()): in the
+// PSRAM where ESP-IDF lets a task have its stack there and end by itself
+// (5.4 on), so that it takes nothing from the internal RAM, which a TLS
+// handshake already needs.
+#if defined(CONFIG_SPIRAM) && defined(CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM) && defined(ESP_IDF_VERSION) &&        \
+    __has_include("freertos/idf_additions.h") && __has_include("esp_heap_caps.h")
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
+#define SCRIPT_NET_TASK_IN_PSRAM 1
+#endif
+#endif
 #if __has_include("esp_tls.h")
 #define SCRIPT_NET_TLS 1
 #include "esp_tls.h"
@@ -73,6 +90,9 @@ struct NetSlot
     // the peer: the TCP one, or the last UDP sender
     char peer[SCRIPT_NET_PEER_SIZE] = "";
     int peerPort = 0;
+    // netConnectBegin(): the connection is still being made, conn is the
+    // port's number for that
+    bool pending = false;
 };
 
 struct ScriptNet
@@ -142,6 +162,7 @@ static NetSlot *takeSlot(uint32_t handle, NetKind kind, int *id)
             s->conn = -1;
             s->peer[0] = 0;
             s->peerPort = 0;
+            s->pending = false;
             *id = s->generation * SCRIPT_NET_MAX + i;
         }
     spinUnlock(n);
@@ -155,6 +176,7 @@ static void dropSlot(ScriptNet *n, NetSlot *s)
 {
     spinLock(n);
     s->conn = -1;
+    s->pending = false;
     s->kind = netFree;
     spinUnlock(n);
 }
@@ -171,7 +193,13 @@ static NetSlot *slotOf(uint32_t handle, int id)
 static void closeSlot(ScriptNet *n, NetSlot *s)
 {
     if (s->conn >= 0 && g_net != NULL)
-        g_net->close(s->conn);
+    {
+        // (one still being made is given up)
+        if (!s->pending)
+            g_net->close(s->conn);
+        else if (g_net->connectDrop != NULL)
+            g_net->connectDrop(s->conn);
+    }
     dropSlot(n, s);
 }
 
@@ -219,6 +247,53 @@ static int32_t artiNetConnect(char *host, int32_t port, uint32_t handle) { retur
 static int32_t artiNetConnectTLS(char *host, int32_t port, uint32_t handle)
 {
     return connectAs(host, port, netTls, handle);
+}
+
+// netConnectBegin(host, port, tls): the connection started, made while the
+// script goes on; netConnectStep() says when it is. Its number, -1: no. A
+// port that cannot do that makes it whole here.
+static int32_t artiNetConnectBegin(char *host, int32_t port, int32_t tls, uint32_t handle)
+{
+    const NetKind kind = tls != 0 ? netTls : netTcp;
+    if (g_net == NULL || g_net->connectBegin == NULL || g_net->connectStep == NULL)
+        return connectAs(host, port, kind, handle);
+    int id = -1;
+    NetSlot *s = host != NULL ? takeSlot(handle, kind, &id) : NULL;
+    if (s == NULL)
+        return -1;
+    s->conn = g_net->connectBegin(host, (int)port, kind == netTls);
+    if (s->conn < 0)
+    {
+        dropSlot(netOf(executableOf(handle), false), s);
+        return -1;
+    }
+    s->peerPort = port;
+    s->pending = true;
+    return id;
+}
+
+// netConnectStep(connection, timeoutMs): 1 it is made, 0 not yet (waited
+// up to timeoutMs), -1 it failed: the socket is closed
+static int32_t artiNetConnectStep(int32_t id, int32_t timeoutMs, uint32_t handle)
+{
+    NetSlot *s = slotOf(handle, id);
+    if (s == NULL || (s->kind != netTcp && s->kind != netTls))
+        return -1;
+    if (!s->pending)
+        return 1;
+    int conn = -1;
+    const int r = g_net->connectStep(s->conn, timeoutMs < 0 ? 0 : (int)timeoutMs, &conn, s->peer, sizeof(s->peer));
+    if (r == 0)
+        return 0;
+    // (the port's number for the connection being made is no longer one)
+    s->pending = false;
+    s->conn = r > 0 ? conn : -1;
+    if (s->conn < 0)
+    {
+        dropSlot(netOf(executableOf(handle), false), s);
+        return -1;
+    }
+    return 1;
 }
 
 static int32_t artiNetListen(int32_t port, uint32_t handle)
@@ -279,7 +354,7 @@ static int32_t artiNetUdp(int32_t localPort, uint32_t handle)
 static int32_t artiNetSend(int32_t id, char *data, int32_t len, uint32_t handle)
 {
     NetSlot *s = slotOf(handle, id);
-    if (s == NULL || data == NULL || len < 0 || s->kind == netServer || s->kind == netUdp)
+    if (s == NULL || data == NULL || len < 0 || s->kind == netServer || s->kind == netUdp || s->pending)
         return -1;
     return g_net->send(s->conn, s->kind == netTls, data, (int)len);
 }
@@ -292,7 +367,7 @@ static int32_t artiNetPrint(int32_t id, char *text, uint32_t handle)
 static int32_t artiNetRecv(int32_t id, char *buf, int32_t max, int32_t timeoutMs, uint32_t handle)
 {
     NetSlot *s = slotOf(handle, id);
-    if (s == NULL || buf == NULL || max <= 0 || s->kind == netServer)
+    if (s == NULL || buf == NULL || max <= 0 || s->kind == netServer || s->pending)
         return -1;
     char peer[SCRIPT_NET_PEER_SIZE] = "";
     int peerPort = 0;
@@ -412,8 +487,11 @@ static bool readable(int fd, int timeoutMs)
     return select(fd + 1, &set, NULL, NULL, &tv) > 0;
 }
 
-static int lwipConnect(const char *host, int port, int tls, char *peer, int peerSize)
+// A connection opened: its socket, -1: no. TLS: its esp_tls_t in *conn, not
+// yet among tlsConns[] (tlsKeep()).
+static int openConnection(const char *host, int port, int tls, void **conn, char *peer, int peerSize)
 {
+    *conn = NULL;
     if (tls)
     {
 #ifdef SCRIPT_NET_TLS
@@ -423,34 +501,32 @@ static int lwipConnect(const char *host, int port, int tls, char *peer, int peer
 #ifdef SCRIPT_NET_CRT_BUNDLE
         cfg.crt_bundle_attach = esp_crt_bundle_attach;
 #endif
-        esp_tls_t *conn = esp_tls_init();
-        if (conn == NULL || esp_tls_conn_new_sync(host, strlen(host), port, &cfg, conn) != 1)
+        esp_tls_t *t = esp_tls_init();
+        if (t == NULL || esp_tls_conn_new_sync(host, strlen(host), port, &cfg, t) != 1)
         {
             int code = 0, flags = 0; // flags: the certificate's, unused
             esp_tls_error_handle_t eh = NULL;
-            if (conn != NULL && esp_tls_get_error_handle(conn, &eh) == ESP_OK && eh != NULL)
+            if (t != NULL && esp_tls_get_error_handle(t, &eh) == ESP_OK && eh != NULL)
                 esp_tls_get_and_clear_last_error(eh, &code, &flags);
             // the TLS layer's own error: -0x3000 (or -0x2700) is a certificate
             // the bundle does not trust, or one out of date
             printf("net: %s:%d: no TLS connection (error -0x%x)\r\n", host, port,
                    (unsigned)(code < 0 ? -code : code));
-            if (conn != NULL)
-                esp_tls_conn_destroy(conn);
+            if (t != NULL)
+                esp_tls_conn_destroy(t);
             return -1;
         }
         int fd = -1;
-        esp_tls_get_conn_sockfd(conn, &fd);
-        for (unsigned i = 0; i < sizeof(tlsConns) / sizeof(tlsConns[0]); i++)
-            if (tlsConns[i].tls == NULL)
-            {
-                tlsConns[i].fd = fd;
-                tlsConns[i].tls = conn;
-                strncpy(peer, host, peerSize - 1);
-                peer[peerSize - 1] = 0;
-                return fd;
-            }
-        esp_tls_conn_destroy(conn);
-        return -1;
+        esp_tls_get_conn_sockfd(t, &fd);
+        if (fd < 0)
+        {
+            esp_tls_conn_destroy(t);
+            return -1;
+        }
+        *conn = t;
+        strncpy(peer, host, peerSize - 1);
+        peer[peerSize - 1] = 0;
+        return fd;
 #else
         printf("net: no TLS in this build\r\n");
         return -1;
@@ -495,6 +571,193 @@ static int lwipConnect(const char *host, int port, int tls, char *peer, int peer
     }
     addressText(&a, peer, peerSize, NULL);
     return fd;
+}
+
+// a TLS connection opened, among those sockets name: its socket, -1 when
+// the table is full (it is closed)
+static int tlsKeep(void *conn, int fd)
+{
+#ifdef SCRIPT_NET_TLS
+    for (unsigned i = 0; i < sizeof(tlsConns) / sizeof(tlsConns[0]); i++)
+        if (tlsConns[i].tls == NULL)
+        {
+            tlsConns[i].fd = fd;
+            tlsConns[i].tls = (esp_tls_t *)conn;
+            return fd;
+        }
+    esp_tls_conn_destroy((esp_tls_t *)conn);
+#else
+    (void)conn, (void)fd;
+#endif
+    return -1;
+}
+
+static int lwipConnect(const char *host, int port, int tls, char *peer, int peerSize)
+{
+    void *conn = NULL;
+    const int fd = openConnection(host, port, tls, &conn, peer, peerSize);
+    return fd >= 0 && conn != NULL ? tlsKeep(conn, fd) : fd;
+}
+
+// ---- a connection made by a task of its own: netConnectBegin() ----
+//
+// The task opens it as lwipConnect() does (the name looked up, the TLS
+// handshake: seconds, most of them the chip's own work) while the script's
+// task goes on; netConnectStep() looks at where it is. One given up
+// (netClose(), the script ended) is closed by its task when that is done.
+// One such task at a time: a connection asked for while another is still
+// being made (one given up, which goes on to its end) waits for its turn,
+// so that two handshakes never share the memory and the processor.
+
+namespace
+{
+enum
+{
+    jobRunning,
+    jobDone,    // made or not: the script's side takes it from here
+    jobDropped, // given up meanwhile: the task ends it
+    jobWaiting, // its task not started yet: another one is at work
+};
+
+struct ConnectJob
+{
+    int state; // atomic
+    int port;
+    int tls;
+    int fd;     // the connection opened, -1: none
+    void *conn; // its esp_tls_t
+    char peer[SCRIPT_NET_PEER_SIZE];
+    char host[1]; // the name, as long as it is
+};
+} // namespace
+
+static ConnectJob *connectJobs[SCRIPT_NET_MAX * 2];
+static int connectTasks = 0; // atomic: the tasks at work (0 or 1)
+
+static void connectEnd(ConnectJob *job)
+{
+#ifdef SCRIPT_NET_TLS
+    if (job->conn != NULL)
+        esp_tls_conn_destroy((esp_tls_t *)job->conn); // closes its socket too
+    else
+#endif
+        if (job->fd >= 0)
+        close(job->fd);
+    free(job);
+}
+
+static void connectTask(void *arg)
+{
+    ConnectJob *job = (ConnectJob *)arg;
+    job->fd = openConnection(job->host, job->port, job->tls, &job->conn, job->peer, sizeof(job->peer));
+    int expected = jobRunning;
+    if (!__atomic_compare_exchange_n(&job->state, &expected, jobDone, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        connectEnd(job); // nobody waits for it any more
+    __atomic_fetch_sub(&connectTasks, 1, __ATOMIC_ACQ_REL);
+#ifdef SCRIPT_NET_TASK_IN_PSRAM
+    vTaskDeleteWithCaps(NULL);
+#else
+    vTaskDelete(NULL);
+#endif
+}
+
+// the job's task started; false: no memory for it
+static bool connectStart(ConnectJob *job)
+{
+    job->state = jobRunning;
+    __atomic_fetch_add(&connectTasks, 1, __ATOMIC_ACQ_REL);
+    // as pressing as the script's task and on its core (the host chose it:
+    // the other one may be the screen's), which the script leaves to it
+    // each time it waits in netConnectStep()
+#ifdef SCRIPT_NET_TASK_IN_PSRAM
+    const BaseType_t made = xTaskCreatePinnedToCoreWithCaps(connectTask, "netconnect", SCRIPT_NET_CONNECT_STACK, job,
+                                                            uxTaskPriorityGet(NULL), NULL, xPortGetCoreID(),
+                                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+    const BaseType_t made = xTaskCreatePinnedToCore(connectTask, "netconnect", SCRIPT_NET_CONNECT_STACK, job,
+                                                    uxTaskPriorityGet(NULL), NULL, xPortGetCoreID());
+#endif
+    if (made == pdPASS)
+        return true;
+    __atomic_fetch_sub(&connectTasks, 1, __ATOMIC_ACQ_REL);
+    printf("net: %s:%d: no memory for the task that connects\r\n", job->host, job->port);
+    return false;
+}
+
+static int lwipConnectBegin(const char *host, int port, int tls)
+{
+    int id = -1;
+    for (unsigned i = 0; i < sizeof(connectJobs) / sizeof(connectJobs[0]) && id < 0; i++)
+        if (connectJobs[i] == NULL)
+            id = (int)i;
+    const size_t length = strlen(host);
+    ConnectJob *job = id >= 0 ? (ConnectJob *)calloc(1, sizeof(ConnectJob) + length) : NULL;
+    if (job == NULL)
+        return -1;
+    memcpy(job->host, host, length + 1);
+    job->port = port;
+    job->tls = tls;
+    job->fd = -1;
+    job->state = jobWaiting;
+    // (another one at work: this one starts at a later step)
+    if (__atomic_load_n(&connectTasks, __ATOMIC_ACQUIRE) == 0 && !connectStart(job))
+    {
+        free(job);
+        return -1;
+    }
+    connectJobs[id] = job;
+    return id;
+}
+
+static int lwipConnectStep(int pending, int timeoutMs, int *conn, char *peer, int peerSize)
+{
+    ConnectJob *job = pending >= 0 && pending < (int)(sizeof(connectJobs) / sizeof(connectJobs[0]))
+                          ? connectJobs[pending]
+                          : NULL;
+    if (job == NULL)
+        return -1;
+    const TickType_t start = xTaskGetTickCount();
+    for (;;)
+    {
+        const int state = __atomic_load_n(&job->state, __ATOMIC_ACQUIRE);
+        // its turn has come
+        if (state == jobWaiting && __atomic_load_n(&connectTasks, __ATOMIC_ACQUIRE) == 0 && !connectStart(job))
+        {
+            connectJobs[pending] = NULL;
+            free(job);
+            return -1;
+        }
+        if (state == jobDone)
+            break;
+        if ((TickType_t)(xTaskGetTickCount() - start) >= pdMS_TO_TICKS(timeoutMs))
+            return 0;
+        vTaskDelay(1);
+    }
+    connectJobs[pending] = NULL;
+    int fd = job->fd;
+    if (fd >= 0 && job->conn != NULL)
+        fd = tlsKeep(job->conn, fd);
+    if (fd >= 0)
+    {
+        strncpy(peer, job->peer, peerSize - 1);
+        peer[peerSize - 1] = 0;
+    }
+    free(job);
+    *conn = fd;
+    return fd >= 0 ? 1 : -1;
+}
+
+static void lwipConnectDrop(int pending)
+{
+    ConnectJob *job = pending >= 0 && pending < (int)(sizeof(connectJobs) / sizeof(connectJobs[0]))
+                          ? connectJobs[pending]
+                          : NULL;
+    if (job == NULL)
+        return;
+    connectJobs[pending] = NULL;
+    int expected = jobRunning;
+    if (!__atomic_compare_exchange_n(&job->state, &expected, jobDropped, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        connectEnd(job); // it was done already, or not started
 }
 
 static int lwipListen(int port)
@@ -728,8 +991,8 @@ static void lwipLocalIP(char *out, int size)
 }
 
 const ScriptNetPort lwipNetPort = {
-    lwipConnect, lwipListen, lwipAccept, lwipUdp, lwipSend, lwipRecv,
-    lwipSendTo,  lwipClose,  lwipPing,   lwipReady, lwipLocalIP,
+    lwipConnect, lwipListen,  lwipAccept, lwipUdp, lwipSend,         lwipRecv,        lwipSendTo,     lwipClose,
+    lwipPing,    lwipReady,   lwipLocalIP, NULL,   NULL,             lwipConnectBegin, lwipConnectStep, lwipConnectDrop,
 };
 
 #endif // SCRIPT_NET_LWIP
@@ -746,6 +1009,8 @@ void registerNetworkBuiltins()
     static const Builtin builtins[] = {
         {"int", "netConnect", "char* host,int port,uint32_t handle", (void *)artiNetConnect, true},
         {"int", "netConnectTLS", "char* host,int port,uint32_t handle", (void *)artiNetConnectTLS, true},
+        {"int", "netConnectBegin", "char* host,int port,int tls,uint32_t handle", (void *)artiNetConnectBegin, true},
+        {"int", "netConnectStep", "int connection,int timeoutMs,uint32_t handle", (void *)artiNetConnectStep, true},
         {"int", "netListen", "int port,uint32_t handle", (void *)artiNetListen, true},
         {"int", "netAccept", "int server,int timeoutMs,uint32_t handle", (void *)artiNetAccept, true},
         {"int", "netUdp", "int localPort,uint32_t handle", (void *)artiNetUdp, true},

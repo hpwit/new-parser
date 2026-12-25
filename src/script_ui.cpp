@@ -597,18 +597,27 @@ static void drawIcon(int x, int y, int w, int h, const char *name, uint32_t rgb,
         return;
     }
     const int scale = w >= 44 && h >= 36 ? 2 : 1;
-    const int left = x + (w - 16 * scale) / 2 + push, top = y + (h - 12 * scale) / 2 + push;
-    for (int row = 0; row < 12; row++)
-        for (int col = 0; col < 16; col++)
+    // the larger drawing on a button that has room for it and not for the
+    // small one doubled
+    const bool large = scale == 1 && w >= 32 && h >= 24;
+    const int index = (int)(icon - scriptUiIcons);
+    const int iconW = large ? SCRIPT_UI_ICON_LARGE_W : 16, iconH = large ? SCRIPT_UI_ICON_LARGE_H : 12;
+    const int left = x + (w - iconW * scale) / 2 + push, top = y + (h - iconH * scale) / 2 + push;
+    for (int row = 0; row < iconH; row++)
+    {
+        const uint32_t dots = large ? scriptUiIconsLarge[index].rows[row] : icon->rows[row];
+        const uint32_t first = 1u << (iconW - 1);
+        for (int col = 0; col < iconW; col++)
         {
-            if ((icon->rows[row] & (0x8000 >> col)) == 0)
+            if ((dots & (first >> col)) == 0)
                 continue;
             int end = col;
-            while (end + 1 < 16 && (icon->rows[row] & (0x8000 >> (end + 1))) != 0)
+            while (end + 1 < iconW && (dots & (first >> (end + 1))) != 0)
                 end++;
             g_ui->fill(left + col * scale, top + row * scale, (end - col + 1) * scale, scale, rgb);
             col = end;
         }
+    }
 }
 
 // ---- the options of a dropdown list: its text, "Pen|Line|Rectangle" ----
@@ -1889,24 +1898,109 @@ static void dialogText(int x, int y, const char *s, int size)
 // ---- a list that opens over the application: a menu's, a dropdown's ----
 
 const int popupCancelled = -1, popupLeft = -2, popupRight = -3;
+// how the left and right arrows are taken: not at all (the right one
+// chooses a line that opens a list of its own), as a menu bar's (the menu
+// beside it), as a second list's (the left one closes it)
+const int popupPlain = 0, popupBar = 1, popupSecond = 2;
 
-// The list under (or over) the rectangle it opens from. Waits for a line
-// to be chosen: a touch, the up and down arrows then Enter or the space
-// bar; Escape or a touch elsewhere closes it. `current` is the line the
-// keyboard starts on. sideways: the left and right arrows close it too (a
-// menu bar goes to the next menu).
+// where the last list was drawn, for the one that opens beside it
+static struct
+{
+    int x, y, w, h, lineH, count;
+} popupBox;
+
+// the lines of the list uiPopup() opened last, and where it was: the list
+// that opens beside one of them (uiPopupBeside()) draws it again
+static char popupLabels[12][SCRIPT_UI_TEXT];
+static int popupCount = 0;
+static struct
+{
+    int x, y, w, h, lineH;
+    bool shown; // still on the screen: a line that opens a list was chosen
+} popupFirst;
+
+// a line whose text ends with '>' opens a list of its own: the mark is
+// drawn as an arrow at the line's right
+static bool opensList(const char *label)
+{
+    const size_t n = strlen(label);
+    return n > 0 && label[n - 1] == '>';
+}
+
+// its text without the mark and the blanks before it
+static const char *popupLabel(const char *label, char *out, size_t size)
+{
+    if (!opensList(label))
+        return label;
+    snprintf(out, size, "%s", label);
+    size_t n = strlen(out);
+    while (n > 0 && (out[n - 1] == '>' || out[n - 1] == ' '))
+        out[--n] = 0;
+    return out;
+}
+
+static void drawPopup(int x, int y, int w, int h, int lineH, int size, char labels[][SCRIPT_UI_TEXT],
+                      const bool *enabled, int count, int hot)
+{
+    char plain[SCRIPT_UI_TEXT];
+    if (console())
+    {
+        // flat rows, peach, their text at their right; the line
+        // chosen orange
+        g_ui->fill(x, y, w, h, 0x000000);
+        for (int i = 0; i < count; i++)
+        {
+            const bool on = i == hot && enabled[i];
+            const char *text = popupLabel(labels[i], plain, sizeof(plain));
+            const int arrow = opensList(labels[i]) ? 12 : 0;
+            const int rowY = y + 2 + i * lineH;
+            g_ui->fill(x + 2, rowY, w - 4, lineH - 2, on ? conOrange : conPeach);
+            drawCaps(x + w - 8 - arrow - textWidth(text, size), rowY + (lineH - 2 - textHeight(size)) / 2 + 1, text,
+                     !enabled[i] ? conDimText : 0x000000, size);
+            for (int k = 0; k < 4 && arrow != 0; k++)
+                g_ui->fill(x + w - 13 + k, rowY + (lineH - 2) / 2 - 3 + k, 1, 7 - 2 * k, 0x000000);
+        }
+    }
+    else
+    {
+        g_ui->fill(x, y, w, h, colBack);
+        bevel(x, y, w, h, colBack, true);
+        for (int i = 0; i < count; i++)
+        {
+            const bool on = i == hot && enabled[i];
+            const int rowY = y + 2 + i * lineH;
+            if (on)
+                g_ui->fill(x + 2, rowY, w - 4, lineH, colSelect);
+            drawLabelText(x + 10, rowY + 4, popupLabel(labels[i], plain, sizeof(plain)), on ? colTitleText : colText,
+                          size, enabled[i]);
+            for (int k = 0; k < 4 && opensList(labels[i]); k++)
+                g_ui->fill(x + w - 12 + k, rowY + lineH / 2 - 3 + k, 1, 7 - 2 * k, on ? colTitleText : colText);
+        }
+    }
+}
+
+// The list under (or over) the rectangle it opens from; beside it when the
+// rectangle has no height (a second list, beside the first one's line).
+// Waits for a line to be chosen: a touch, the up and down arrows then Enter
+// or the space bar; Escape or a touch elsewhere closes it. `current` is the
+// line the keyboard starts on. arrows: what the left and right ones do
+// (popupPlain...).
 static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEXT], const bool *enabled, int count,
-                     int current, bool sideways)
+                     int current, int arrows)
 {
     if (count <= 0)
         return popupCancelled;
     const int W = g_ui->width(), H = g_ui->height();
     const int size = console() ? 1 : big(W) ? 2 : 1;
     const int lineH = textHeight(size) + (compact() ? 4 : console() ? 6 : 8);
-    int w = aw;
+    int w = ah > 0 ? aw : 0;
+    char plain[SCRIPT_UI_TEXT];
     for (int i = 0; i < count; i++)
-        if (textWidth(labels[i], size) + 24 > w)
-            w = textWidth(labels[i], size) + 24;
+    {
+        const int need = textWidth(popupLabel(labels[i], plain, sizeof(plain)), size) + 24 + (opensList(labels[i]) ? 12 : 0);
+        if (need > w)
+            w = need;
+    }
     if (w > W)
         w = W;
     // as many lines as the screen has room for
@@ -1914,11 +2008,20 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
         count = (H - 4) / lineH;
     const int h = count * lineH + 4;
     int x = ax + w > W ? W - w : ax;
+    // (a second list that has no room at the first one's right: at its left)
+    if (ah == 0 && ax + w > W && ax - aw - w + 4 >= 0)
+        x = ax - aw - w + 4;
     if (x < 0)
         x = 0;
     int y = ay + ah;
     if (y + h > H)
-        y = ay - h >= 0 ? ay - h : H - h;
+        y = ah > 0 && ay - h >= 0 ? ay - h : H - h;
+    popupBox.x = x;
+    popupBox.y = y;
+    popupBox.w = w;
+    popupBox.h = h;
+    popupBox.lineH = lineH;
+    popupBox.count = count;
 
     int hot = current >= 0 && current < count ? current : 0;
     for (int n = 0; n < count && !enabled[hot]; n++)
@@ -1931,32 +2034,7 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
     {
         if (redraw)
         {
-            if (console())
-            {
-                // flat rows, peach, their text at their right; the line
-                // chosen orange
-                g_ui->fill(x, y, w, h, 0x000000);
-                for (int i = 0; i < count; i++)
-                {
-                    const bool on = i == hot && enabled[i];
-                    g_ui->fill(x + 2, y + 2 + i * lineH, w - 4, lineH - 2, on ? conOrange : conPeach);
-                    drawCaps(x + w - 8 - textWidth(labels[i], size), y + 2 + i * lineH + (lineH - 2 - textHeight(size)) / 2 + 1,
-                             labels[i], !enabled[i] ? conDimText : 0x000000, size);
-                }
-            }
-            else
-            {
-                g_ui->fill(x, y, w, h, colBack);
-                bevel(x, y, w, h, colBack, true);
-                for (int i = 0; i < count; i++)
-                {
-                    const bool on = i == hot && enabled[i];
-                    if (on)
-                        g_ui->fill(x + 2, y + 2 + i * lineH, w - 4, lineH, colSelect);
-                    drawLabelText(x + 10, y + 2 + i * lineH + 4, labels[i], on ? colTitleText : colText, size,
-                                  enabled[i]);
-                }
-            }
+            drawPopup(x, y, w, h, lineH, size, labels, enabled, count, hot);
             g_ui->present();
             redraw = false;
         }
@@ -2011,10 +2089,14 @@ static int popupList(int ax, int ay, int aw, int ah, char labels[][SCRIPT_UI_TEX
                 result = enabled[hot] ? hot : popupCancelled;
             else if (key == SCRIPT_UI_KEY_ESCAPE || key == SCRIPT_UI_KEY_TAB)
                 result = popupCancelled;
-            else if (sideways && key == SCRIPT_UI_KEY_LEFT)
+            else if (arrows == popupBar && key == SCRIPT_UI_KEY_LEFT)
                 result = popupLeft;
-            else if (sideways && key == SCRIPT_UI_KEY_RIGHT)
+            else if (arrows == popupBar && key == SCRIPT_UI_KEY_RIGHT)
                 result = popupRight;
+            else if (arrows == popupSecond && key == SCRIPT_UI_KEY_LEFT)
+                result = popupCancelled;
+            else if (arrows == popupPlain && key == SCRIPT_UI_KEY_RIGHT && enabled[hot] && opensList(labels[hot]))
+                result = hot;
         }
         if (result == -4)
             g_ui->wait(10);
@@ -2047,7 +2129,7 @@ static void openMenu(int menu)
             }
         const Widget *m = &ui.widgets[menu];
         drawWidget(menu, true);
-        const int chosen = popupList(m->x, m->y, m->w, m->h - 2, labels, enabled, count, 0, true);
+        const int chosen = popupList(m->x, m->y, m->w, m->h - 2, labels, enabled, count, 0, popupBar);
         drawWindow();
         if (chosen >= 0)
             item = items[chosen];
@@ -2095,7 +2177,7 @@ static bool openDropdown(int i)
         enabled[n] = true;
     }
     drawWidget(i, true);
-    const int chosen = popupList(w->x, w->y, w->w, w->h, labels, enabled, count, w->value, false);
+    const int chosen = popupList(w->x, w->y, w->w, w->h, labels, enabled, count, w->value, popupPlain);
     drawWindow();
     if (chosen < 0 || chosen == w->value)
         return false;
@@ -2464,6 +2546,8 @@ void scriptUiRelease()
 void scriptUiBegin(const char *title, uint32_t handle)
 {
     appKeys = false;
+    popupFirst.shown = false;
+    popupCount = 0;
     if (g_ui == NULL)
     {
         printf("uiBegin: no screen for applications on this platform\r\n");
@@ -2547,10 +2631,36 @@ int scriptUiIcon(int x, int y, int w, int h, const char *name)
     return id;
 }
 
+static int readOptions(const char *options, char labels[][SCRIPT_UI_TEXT], bool *enabled)
+{
+    int count = optionCount(options);
+    if (count > 12)
+        count = 12;
+    for (int n = 0; n < count; n++)
+    {
+        optionAt(options, n, labels[n], SCRIPT_UI_TEXT);
+        enabled[n] = true;
+    }
+    return count;
+}
+
+// the window as it was before a list, at once
+static void popupGone()
+{
+    popupFirst.shown = false;
+    ui.wasDown = false;
+    ui.captured = -1;
+    drawWindow();
+    drawDirty();
+}
+
 // A list that opens under a widget (a button's menu): the options of
 // "Small|Normal|Large" (12 at most), `current` shown as the one in use (-1:
 // none). The number of the one chosen, from 0; -1 when it is closed without
-// a choice (Escape, a touch elsewhere).
+// a choice (Escape, a touch elsewhere). An option whose text ends with '>'
+// ("Size >") has a list of its own, an arrow drawn at its right: chosen
+// (the right arrow chooses it too), the list stays on the screen for
+// uiPopupBeside() to open the second one.
 int scriptUiPopup(int id, const char *options, int current)
 {
     if (!ready("uiPopup"))
@@ -2558,22 +2668,54 @@ int scriptUiPopup(int id, const char *options, int current)
     Widget *w = widgetOf(id);
     if (w == NULL || options == NULL)
         return -1;
-    static char labels[12][SCRIPT_UI_TEXT];
+    if (popupFirst.shown)
+        popupGone();
     bool enabled[12];
-    int count = optionCount(options);
-    if (count > 12)
-        count = 12;
-    for (int n = 0; n < count; n++)
+    popupCount = readOptions(options, popupLabels, enabled);
+    const int chosen = popupList(w->x, w->y, w->w, w->h, popupLabels, enabled, popupCount, current, popupPlain);
+    popupFirst.x = popupBox.x;
+    popupFirst.y = popupBox.y;
+    popupFirst.w = popupBox.w;
+    popupFirst.h = popupBox.h;
+    popupFirst.lineH = popupBox.lineH;
+    if (chosen >= 0 && chosen < popupBox.count && opensList(popupLabels[chosen]))
     {
-        optionAt(options, n, labels[n], sizeof(labels[n]));
-        enabled[n] = true;
+        // left as it is, its line chosen; whatever comes next (uiUpdate()
+        // if no list does) draws the window again
+        popupCount = popupBox.count;
+        popupFirst.shown = true;
+        ui.wasDown = false;
+        ui.captured = -1;
+        return chosen;
     }
-    const int chosen = popupList(w->x, w->y, w->w, w->h, labels, enabled, count, current, false);
-    ui.wasDown = false;
-    ui.captured = -1;
     // the window as it was, at once: another list may open right after
-    drawWindow();
-    drawDirty();
+    popupGone();
+    return chosen >= 0 ? chosen : -1;
+}
+
+// A second list, beside the line `line` of the one uiPopup() just gave
+// (which stays on the screen behind it, that line chosen): a menu's own
+// list. The number of the option chosen; -1 when it is closed without a
+// choice (Escape, the left arrow, a touch elsewhere): uiPopup() again shows
+// the first list.
+int scriptUiPopupBeside(int line, const char *options, int current)
+{
+    if (!ready("uiPopupBeside"))
+        return -1;
+    if (options == NULL || popupCount <= 0 || line < 0 || line >= popupCount)
+        return -1;
+    static char labels[12][SCRIPT_UI_TEXT];
+    bool enabled[12], all[12];
+    for (int n = 0; n < 12; n++)
+        all[n] = true;
+    const int count = readOptions(options, labels, enabled);
+    const int size = console() ? 1 : big(g_ui->width()) ? 2 : 1;
+    if (!popupFirst.shown)
+        drawPopup(popupFirst.x, popupFirst.y, popupFirst.w, popupFirst.h, popupFirst.lineH, size, popupLabels, all,
+                  popupCount, line);
+    const int chosen = popupList(popupFirst.x + popupFirst.w - 2, popupFirst.y + line * popupFirst.lineH, popupFirst.w,
+                                 0, labels, enabled, count, current, popupSecond);
+    popupGone();
     return chosen >= 0 ? chosen : -1;
 }
 
@@ -3843,6 +3985,9 @@ int scriptUiUpdate()
 {
     if (!ready("uiUpdate"))
         return -1;
+    // (a first list left on the screen, no second one opened: gone)
+    if (popupFirst.shown)
+        popupGone();
     // the caret of the text box the keyboard is in blinks
     ui.ticks++;
     if (ui.ticks % 40 == 0 && ui.focusShown && ui.focus >= 0 && ui.widgets[ui.focus].kind == uiTextBoxKind)
@@ -3990,6 +4135,7 @@ void registerUiBuiltins()
         {"int", "uiButton", "int x,int y,int w,int h,char* text", (void *)scriptUiButton},
         {"int", "uiIcon", "int x,int y,int w,int h,char* name", (void *)scriptUiIcon},
         {"int", "uiPopup", "int widget,char* options,int current", (void *)scriptUiPopup},
+        {"int", "uiPopupBeside", "int line,char* options,int current", (void *)scriptUiPopupBeside},
         {"int", "uiLabel", "int x,int y,int w,int h,char* text", (void *)scriptUiLabel},
         {"int", "uiCheckbox", "int x,int y,int w,int h,char* text", (void *)scriptUiCheckbox},
         {"int", "uiSlider", "int x,int y,int w,int h,int minimum,int maximum", (void *)scriptUiSlider},

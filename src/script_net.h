@@ -10,6 +10,9 @@
 //
 //   int s = netConnect("example.com", 80);        // TCP; -1: no
 //   int t = netConnectTLS("example.com", 443);    // TLS, the server checked
+//   int b = netConnectBegin("example.com", 443, 1);  // the same (1: TLS) made by a
+//   while (netConnectStep(b, 50) == 0) { ... }    // task of its own, the script going
+//                                                 // on: 1 made, 0 not yet, -1 no (closed)
 //   int srv = netListen(23);                      // a TCP server
 //   int c = netAccept(srv, 1000);                 // a client, up to 1 s; -1: none
 //   int u = netUdp(4210);                         // UDP, on that local port (0: any)
@@ -33,6 +36,11 @@
 #define SCRIPT_NET_MAX 8
 #define SCRIPT_NET_CONNECT_TIMEOUT_MS 5000
 #define SCRIPT_NET_TLS_TIMEOUT_MS 10000
+// the stack of the task that makes a connection for netConnectBegin() (in
+// the PSRAM where ESP-IDF allows it: script_net.cpp)
+#ifndef SCRIPT_NET_CONNECT_STACK
+#define SCRIPT_NET_CONNECT_STACK 8192
+#endif
 
 // room for a peer's address (a dotted IPv4 address, or a TLS server's name)
 #define SCRIPT_NET_PEER_SIZE 48
@@ -67,6 +75,16 @@ struct ScriptNetPort
     // Optional pair for hosts whose heap cannot hold an atomic lock.
     void (*lockSlots)() = NULL;
     void (*unlockSlots)() = NULL;
+    // Optional: a connection made while the script goes on
+    // (netConnectBegin(), netConnectStep()). connectBegin starts it and
+    // gives a number for it, >= 0, which is not yet a connection's;
+    // connectStep waits for it up to timeoutMs: 1 made (the connection in
+    // *conn, its peer in peer), 0 not yet, -1 it failed; after 1 or -1 the
+    // number is no longer used. connectDrop gives up one that is not made.
+    // Without them netConnectBegin() makes the whole connection at once.
+    int (*connectBegin)(const char *host, int port, int tls) = NULL;
+    int (*connectStep)(int pending, int timeoutMs, int *conn, char *peer, int peerSize) = NULL;
+    void (*connectDrop)(int pending) = NULL;
 };
 void scriptSetNetPort(const ScriptNetPort *port);
 
