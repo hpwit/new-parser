@@ -4632,6 +4632,22 @@ static void runCompileProgressTest()
         printf("       %d calls with no callback set\n", progressCalls);
         ok = false;
     }
+    // setCompileIdle(): called more often than the percentage moves, with no
+    // progress callback too; not once it is taken away
+    static int idles;
+    idles = 0;
+    setCompileIdle([] { idles++; });
+    free(bin);
+    bin = parseScriptToBinary(good, &size);
+    setCompileIdle(NULL);
+    const int during = idles;
+    free(bin);
+    bin = parseScriptToBinary(good, &size);
+    if (during < 10 || idles != during)
+    {
+        printf("       setCompileIdle(): %d calls, then %d\n", during, idles - during);
+        ok = false;
+    }
     free(bin);
     if (ok)
     {

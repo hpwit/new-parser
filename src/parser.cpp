@@ -3489,6 +3489,7 @@ void Parser::parseCompoundValue()
 
 void Parser::parseStatement()
 {
+    compileIdle();
 
 #ifdef PARSER_DEBUG
     updateMem();

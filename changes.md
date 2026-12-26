@@ -4,6 +4,11 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### Large functions compile faster, and the other tasks run meanwhile
+
+- **A script with a very long function compiles faster.** For each line of a function the optimizer looked at all the lines after it, to find whether a loop ended there: a hundred million steps for the 5,000-line NES emulator, whose processor is one function. It now finds them all in one pass. The machine code is the same, byte for byte (131 scripts compared).
+- **`setCompileIdle(f)`**: `f` is called often during a compile, even while the percentage stays where it is, so that a host can let its other tasks run.
+
 ### Applications: the caret of a text box moves
 
 - **In `uiTextBox()` and in `uiInput()`'s line the caret goes where one wants it**: the left and right arrows, Home and End, or a finger put between two letters, then slid. A character goes in where the caret is; backspace takes out the one before it, Delete the one after. Between two letters it is a thin line, a little taller than they are; at the end of the text the applications look as they did, pixel for pixel. A text longer than its box shows what is around the caret, not always its end. The host's `key()` gives 132, 133 and 134 for Home, End and Delete (`SCRIPT_UI_KEY_HOME`...); one that does not give them loses nothing else.

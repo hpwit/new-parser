@@ -28,6 +28,15 @@ typedef void (*CompileProgressFunction)(int percent, const char *stage, void *ct
 
 void setCompileProgress(CompileProgressFunction fn, void *ctx);
 
+// A function called often while a script compiles (at each statement, at
+// each of the optimizer's rounds), whether the percentage moves or not:
+// where a host with other tasks lets them run now and then. A script with
+// one very long function can keep the same percentage for seconds, longer
+// than an esp32's task watchdog waits. It must look at the clock and
+// return at once most of the time, and not compile, load or free a script.
+// NULL: none (the default).
+void setCompileIdle(void (*fn)());
+
 // For the compiler itself: where each step ends, in percent, from the share
 // of the time each takes compiling Valmora, Ironforge and Tetris...
 #define PROGRESS_PARSED 21          // reading and parsing
@@ -41,6 +50,7 @@ void setCompileProgress(CompileProgressFunction fn, void *ctx);
 #define PROGRESS_ASSEMBLED 99       // the jumps, the data
 
 // ...and a step reached, or part of one done.
+void compileIdle();
 void compileProgressStart();
 bool compileProgressWanted();
 void compileProgress(int percent, const char *stage);

@@ -4,6 +4,7 @@
 
 static CompileProgressFunction progressFunction = NULL;
 static void *progressContext = NULL;
+static void (*idleFunction)() = NULL;
 static int lastPercent = -1;
 static const char *lastStage = NULL;
 static int rangeFrom = 0;
@@ -14,6 +15,14 @@ void setCompileProgress(CompileProgressFunction fn, void *ctx)
 {
     progressFunction = fn;
     progressContext = ctx;
+}
+
+void setCompileIdle(void (*fn)()) { idleFunction = fn; }
+
+void compileIdle()
+{
+    if (idleFunction != NULL)
+        idleFunction();
 }
 
 void compileProgressStart()
@@ -45,6 +54,7 @@ void compileProgressStep(uint32_t done, uint32_t total)
 
 void compileProgress(int percent, const char *stage)
 {
+    compileIdle();
     if (progressFunction == NULL)
         return;
     if (percent > 100)

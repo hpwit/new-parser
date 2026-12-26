@@ -2810,6 +2810,14 @@ if (!exec.isExeExists())
 
 A float argument or return value travels as its 32-bit pattern: use `Arguments::add(float)`, and read a float result with `memcpy(&f, &result, 4)`. A structure goes as its address: `args.add((int)(uintptr_t)&myStruct)`.
 
+### `setCompileIdle()`
+
+```cpp
+void setCompileIdle(void (*idle)());
+```
+
+A function called often while a script compiles, whether the percentage moves or not: where a sketch with other tasks lets them run now and then (a `vTaskDelay(1)` every 300 ms, say), so that a long compile neither starves them nor wakes the task watchdog. It must look at the clock and return at once most of the time. `NULL`: none.
+
 ### `setCompileProgress()`
 
 ```cpp

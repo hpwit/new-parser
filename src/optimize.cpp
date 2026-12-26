@@ -2985,6 +2985,23 @@ static bool constantBase(LineFlow *f, int i, int at)
     return false;
 }
 
+// For each line, the last line at or after it that branches to it (-1:
+// none): where the loop that starts there ends. Filled in one pass; looked
+// for line by line, a function of 14000 lines took 100 million steps, half
+// a minute on a board. NULL without memory; free() it.
+static int *loopEnds(const LineFlow *f)
+{
+    int *last = (int *)malloc(sizeof(int) * (f->n > 0 ? f->n : 1));
+    if (last == NULL)
+        return NULL;
+    for (int k = 0; k < f->n; k++)
+        last[k] = -1;
+    for (int i = 0; i < f->n; i++)
+        if (f->target[i] >= 0 && f->target[i] <= i)
+            last[f->target[i]] = i;
+    return last;
+}
+
 static int allocateFunction(Text *text, int start, int end)
 {
     LineFlow f;
@@ -2993,8 +3010,10 @@ static int allocateFunction(Text *text, int start, int end)
     int n = f.n;
     long *weight = (long *)malloc(sizeof(long) * (n > 0 ? n : 1));
     LoopCandidate *cand = (LoopCandidate *)malloc(sizeof(LoopCandidate) * LOOP_MAX_CANDIDATES);
-    if (weight == NULL || cand == NULL)
+    int *loopEnd = loopEnds(&f);
+    if (weight == NULL || cand == NULL || loopEnd == NULL)
     {
+        free(loopEnd);
         free(weight);
         free(cand);
         freeFlow(&f);
@@ -3019,10 +3038,7 @@ static int allocateFunction(Text *text, int start, int end)
     // One candidate per loop and symbol it loads with l32r.
     for (int k = 0; k < n; k++)
     {
-        int b = -1;
-        for (int i = k; i < n; i++)
-            if (f.target[i] == k)
-                b = i;
+        const int b = loopEnd[k];
         if (b < 0)
             continue;
         int at = loopPreheader(&f, k, b);
@@ -3185,6 +3201,7 @@ static int allocateFunction(Text *text, int start, int end)
                 inserted++;
             }
     free(owner);
+    free(loopEnd);
     free(weight);
     free(cand);
     freeFlow(&f);
@@ -3629,13 +3646,11 @@ static int hoistInvariantLines(Text *text, int start, int end)
     LineFlow f;
     if (!buildFlow(text, start, end, &f))
         return 0;
+    int *loopEnd = loopEnds(&f);
     int moved = 0;
-    for (int k = 0; k < f.n && moved == 0; k++)
+    for (int k = 0; loopEnd != NULL && k < f.n && moved == 0; k++)
     {
-        int b = -1;
-        for (int i = k; i < f.n; i++)
-            if (f.target[i] == k)
-                b = i;
+        const int b = loopEnd[k];
         if (b < 0)
             continue;
         int at = loopPreheader(&f, k, b);
@@ -3672,6 +3687,7 @@ static int hoistInvariantLines(Text *text, int start, int end)
             moved++;
         }
     }
+    free(loopEnd);
     freeFlow(&f);
     return moved;
 }
@@ -3690,15 +3706,22 @@ static int packTemporaries(Text *text, int start, int end)
         if (!buildFlow(text, start, end, &f))
             return renamed;
         int before = renamed;
-        for (int d = 0; d < f.n; d++)
+        // the first line that this one or one after it branches back to
+        // (f.n: none): a line at or after it is in a loop
+        int *firstTarget = (int *)malloc(sizeof(int) * (f.n > 0 ? f.n : 1));
+        for (int b = f.n - 1, first = f.n; b >= 0 && firstTarget != NULL; b--)
+        {
+            if (f.target[b] >= 0 && f.target[b] < first)
+                first = f.target[b];
+            firstTarget[b] = first;
+        }
+        for (int d = 0; firstTarget != NULL && d < f.n; d++)
         {
             bool done = false;
             uint32_t x = f.def[d];
             if (x == 0 || (x & (x - 1)) != 0 || (x & 0x00f8) == 0 || (f.use[d] & x) != 0)
                 continue; // writes one of a3..a7, not reading it
-            bool inLoop = false;
-            for (int b = d; b < f.n && !inLoop; b++)
-                inLoop = f.target[b] >= 0 && f.target[b] <= d;
+            const bool inLoop = firstTarget[d] <= d;
             char op[24];
             size_t opLen = strcspn(f.line[d], " ");
             if (!inLoop || opLen >= sizeof(op))
@@ -3767,6 +3790,7 @@ static int packTemporaries(Text *text, int start, int end)
             if (done)
                 d = u;
         }
+        free(firstTarget);
         freeFlow(&f);
         if (renamed == before)
             break;
@@ -3816,6 +3840,7 @@ void allocateLoopRegisters(Text *text)
                 // next to the line using it
                 for (int round = 0; round < 8; round++)
                 {
+                    compileIdle();
                     end -= eraseBlankLines(text, i + 1, end);
                     if (tidyFunction(text, i + 1, end) == 0)
                         break;
@@ -3823,16 +3848,20 @@ void allocateLoopRegisters(Text *text)
                 end -= eraseBlankLines(text, i + 1, end);
                 for (int guard = 0; guard < 64; guard++)
                 {
+                    compileIdle();
                     int h = hoistInvariantLines(text, i + 1, end);
                     if (h == 0)
                         break;
                     end += h;
                     end -= eraseBlankLines(text, i + 1, end);
                 }
+                compileIdle();
                 packTemporaries(text, i + 1, end);
+                compileIdle();
                 end += allocateFunction(text, i + 1, end);
                 for (int round = 0; round < 8; round++)
                 {
+                    compileIdle();
                     end -= eraseBlankLines(text, i + 1, end);
                     end -= foldCopies(text, i + 1, end);
                     if (tidyFunction(text, i + 1, end) == 0)
