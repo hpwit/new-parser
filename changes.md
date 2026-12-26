@@ -4,6 +4,10 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### Applications: the caret of a text box moves
+
+- **In `uiTextBox()` and in `uiInput()`'s line the caret goes where one wants it**: the left and right arrows, Home and End, or a finger put between two letters, then slid. A character goes in where the caret is; backspace takes out the one before it, Delete the one after. Between two letters it is a thin line, a little taller than they are; at the end of the text the applications look as they did, pixel for pixel. A text longer than its box shows what is around the caret, not always its end. The host's `key()` gives 132, 133 and 134 for Home, End and Delete (`SCRIPT_UI_KEY_HOME`...); one that does not give them loses nothing else.
+
 ### Applications: icons, a button's menu, text and pictures in a canvas, keys to tap in `uiInput()`
 
 - **`uiIcon(x, y, w, h, "home")`** is a button that shows an icon in place of a text. Thirteen come with the toolkit (`src/script_ui_icons.h`, 16 x 12 dots each): `back`, `forward`, `up`, `down`, `home`, `close`, `menu`, `keyboard`, `reload`, `search`, `ok`, `plus`, `minus`. Each dot is a pixel, two on a large button; the icon is greyed with its button, and follows its colours in the three looks. In all the rest it is a button: `uiOnPress()`, `uiKey()`, and `icon.text = "close";` shows another icon.

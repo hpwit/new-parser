@@ -149,7 +149,7 @@ int main()
 ```
 
 - **`uiLabel()`** writes a text on the window.
-- **`uiTextBox()`** is a line you can type in. Touch it, or reach it with Tab or the arrows: a caret blinks in it, and what you type on the keyboard goes into it. The backspace key deletes the last character.
+- **`uiTextBox()`** is a line you can type in. Touch it, or reach it with Tab or the arrows: a caret blinks in it, and what you type on the keyboard goes into it. The caret moves: with the left and right arrows, Home and End, or with a finger put between two letters (slide it to go further). What you type goes in where the caret is; backspace deletes the character before it, Delete the one after.
 - **`name.text`** is the text in the box. This is a *property*: it is read with `name.text` and changed with `name.text = "..."`. Every widget has a `text`.
 - **The box is a global variable** (`int name;` above the functions) because `onGreet()` and `onClear()` need it. A widget that only `main()` uses, like the buttons, can stay a local variable.
 - **`uiOnPress(name, onGreet)`** on a text box sets what the Enter key does while typing in it.
@@ -504,7 +504,7 @@ void onSave(int id)
 
 ![The name of the file asked for](ui/8_paint_save.png)
 
-- **`uiInput(title, label, initial)`** opens a window with a line to type in and the buttons OK and Cancel. It returns what was typed, or an empty text when cancelled. Without a keyboard, OK keeps the name proposed.
+- **`uiInput(title, label, initial)`** opens a window with a line to type in, whose caret moves as a text box's, and the buttons OK and Cancel. It returns what was typed, or an empty text when cancelled. Without a keyboard, OK keeps the name proposed.
 - **`uiCanvasSave(canvas, name)`** and **`uiCanvasLoad(canvas, name)`** write and read the picture in a file next to the script, named `drawing.lsp` here (`.lsp` is added to a name without an extension). They return 0, or -1 when it failed.
 - **The script remembers whether the drawing changed** (`changed`), to ask before erasing it in New, Open and Quit:
 

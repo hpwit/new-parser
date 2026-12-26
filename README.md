@@ -2379,7 +2379,7 @@ int main()
 |`int uiLabel(int x, int y, int w, int h, char *text)`|a text|
 |`int uiCheckbox(int x, int y, int w, int h, char *text)`|a box to tick: `uiValue()` 0 or 1|
 |`int uiSlider(int x, int y, int w, int h, int min, int max)`|a slider: `uiValue()` from min to max|
-|`int uiTextBox(int x, int y, int w, int h, char *text)`|a line to type in (95 characters): `uiText()`, or its `text` property, is what was typed|
+|`int uiTextBox(int x, int y, int w, int h, char *text)`|a line to type in (95 characters): `uiText()`, or its `text` property, is what was typed. The caret moves with the left and right arrows, Home, End, or a finger|
 |`int uiDropdown(int x, int y, int w, int h, char *options)`|a list of options (`"Pen\|Line\|Box"`, 12 at most): `uiValue()` is the number of the one chosen, `uiText()` that option|
 |`int uiMenu(char *title)`, `int uiMenuItem(int menu, char *text)`|a menu in the bar under the title, and a line of it: a widget like a button (`uiOnPress()`, `uiKey()`, the properties)|
 |`int uiCanvas(int x, int y, int w, int h)`|a picture the script draws in (2 bytes a pixel; -1 without the memory). Its function is called while a finger moves on it, when it lifts, and when the host cancels the touch: `uiPointerX()`, `uiPointerY()`, `uiPointerDown()` (1 down, 0 lifted, -1 cancelled)|

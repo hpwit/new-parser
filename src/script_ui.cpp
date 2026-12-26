@@ -54,6 +54,8 @@ struct Widget
     char text[SCRIPT_UI_TEXT] = "";
     const globalcall *function = NULL;
     bool icon = false; // a button that shows the icon its text names (uiIcon())
+    // a text box: the caret (before which character) and the first one shown
+    int16_t caret = 0, view = 0;
 };
 
 // The look, the one of a classic Windows application: a grey window, a navy
@@ -1127,6 +1129,133 @@ static int fieldSize(int h)
     return 1;
 }
 
+// ---- a line one types in: uiTextBox(), and uiInput()'s ----
+
+// the width of n characters of s
+static int partWidth(const char *s, int n, int size)
+{
+    char part[256];
+    snprintf(part, sizeof(part), "%.*s", n, s);
+    return textWidth(part, size);
+}
+
+// The first character shown in `room` pixels, from the one before: moved
+// only as much as the caret asks to stay in view, and the room at the
+// right filled when there is text on the left to fill it with.
+static int fieldView(const char *text, int caret, int view, int room, int size)
+{
+    const int n = (int)strlen(text);
+    if (view > caret)
+        view = caret;
+    while (view < caret && partWidth(text + view, caret - view, size) > room)
+        view++;
+    while (view > 0 && textWidth(text + view - 1, size) <= room)
+        view--;
+    return view > n ? n : view;
+}
+
+// how many characters have room from the first one shown
+static int fieldShown(const char *text, int view, int room, int size)
+{
+    int n = (int)strlen(text + view);
+    while (n > 0 && partWidth(text + view, n, size) > room)
+        n--;
+    return n;
+}
+
+// where the caret goes for a finger dx pixels from the text's left
+static int fieldCaretAt(const char *text, int view, int room, int size, int dx)
+{
+    if (dx < 0)
+        return view > 0 ? view - 1 : 0; // (slid out on the left: the text follows)
+    const int n = fieldShown(text, view, room, size);
+    int before = 0;
+    for (int i = 0; i < n; i++)
+    {
+        const int after = partWidth(text + view, i + 1, size);
+        if (dx < (before + after) / 2)
+            return view + i;
+        before = after;
+    }
+    return text[view + n] != 0 && dx > room ? view + n + 1 : view + n;
+}
+
+// The caret between two characters: a thin line before the next one's
+// left, this far from the text's left.
+const int caretWide = 2;
+static int fieldCaretX(const char *text, int view, int caret, int size)
+{
+    return partWidth(text + view, caret - view + 1, size) - partWidth(text + caret, 1, size) -
+           (size > 1 ? caretWide : 1);
+}
+
+// drawn: a little taller than the letters, and in the console look white
+// among its orange ones, to be told from them
+static void thinCaret(int x, int y, int h, int size, uint32_t color)
+{
+    g_ui->fill(x, y - 2, size > 1 ? caretWide : 1, h + 4, console() ? 0xFFFFFF : color);
+}
+
+// A key in the line: a character where the caret is, the one before or
+// after it taken out, the caret moved. False: not a key of the line's.
+static bool fieldKey(char *text, size_t room, int *caret, int key)
+{
+    const int n = (int)strlen(text);
+    int at = *caret < 0 ? 0 : *caret > n ? n : *caret;
+    if (key >= 32 && key < 127)
+    {
+        if ((size_t)n + 1 < room)
+        {
+            memmove(text + at + 1, text + at, (size_t)(n - at) + 1);
+            text[at++] = (char)key;
+        }
+    }
+    else if (key == 8 || key == 127)
+    {
+        if (at > 0)
+        {
+            memmove(text + at - 1, text + at, (size_t)(n - at) + 1);
+            at--;
+        }
+    }
+    else if (key == SCRIPT_UI_KEY_DELETE)
+    {
+        if (at < n)
+            memmove(text + at, text + at + 1, (size_t)(n - at));
+    }
+    else if (key == SCRIPT_UI_KEY_LEFT)
+        at -= at > 0 ? 1 : 0;
+    else if (key == SCRIPT_UI_KEY_RIGHT)
+        at += at < n ? 1 : 0;
+    else if (key == SCRIPT_UI_KEY_HOME)
+        at = 0;
+    else if (key == SCRIPT_UI_KEY_END)
+        at = n;
+    else
+        return false;
+    *caret = at;
+    return true;
+}
+
+// a text box's text: its left, its room, its size
+struct FieldPlace
+{
+    int x, room, size;
+};
+static FieldPlace fieldPlace(const Widget *w)
+{
+    if (!console())
+    {
+        const int size = fieldSize(w->h);
+        return {w->x + 6, w->w - 12 - 2 * size, size};
+    }
+    const int bar = w->h / 8 > 3 ? w->h / 8 : 3;
+    int size = 3;
+    while (size > 1 && textHeight(size) > w->h - 8)
+        size--;
+    return {w->x + bar + 6, w->w - 2 * bar - 12 - 4 * size, size};
+}
+
 // A list in either look: its lines from the first shown, the one chosen
 // marked, a bar at its right when there are more lines than room.
 static void drawList(int i)
@@ -1340,20 +1469,24 @@ static void drawConsoleWidget(int i, bool pressed)
         roundRect(w->x, w->y, bar, w->h, bar / 2, line);
         roundRect(w->x + w->w - bar, w->y, bar, w->h, bar / 2, line);
         g_ui->fill(w->x, w->y + w->h - 3, w->w, 3, line);
-        int size = 3;
-        while (size > 1 && textHeight(size) > w->h - 8)
-            size--;
+        const FieldPlace place = fieldPlace(w);
+        const int size = place.size;
         consoleTyped = true; // as typed, with its small letters
-        const char *shown = w->text;
-        while (*shown != 0 && textWidth(shown, size) > w->w - 2 * bar - 12 - 4 * size)
-            shown++;
+        w->view = (int16_t)fieldView(w->text, w->caret, w->view, place.room, size);
+        char shown[SCRIPT_UI_TEXT];
+        snprintf(shown, sizeof(shown), "%.*s", fieldShown(w->text, w->view, place.room, size), w->text + w->view);
         const int ty = w->y + (w->h - 3 - textHeight(size)) / 2 + textDrop(size) / 2;
         const uint32_t typed = !w->enabled ? conDimText : ink >= 0 ? (uint32_t)ink : conOrange;
-        drawText(w->x + bar + 6, ty, shown, typed, size);
-        // the caret: a block where the next letter goes
+        drawText(place.x, ty, shown, typed, size);
+        // the caret: a block where the next letter goes, a line between two
         if (focused && (ui.ticks / 40) % 2 == 0)
-            g_ui->fill(w->x + bar + 6 + textWidth(shown, size) + (*shown != 0 ? size : 0), ty, 3 * size,
-                       textHeight(size) - textDrop(size), typed);
+        {
+            const int high = textHeight(size) - textDrop(size);
+            if (w->text[w->caret] == 0)
+                g_ui->fill(place.x + textWidth(shown, size) + (shown[0] != 0 ? size : 0), ty, 3 * size, high, typed);
+            else
+                thinCaret(place.x + fieldCaretX(w->text, w->view, w->caret, size), ty, high, size, typed);
+        }
         consoleTyped = false;
         break;
     }
@@ -1516,21 +1649,29 @@ static void drawWidget(int i, bool pressed)
     }
     case uiTextBoxKind:
     {
-        // a white field one types in: the end of the text if it is longer
+        // a white field one types in: what is around the caret if the text
+        // is longer
         const uint32_t field = !w->enabled ? colBack : w->backColor >= 0 ? (uint32_t)w->backColor : colField;
         g_ui->fill(w->x, w->y, w->w, w->h, field);
         bevel(w->x, w->y, w->w, w->h, colField, false);
-        const int size = fieldSize(w->h);
-        const char *shown = w->text;
-        while (*shown != 0 && textWidth(shown, size) > w->w - 12 - 2 * size)
-            shown++;
+        const FieldPlace place = fieldPlace(w);
+        const int size = place.size;
+        w->view = (int16_t)fieldView(w->text, w->caret, w->view, place.room, size);
+        char shown[SCRIPT_UI_TEXT];
+        snprintf(shown, sizeof(shown), "%.*s", fieldShown(w->text, w->view, place.room, size), w->text + w->view);
         const int ty = w->y + (w->h - textHeight(size)) / 2 + size / 2;
         const uint32_t typed = w->textColor >= 0 ? ink : field == colField ? colText : readableOn(field);
-        drawLabelText(w->x + 6, ty, shown, typed, size, w->enabled);
+        drawLabelText(place.x, ty, shown, typed, size, w->enabled);
         // the caret, blinking, where the next character goes
         if (focused && (ui.ticks / 40) % 2 == 0)
-            g_ui->fill(w->x + 6 + textWidth(shown, size) + (*shown != 0 ? size : 0), ty - 1, size > 1 ? 2 : 1,
-                       textHeight(size), typed);
+        {
+            if (w->text[w->caret] == 0)
+                g_ui->fill(place.x + textWidth(shown, size) + (shown[0] != 0 ? size : 0), ty - 1,
+                           size > 1 ? caretWide : 1, textHeight(size), typed);
+            else
+                thinCaret(place.x + fieldCaretX(w->text, w->view, w->caret, size), ty - 1, textHeight(size), size,
+                          typed);
+        }
         break;
     }
     case uiMenuKind:
@@ -2304,24 +2445,12 @@ static int handleKey(int key)
     if (ui.focusShown && ui.focus >= 0 && ui.widgets[ui.focus].kind == uiTextBoxKind)
     {
         Widget *t = &ui.widgets[ui.focus];
-        const size_t n = strlen(t->text);
-        if (key >= 32 && key < 127)
+        int caret = t->caret;
+        if (fieldKey(t->text, sizeof(t->text), &caret, key))
         {
-            if (n + 1 < sizeof(t->text))
-            {
-                t->text[n] = (char)key;
-                t->text[n + 1] = 0;
-                t->dirty = true;
-            }
-            return -1;
-        }
-        if (key == 8 || key == 127)
-        {
-            if (n > 0)
-            {
-                t->text[n - 1] = 0;
-                t->dirty = true;
-            }
+            t->caret = (int16_t)caret;
+            t->dirty = true;
+            ui.ticks = 0; // (the caret seen at once where it went)
             return -1;
         }
         if (key == SCRIPT_UI_KEY_ENTER || key == 13)
@@ -2330,8 +2459,6 @@ static int handleKey(int key)
             call(i);
             return i;
         }
-        if (key == SCRIPT_UI_KEY_LEFT || key == SCRIPT_UI_KEY_RIGHT)
-            return -1;
     }
     // (Enter comes as 10 or as 13: a widget whose key it is takes both)
     const int asked = key == 13 ? SCRIPT_UI_KEY_ENTER : key;
@@ -2458,6 +2585,19 @@ static int handlePointer()
         ui.wasDown = true;
         if (ui.captured >= 0 && ui.widgets[ui.captured].kind == uiSliderKind)
             slideTo(ui.captured, x);
+        if (ui.captured >= 0 && ui.widgets[ui.captured].kind == uiTextBoxKind && moved)
+        {
+            // in a text box: the caret where the finger is, and with it
+            Widget *w = &ui.widgets[ui.captured];
+            if (ui.focus != ui.captured || !ui.focusShown)
+                setFocus(ui.captured);
+            const FieldPlace place = fieldPlace(w);
+            consoleTyped = console();
+            w->caret = (int16_t)fieldCaretAt(w->text, w->view, place.room, place.size, x - place.x);
+            consoleTyped = false;
+            w->dirty = true;
+            ui.ticks = 0;
+        }
         if (ui.captured >= 0 && ui.widgets[ui.captured].kind == uiListKind)
         {
             // a finger sliding up or down scrolls it, a line for a line
@@ -2610,6 +2750,7 @@ static int addWidget(const char *what, UiKind kind, int x, int y, int w, int h, 
     n->w = (int16_t)(w > 4 ? w : 4);
     n->h = (int16_t)(h > 4 ? h : 4);
     snprintf(n->text, sizeof(n->text), "%s", text != NULL ? text : "");
+    n->caret = (int16_t)strlen(n->text); // (a text box: after its text)
     n->dirty = true;
     return ui.count++;
 }
@@ -3378,6 +3519,7 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
     if (!ready("uiInput"))
         return typed;
     snprintf(typed, sizeof(typed), "%s", initial != NULL ? initial : "");
+    int caretAt = (int)strlen(typed), view = 0;
     if (title == NULL)
         title = "";
     if (label == NULL)
@@ -3449,13 +3591,18 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
         }
         dialogButton(x + 1, y + 1, w - 2, keyH - 2, name, keyDown == k || (k == 40 && shift), false, 1);
     };
+    const int typedX = console() ? bx + in + 10 : bx + 22; // where its text starts
+    const int typedRoom = boxW - in - 16 - 12 - 4 * size;
     auto drawField = [&](bool caret)
     {
         const uint32_t typedColor = console() ? conOrange : colText;
         consoleTyped = true; // as typed
-        const char *shown = typed;
-        while (*shown != 0 && textWidth(shown, size) > boxW - in - 16 - 12 - 4 * size)
-            shown++;
+        view = fieldView(typed, caretAt, view, typedRoom, size);
+        char shown[256];
+        snprintf(shown, sizeof(shown), "%.*s", fieldShown(typed, view, typedRoom, size), typed + view);
+        const bool atEnd = typed[caretAt] == 0;
+        const int caretX = typedX + (atEnd ? textWidth(shown, size) + (shown[0] != 0 ? size : 0)
+                                           : fieldCaretX(typed, view, caretAt, size));
         if (console())
         {
             // as a text box: an orange line under it, two upright bars
@@ -3464,36 +3611,31 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
             roundRect(fx, fieldY, 4, fieldH, 2, conOrange);
             roundRect(fx + fw - 4, fieldY, 4, fieldH, 2, conOrange);
             g_ui->fill(fx, fieldY + fieldH - 3, fw, 3, conOrange);
-            drawText(fx + 10, fieldY + 4, shown, typedColor, size);
-            if (caret)
-                g_ui->fill(fx + 10 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 4, 3 * size,
-                           textHeight(size) - textDrop(size), typedColor);
+            drawText(typedX, fieldY + 4, shown, typedColor, size);
+            const int high = textHeight(size) - textDrop(size);
+            if (caret && atEnd)
+                g_ui->fill(caretX, fieldY + 4, 3 * size, high, typedColor);
+            else if (caret)
+                thinCaret(caretX, fieldY + 4, high, size, typedColor);
         }
         else
         {
             g_ui->fill(bx + 16, fieldY, boxW - 32, fieldH, colField);
             bevel(bx + 16, fieldY, boxW - 32, fieldH, colField, false);
-            drawText(bx + 22, fieldY + 6, shown, typedColor, size);
-            if (caret)
-                g_ui->fill(bx + 22 + textWidth(shown, size) + (*shown != 0 ? size : 0), fieldY + 5, 2,
-                           textHeight(size), typedColor);
+            drawText(typedX, fieldY + 6, shown, typedColor, size);
+            if (caret && atEnd)
+                g_ui->fill(caretX, fieldY + 5, 2, textHeight(size), typedColor);
+            else if (caret)
+                thinCaret(caretX, fieldY + 5, textHeight(size), size, typedColor);
         }
         consoleTyped = false;
     };
-    auto type = [&](int key)
-    {
-        const size_t len = strlen(typed);
-        if (key >= 32 && key < 127 && len + 1 < sizeof(typed))
-        {
-            typed[len] = (char)key;
-            typed[len + 1] = 0;
-        }
-        else if ((key == 8 || key == 127) && len > 0)
-            typed[len - 1] = 0;
-    };
+    auto type = [&](int key) { (void)fieldKey(typed, sizeof(typed), &caretAt, key); };
 
     int result = -1, captured = -1, down = -1, ticks = 0;
     bool wasDown = true, redraw = true, fieldChanged = false;
+    bool inField = false; // the finger came down in the line
+    int fieldX = 0;       // and was there last
     while (result < 0)
     {
         if (redraw)
@@ -3512,6 +3654,8 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
         }
         else if (fieldChanged || ticks % 40 == 0)
         {
+            if (fieldChanged)
+                ticks = 0; // (the caret seen at once where it went)
             // what is typed and its caret, which blinks: the field alone
             drawField((ticks / 40) % 2 == 0);
             g_ui->present();
@@ -3529,6 +3673,8 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
         if (isDown && !wasDown)
         {
             captured = over;
+            inField = x >= bx + in && x < bx + boxW - 16 && y >= fieldY && y < fieldY + fieldH;
+            fieldX = x - 1; // (not where it is: the caret goes there)
             // a key: typed as the finger comes down
             const int k = keyAt(x, y);
             if (k >= 0)
@@ -3558,6 +3704,17 @@ const char *scriptUiInput(const char *title, const char *label, const char *init
                     drawKey(k);
                 fieldChanged = true;
             }
+        }
+        if (!isDown)
+            inField = false;
+        if (inField && x != fieldX)
+        {
+            // the caret where the finger is, and with it
+            fieldX = x;
+            consoleTyped = true;
+            caretAt = fieldCaretAt(typed, view, typedRoom, size, x - typedX);
+            consoleTyped = false;
+            fieldChanged = true;
         }
         if (!isDown && keyDown >= 0)
         {
@@ -3634,6 +3791,7 @@ void scriptUiSetText(int id, const char *text)
     if (w == NULL || text == NULL || w->kind == uiListKind || strncmp(w->text, text, sizeof(w->text) - 1) == 0)
         return;
     snprintf(w->text, sizeof(w->text), "%s", text);
+    w->caret = (int16_t)strlen(w->text);
     w->dirty = true;
     if (w->kind == uiImageKind)
         loadPicture(w); // its file: another picture

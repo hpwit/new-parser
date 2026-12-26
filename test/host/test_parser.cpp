@@ -5475,6 +5475,119 @@ static void runUiCanvasTextTest()
     }
 }
 
+// The caret of a text box and of uiInput() moves: with the arrows, Home and
+// End, with a finger; letters go in, and go, where it is.
+static void runUiCaretTest()
+{
+    using namespace uitest;
+    static const ScriptUiPort wide = {width480, height320, fill, NULL, NULL, NULL, present, pointerPlayed, key, wait};
+    scriptSetUiPort(&wide);
+    bool ok = true;
+    char why[160] = "";
+    auto expect = [&](const char *what, const char *got, const char *want) {
+        if (ok && strcmp(got, want) != 0)
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "%s: \"%s\", not \"%s\"", what, got, want);
+        }
+    };
+    for (int theme = 0; theme < 3; theme++)
+    {
+        const int L = SCRIPT_UI_KEY_LEFT, R = SCRIPT_UI_KEY_RIGHT, home = SCRIPT_UI_KEY_HOME, end = SCRIPT_UI_KEY_END,
+                  del = SCRIPT_UI_KEY_DELETE;
+        scriptUiTheme(theme);
+        scriptUiBegin("", 0);
+        // (30 high: 5x7 letters twice as big, 12 pixels each, from x = 16;
+        // once as big in the compact look)
+        const int box = scriptUiTextBox(10, 100, 200, 30, "abcd");
+        auto play = [&](std::initializer_list<int> list) {
+            keys.assign(list.begin(), list.end());
+            taps = {{0, 0, 0}};
+            tapAt = 0;
+            scriptUiUpdate();
+            scriptUiUpdate();
+        };
+        play({SCRIPT_UI_KEY_TAB});
+        play({'X'});
+        expect("typed at the end", scriptUiText(box), "abcdX");
+        play({L, L, 'Y'});
+        expect("two to the left, typed", scriptUiText(box), "abcYdX");
+        play({8});
+        expect("the one before taken out", scriptUiText(box), "abcdX");
+        play({home, 8, 'Z', R, del});
+        expect("Home, typed, one to the right, Delete", scriptUiText(box), "ZacdX");
+        play({end, R, del, 'e', 127});
+        expect("at the end nothing to the right", scriptUiText(box), "ZacdX");
+        play({home, L, L, '1'});
+        expect("nor before the start", scriptUiText(box), "1ZacdX");
+        // its text given by the script: the caret after it
+        scriptUiSetText(box, "hello");
+        play({'!'});
+        expect("a new text", scriptUiText(box), "hello!");
+        // longer than its room: the caret still where it is
+        scriptUiSetText(box, "");
+        for (int i = 0; i < 95; i++)
+            play({'a' + i % 26});
+        play({'+'});
+        if (ok && strlen(scriptUiText(box)) != 95)
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "a full box holds %d", (int)strlen(scriptUiText(box)));
+        }
+        play({home, del, '>'});
+        if (ok && strncmp(scriptUiText(box), ">bcdef", 6) != 0)
+        {
+            ok = false;
+            snprintf(why, sizeof(why), "the start of a long text: \"%.8s\"", scriptUiText(box));
+        }
+        if (theme == SCRIPT_UI_THEME_CLASSIC || theme == SCRIPT_UI_THEME_COMPACT)
+        {
+            // a finger between b and c, then slid between c and d
+            const int step = theme == SCRIPT_UI_THEME_CLASSIC ? 12 : 6;
+            scriptUiSetText(box, "abcd");
+            keys.clear();
+            taps = {{0, 0, 0}, {1, 16 + 2 * step, 115}, {0, 16 + 2 * step, 115}, {0, 0, 0}};
+            tapAt = 0;
+            for (int i = 0; i < 4; i++)
+                scriptUiUpdate();
+            play({'-'});
+            expect("a tap between b and c", scriptUiText(box), "ab-cd");
+            taps = {{0, 0, 0}, {1, 16, 115}, {1, 16 + 4 * step, 115}, {0, 16 + 4 * step, 115}, {0, 0, 0}};
+            tapAt = 0;
+            for (int i = 0; i < 5; i++)
+                scriptUiUpdate();
+            play({'='});
+            expect("a finger slid", scriptUiText(box), "ab-c=d");
+            // beyond the text: at its end
+            taps = {{0, 0, 0}, {1, 200, 115}, {0, 200, 115}, {0, 0, 0}};
+            tapAt = 0;
+            for (int i = 0; i < 4; i++)
+                scriptUiUpdate();
+            play({'.'});
+            expect("a tap after the text", scriptUiText(box), "ab-c=d.");
+        }
+        // uiInput()'s line
+        taps = {{0, 0, 0}};
+        tapAt = 0;
+        keys = {L, L, 'X', home, '<', del, end, '>', SCRIPT_UI_KEY_ENTER};
+        expect("uiInput()", scriptUiInput("T", "L", "abcd"), "<bXcd>");
+        keys.clear();
+        scriptUiRelease();
+    }
+    scriptUiTheme(0);
+    scriptSetUiPort(NULL);
+    if (ok)
+    {
+        passed++;
+        printf("[PASS] ui: the caret of a text box and of uiInput() moves\n");
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] ui: the caret: %s\n", why);
+    }
+}
+
 // uiIcon() is a button that shows an icon; uiPopup() opens a list under a widget.
 namespace uitest
 {
@@ -6156,6 +6269,7 @@ int main()
     runUiWidgetsTest();
     runUiCancelledTouchTest();
     runUiCanvasTextTest();
+    runUiCaretTest();
     runUiIconPopupTest();
     printf("\n%d passed, %d failed, %d known-crash (of %d)\n", passed, failed, knownCrashes, passed + failed + knownCrashes);
     return failed ? 1 : 0;
