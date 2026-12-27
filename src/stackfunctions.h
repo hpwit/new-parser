@@ -114,6 +114,12 @@ int addTextNoDelete(char* str);
     void addAfter(int pos, char *s);
 
     void addBefore(int pos, char *s);
+    // For each g of `count`: first[g] then second[g] added after line
+    // at[g] -- at[] going down -- as addAfter(at[g], first[g]) followed by
+    // addAfter(at[g] + 1, second[g]) would, with one move of the lines
+    // instead of one for each line added (the assembler's long branches:
+    // two lines each, in a text of tens of thousands).
+    void addPairsAfter(const int *at, char **first, char **second, int count);
 
     void addAfter(const char *str);
 

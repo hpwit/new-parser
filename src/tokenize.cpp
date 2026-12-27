@@ -1095,7 +1095,12 @@ Token transNumber(char *str, char *end,Tokens *_tks)
             return b;
         }
     }
-    char *p = strchr(str, '.');
+    // a '.' among the number's own characters (before its last one).
+    // strchr() looked for it from the number to the end of the whole
+    // script and then compared the place found: each number of a script
+    // without many '.' read the rest of the source (a seventh of a large
+    // script's compile time on the ESP32, the text being in the PSRAM)
+    char *p = end > str ? (char *)memchr(str, '.', (size_t)(end - str)) : NULL;
     Token t;
     if (p != NULL and p < end)
     {

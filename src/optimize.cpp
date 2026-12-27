@@ -1385,22 +1385,32 @@ static int unusedWindowRegisters(Text *text, int start, int end, const char *out
     static const char *const candidates[] = {"a3", "a4", "a5", "a6", "a7"};
     int n = 0;
     char line[160];
-    for (int r = 0; r < 5; r++)
+    // One reading of the function's lines for the five registers, ended
+    // once all five are named (it was one reading for each register, to
+    // the function's last line for one that is not named: most of this
+    // pass's time in a script of long functions).
+    bool used[5] = {false, false, false, false, false};
+    int unused = 5;
+    for (int j = start; j < end && unused > 0; j++)
     {
-        bool used = false;
-        for (int j = start; j < end && !used; j++)
+        trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
+        for (int r = 0; r < 5; r++)
         {
-            trimmedLine(*text->getChildAtPos(j), line, sizeof(line));
-            for (const char *p = strstr(line, candidates[r]); p != NULL && !used; p = strstr(p + 1, candidates[r]))
+            if (used[r])
+                continue;
+            for (const char *p = strstr(line, candidates[r]); p != NULL && !used[r]; p = strstr(p + 1, candidates[r]))
             {
                 bool startOk = p == line || p[-1] == ' ' || p[-1] == ',';
                 bool endOk = !isalnum((unsigned char)p[2]);
-                used = startOk && endOk;
+                used[r] = startOk && endOk;
             }
+            if (used[r])
+                unused--;
         }
-        if (!used)
-            out[n++] = candidates[r];
     }
+    for (int r = 0; r < 5; r++)
+        if (!used[r])
+            out[n++] = candidates[r];
     return n;
 }
 
@@ -3330,11 +3340,18 @@ static int pruneCallSaves(Text *text, int start, LineFlow *f)
 // a look at its first word, before copying and splitting the line.
 static bool opcodeIs(const char *line, const char *const *names)
 {
+    // (most lines are none of the names: told from the first letter,
+    // before the word is measured)
+    bool possible = false;
+    for (const char *const *q = names; *q != NULL && !possible; q++)
+        possible = (*q)[0] == line[0];
+    if (!possible)
+        return false;
     size_t len = strcspn(line, " ");
     if (line[len] != ' ')
         return false; // no operands: splitInstruction() gives none
     for (; *names != NULL; names++)
-        if (strlen(*names) == len && strncmp(line, *names, len) == 0)
+        if (strncmp(line, *names, len) == 0 && (*names)[len] == 0)
             return true;
     return false;
 }
@@ -3656,10 +3673,13 @@ static int hoistInvariantLines(Text *text, int start, int end)
         int at = loopPreheader(&f, k, b);
         if (at < 0)
             continue;
+        // what the loop writes and whether it calls: worked out for the
+        // first line of it that could move, not for every loop (a long
+        // function has hundreds of loops one inside the other, few with
+        // such a line: reading each from end to end was this pass's time)
+        bool loopKnown = false;
         uint32_t loopDef = 0;
-        for (int i = k; i <= b; i++)
-            loopDef |= f.def[i];
-        bool hasCall = rangeHasCall(&f, k, b);
+        bool hasCall = false;
         for (int i = k; i <= b && moved == 0; i++)
         {
             char sym[48], opname[12];
@@ -3668,18 +3688,28 @@ static int hoistInvariantLines(Text *text, int start, int end)
                 continue;
             if (isLiteralLoadOp(opname) && !constantBase(&f, i, at))
                 continue;
+            if (!loopKnown)
+            {
+                for (int j = k; j <= b; j++)
+                    loopDef |= f.def[j];
+                hasCall = rangeHasCall(&f, k, b);
+                loopKnown = true;
+            }
             uint32_t x = f.def[i];
             if (x == 0 || (x & (x - 1)) != 0 || (f.use[i] & loopDef) != 0 || (f.use[i] & x) != 0 ||
                 (hasCall && (f.use[i] & CALL_CLOBBERED) != 0))
                 continue;
-            int defs = 0;
-            for (int j = k; j <= b; j++)
-                if (f.def[j] & x)
-                    defs++;
             int r = __builtin_ctz(x);
             bool clobberable = r >= 8; // a8..a15, f0..f15
-            if (defs != 1 || (f.liveIn[k] & x) != 0 || (f.liveIn[at] & x) != 0 || (hasCall && clobberable) ||
-                r < 3 || (r >= 16 && r < 19))
+            if ((f.liveIn[k] & x) != 0 || (f.liveIn[at] & x) != 0 || (hasCall && clobberable) || r < 3 ||
+                (r >= 16 && r < 19))
+                continue;
+            // (counted last: the tests above are cheaper and say no more often)
+            int defs = 0;
+            for (int j = k; j <= b && defs < 2; j++)
+                if (f.def[j] & x)
+                    defs++;
+            if (defs != 1)
                 continue;
             char *copy = string_format("%s", f.line[i]);
             text->replaceText(start + i, " ");

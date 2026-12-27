@@ -4,6 +4,15 @@ What changed, newest first. The [README](README.md) documents the library as it 
 
 ## Unreleased
 
+### A large script compiles a third faster on the ESP32
+
+Four places found by sampling the compile of a 5,500-line script (the NES emulator) on an ESP32-S3, where the compiler's memory is the PSRAM. The machine code is the same, byte for byte (223 scripts compared, and the corpus of `test/corpus/compare.py`); on the board that script compiles in 30 s instead of 43.
+
+- **Numbers are read without reading the rest of the script.** To tell `12` from `1.2` the tokenizer looked for a `.` from the number to the end of the whole text, then checked where it had found one: each number of a script with few decimal points read thousands of characters. It now looks at the number's own characters. This was a seventh of the compile.
+- **The assembler's long branches are added in one move.** A branch too far for its instruction becomes a short branch round a jump: two lines more, each of which moved every line after it. A pass's lines are now added together (`Text::addPairsAfter()`).
+- **The registers a function leaves unused are found in one reading of its lines**, not one reading for each of the five registers.
+- **Moving a constant load out of a loop** worked out what the loop writes for every loop of a function; it now does so only for a loop that has such a load, and counts the writes last.
+
 ### Large functions compile faster, and the other tasks run meanwhile
 
 - **A script with a very long function compiles faster.** For each line of a function the optimizer looked at all the lines after it, to find whether a loop ended there: a hundred million steps for the 5,000-line NES emulator, whose processor is one function. It now finds them all in one pass. The machine code is the same, byte for byte (131 scripts compared).

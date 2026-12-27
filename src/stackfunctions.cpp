@@ -237,6 +237,23 @@
         // }
     }
 
+    void Text::addPairsAfter(const int *at, char **first, char **second, int count)
+    {
+        if (count <= 0)
+            return;
+        version += 4 * (uint32_t)count; // (two for each line, as addAfter(pos, s) raises it)
+        _beforeFirst = false;
+        for (int g = 0; g < count; g++)
+        {
+            first[g] = poolAcquire(first[g]);
+            second[g] = poolAcquire(second[g]);
+        }
+        _texts.insertPairsAfter(at, first, second, count);
+        // where each addAfter(pos, s) leaves them
+        position += 2 * count;
+        _it = getChildAtPos(position - 1);
+    }
+
     void Text::addBefore(int pos, char * s)
     {
         version++; // see Text::version

@@ -4596,6 +4596,70 @@ static void resetProgress()
     progressFirst = NULL;
 }
 
+// Text::addPairsAfter() (the assembler's long branches: two lines after
+// each, a pass's worth added with one move of the lines) against the
+// addAfter() calls it stands for: the same lines, and the same place for
+// the line added next.
+static void runPairsAfterTest()
+{
+    const char *name = "Text::addPairsAfter(): the lines and the position two addAfter() a pair give";
+    printf("RUNNING: %s\n", name);
+    fflush(stdout);
+    bool ok = true;
+    static const int sets[][6] = {{38, 20, 19, 7, 0, -1}, {39, -1, 0, 0, 0, 0}, {0, -1, 0, 0, 0, 0}, {39, 38, 37, 1, 0, -1}};
+    for (int which = 0; which < 4 && ok; which++)
+    {
+        Text one, many;
+        char buf[32];
+        for (int i = 0; i < 40; i++)
+        {
+            snprintf(buf, sizeof(buf), "line %d", i);
+            one.addAfter((const char *)buf);
+            many.addAfter((const char *)buf);
+        }
+        int at[6], count = 0;
+        char *first[6], *second[6];
+        for (; sets[which][count] >= 0; count++)
+        {
+            at[count] = sets[which][count];
+            // (a line already in the text, and new ones)
+            snprintf(buf, sizeof(buf), count == 1 ? "line 3" : "j target_%d", count);
+            first[count] = strdup(buf);
+            one.addAfter(at[count], strdup(buf));
+            snprintf(buf, sizeof(buf), "__relax_%d:", count);
+            second[count] = strdup(buf);
+            one.addAfter(at[count] + 1, strdup(buf));
+        }
+        many.addPairsAfter(at, first, second, count);
+        one.addAfter("after");
+        many.addAfter("after");
+        if (one.size() != many.size() || one.size() != 40 + 2 * count + 1)
+        {
+            printf("       set %d: %d lines one by one, %d at once\n", which, one.size(), many.size());
+            ok = false;
+        }
+        for (int i = 0; ok && i < one.size(); i++)
+            if (strcmp(one.getText(i), many.getText(i)) != 0)
+            {
+                printf("       set %d, line %d: \"%s\" one by one, \"%s\" at once\n", which, i, one.getText(i),
+                       many.getText(i));
+                ok = false;
+            }
+        one.clear();
+        many.clear();
+    }
+    if (ok)
+    {
+        printf("[PASS] %s\n", name);
+        passed++;
+    }
+    else
+    {
+        printf("[FAIL] %s\n", name);
+        failed++;
+    }
+}
+
 static void runCompileProgressTest()
 {
     const char *name = "setCompileProgress(): 0 to 100, stages in order, no done after an error";
@@ -6280,6 +6344,7 @@ int main()
     runStreamLoadTest();
     runCodeMemoryTest();
     runCompileProgressTest();
+    runPairsAfterTest();
     runNetworkTest(); // last: it binds the net functions for every later compile
     runUiTest();      // and the ui functions
     runUiWidgetsTest();

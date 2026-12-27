@@ -63,6 +63,11 @@ public:
     // brings the first n parked items back, after the last item
     void unpark(uint32_t n);
     T *insertAfter(T *object,T asset );
+    // For each g of `count`: the items a[g] then b[g] put right after the
+    // item at index at[g] -- at[] going down, each an index of an item
+    // there now. What two insertAfter() a pair give, each of which moves
+    // every item after its place: here the items move once.
+    void insertPairsAfter(const int *at, const T *a, const T *b, int count);
     T *push_front(T asset);
     void clear();
     void empty();
@@ -374,6 +379,47 @@ T *vect<T>::insertAfter(T *object,T asset )
     memcpy(point + diff + 1, &asset, size_item);
     _size++;
     return (point + diff + 1);
+}
+
+template <typename T>
+void vect<T>::insertPairsAfter(const int *at, const T *a, const T *b, int count)
+{
+    if (count <= 0)
+        return;
+    if (_parked > 0)
+    {
+        // (items parked at the end of the storage: one at a time, as before)
+        for (int g = 0; g < count; g++)
+        {
+            insertAfter(point + at[g], a[g]);
+            insertAfter(point + at[g] + 1, b[g]);
+        }
+        return;
+    }
+    const uint32_t more = 2 * (uint32_t)count;
+    if (_size + more > _capacity)
+    {
+        uint32_t new_capacity = (_capacity == 0) ? 1 : _capacity;
+        while (new_capacity < _size + more)
+            new_capacity *= 2;
+        point = (T *)p_realloc(point, new_capacity * size_item);
+        _capacity = new_capacity;
+    }
+    uint32_t src = _size;        // one past the last item not yet moved
+    uint32_t dst = _size + more; // one past where it goes
+    for (int g = 0; g < count; g++)
+    {
+        assert(at[g] >= 0 && (uint32_t)at[g] < src);
+        const uint32_t from = (uint32_t)at[g] + 1; // [from, src) moves up
+        const uint32_t n = src - from;
+        memmove(point + dst - n, point + from, (size_t)size_item * n);
+        dst -= n;
+        memcpy(point + dst - 2, &a[g], size_item);
+        memcpy(point + dst - 1, &b[g], size_item);
+        dst -= 2;
+        src = from;
+    }
+    _size += more;
 }
 
 template <typename T>

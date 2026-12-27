@@ -1827,10 +1827,15 @@ static int maxLineBytes(const char *line, const char **colon)
 }
 
 // Rewrites the branch at line `idx` of `t` as inverse + j + label, so that
-// only the unconditional j (range +-128 KB) has to reach the target.
-static void relaxBranch(Text *t, int idx, const BranchForm *form)
+// only the unconditional j (range +-128 KB) has to reach the target. The
+// branch's own line is rewritten here; the two lines that follow it are
+// given back in *jump and *label for the caller to add after line idx
+// (relaxBranches() adds a whole pass's lines at once). False, and nothing
+// done, for a line that is not such a branch.
+static bool relaxBranch(Text *t, int idx, const BranchForm *form, char **jump, char **label)
 {
     static int relaxCount = 0;
+    bool done = false;
     char *line = strdup(t->getText(idx));
     char *operands = line + strspn(line, " ");
     operands += strcspn(operands, " ");
@@ -1841,12 +1846,51 @@ static void relaxBranch(Text *t, int idx, const BranchForm *form)
         *lastComma = 0;
         char *skip = string_format("__relax_%d", relaxCount++);
         t->replaceText(idx, string_format("%s %s,%s", form->inverse, operands, skip));
-        t->addAfter(idx, string_format("j %s", lastComma + 1));
-        t->addAfter(idx + 1, string_format("%s:", skip));
+        *jump = string_format("j %s", lastComma + 1);
+        *label = string_format("%s:", skip);
         free(skip);
+        done = true;
     }
     free(line);
+    return done;
 }
+
+// The lines relaxBranches() has yet to add: a pair after line at[g], the
+// places going down (it reads the text from its end).
+struct RelaxPending
+{
+    int *at = NULL;
+    char **jump = NULL;
+    char **label = NULL;
+    int count = 0, room = 0;
+    void add(int line, char *j, char *l)
+    {
+        if (count == room)
+        {
+            room = room == 0 ? 64 : room * 2;
+            at = (int *)realloc(at, room * sizeof(int));
+            jump = (char **)realloc(jump, room * sizeof(char *));
+            label = (char **)realloc(label, room * sizeof(char *));
+            assert(at != NULL && jump != NULL && label != NULL);
+        }
+        at[count] = line;
+        jump[count] = j;
+        label[count] = l;
+        count++;
+    }
+    // into the text, which takes the strings
+    void flush(Text *t)
+    {
+        t->addPairsAfter(at, jump, label, count);
+        count = 0;
+    }
+    ~RelaxPending()
+    {
+        free(at);
+        free(jump);
+        free(label);
+    }
+};
 
 // Relaxes, before assembling, every short branch in `t` that might not
 // reach its label: the distance is bounded from above with maxLineBytes(),
@@ -1868,6 +1912,7 @@ static void relaxBranches(Text *t)
         // line is freed while the index lives). Filled in the same pass
         // over the lines as their offsets: each line is read once.
         NameIndex labels(true);
+        RelaxPending pending;
         for (int i = 0; i < n; i++)
         {
             if ((i & 63) == 0)
@@ -1901,6 +1946,25 @@ static void relaxBranches(Text *t)
                     found = -1;
             }
             else
+            {
+                // (read line by line: the lines waiting go in first, and
+                // the index, which has pointers into them, is made again
+                // from the text -- each label's first line, as it holds)
+                if (pending.count > 0)
+                {
+                    pending.flush(t);
+                    labels.clear();
+                    for (int k = 0; k < t->size(); k++)
+                    {
+                        const char *l = t->getText(k);
+                        while (*l == ' ')
+                            l++;
+                        const char *colon;
+                        maxLineBytes(l, &colon);
+                        if (colon != NULL)
+                            labels.put(l, (size_t)(colon - l), k, true);
+                    }
+                }
                 for (int k = 0; k < n && found < 0; k++)
                 {
                     const char *l = t->getText(k);
@@ -1909,6 +1973,7 @@ static void relaxBranches(Text *t)
                     if (strncmp(l, target, len) == 0 && l[len] == ':')
                         found = k;
                 }
+            }
             if (found >= 0)
             {
                 int k = found;
@@ -1918,14 +1983,19 @@ static void relaxBranches(Text *t)
                     distance = -distance;
                 if (distance + 12 >= (1 << (form->bits - 1)))
                 {
-                    int before = t->size();
-                    relaxBranch(t, i, form);
+                    char *jump = NULL, *label = NULL;
+                    bool relaxed = relaxBranch(t, i, form, &jump, &label);
                     changed = true;
-                    if (t->size() == before + 2)
+                    if (relaxed)
                     {
-                        // `j target` and `__relax_N:` after line i
+                        // `j target` and `__relax_N:` after line i: added
+                        // with the pass's others, in one move of the lines
+                        // (every line read from here on is before line i,
+                        // where nothing moves). The labels' places follow
+                        // now, as if the two lines were there already.
+                        pending.add(i, jump, label);
                         labels.shiftAbove(i, 2);
-                        const char *l = t->getText(i + 2);
+                        const char *l = label; // (the index keeps this pointer: until the flush)
                         while (*l == ' ')
                             l++;
                         const char *colon = strchr(l, ':');
@@ -1939,6 +2009,7 @@ static void relaxBranches(Text *t)
                 }
             }
         }
+        pending.flush(t);
         free(offset);
     }
 }
