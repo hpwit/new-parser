@@ -361,7 +361,7 @@ The shader is translated before the parser reads it (`src/shader.cpp`), into pla
 
 - the `int` statements become an ordinary function, called once per row. It also writes, in an array, the ints the vector code needs, in the order it reads them;
 - the `vint16` and `vrgb` part becomes an `__ASM__` function in PIE instructions, a loop over the row 8 pixels at a time. Each int it needs costs one instruction, `ee.vldbc.16.ip`, which reads the next one of the array and puts it in the 8 numbers;
-- a row is computed 128 pixels at a time into a line in internal RAM, then copied to the picture by a loop that is itself [vectorized](../README.md#loops-the-compiler-vectorizes) (RGB888: by `sh_copy888()`, an `__ASM__` function that writes the 3 bytes of each pixel).
+- a row is computed 128 pixels at a time into a line in internal RAM, then copied to the picture by a loop that is itself [vectorized](details.md#loops-the-compiler-vectorizes) (RGB888: by `sh_copy888()`, an `__ASM__` function that writes the 3 bytes of each pixel).
 
 For example 3, the row's function:
 

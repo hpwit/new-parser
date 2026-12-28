@@ -26,7 +26,7 @@ You need to know how to write and run a script. You don't need to know anything 
 livescript run 1_hello.sc
 ```
 
-In an Arduino sketch, ask for the widgets before including the library and give them your screen; see [Applications with buttons](../README.md#applications-with-buttons) in the README:
+In an Arduino sketch, ask for the widgets before including the library and give them your screen; see [Applications with buttons](details.md#applications-with-buttons) in the README:
 
 ```cpp
 #define USE_SCRIPT_UI

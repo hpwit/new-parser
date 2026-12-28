@@ -1,8 +1,23 @@
 # ⚡ ESPLiveScript 2: changes
 
-What changed, newest first. The [README](README.md) documents the library as it is now; this page is what is new and how much it brings.
+What changed, newest first. The [README](README.md) is the guide to writing scripts and linking them to a sketch, and [docs/details.md](docs/details.md) documents the library in depth as it is now; this page is what is new and how much it brings.
 
 ## Unreleased
+
+### The README is a guide, with its sketches as examples
+
+The README is rewritten for someone who wants to write a program: eight steps, each a complete sketch with its output (a first script, a mistake and its message, a function called with values, a variable linked, a function linked, a whole program whose rule is in the script, a script running by itself, the language by example), then what differs from C, short introductions to the rest, the examples in learning order and a short reference. The eight sketches are in [examples/Guide](examples/Guide), each run on Espressif's QEMU ESP32 before its output was written down. The page that was the README, with every feature in depth, the measurements, the vector code and the API reference, is [docs/details.md](docs/details.md), unchanged but for its links.
+
+### `^` gives the right power
+
+Found while the guide's examples were run. `x ^ n` (n a whole number written in the script) was wrong in two cases:
+
+- **A whole number to a power above 2**: `3^3` gave 81, `2^10` gave 41472, `b^4` with b = 3 gave 243 (on an ESP32-S3; other values elsewhere). The compiler copied x to the register `a10` and multiplied x by it n - 1 times. Two faults in that: `a10` can hold a variable or a value still waited for, and the optimizer takes a value copied out of its register for one that has left it, so x went into the multiplications without its value. The same in `ffloat`.
+- **A whole number to any power in a `float` expression** (`float f = n ^ 2;`): the conversion of `n` to a float was removed (the code that removes the unused conversion of the power's right operand blanked "the line before", which was that one), and a register never loaded was multiplied.
+
+Now the partial products go in the register under x's, which is free (a right operand would be computed there) and above the function's register variables; x is never copied; and the right operand's conversion is not written in the first place. `x^0` is 1 and `x^1` is x (they were x squared). A square, and a `float` to any power, compile to the same code as before.
+
+Tests: a new one on the computer (`b^3`, `b^4`, `2^10`, `b^2`, `b^1`, `b^0` and a power deep in an expression: it fails with the compiler before), and on Espressif's QEMU ESP32 the same with floats, `ffloat` and powers as arguments. Not changed: a power that is a variable (`x ^ y`) still compiles to nothing, the result being x (Driftwing's `makeDither()` has one, meant as a xor); and `^` has the priority of `*`, read from the left (`2 * x^3` is `(2 * x)^3`).
 
 ### A large script compiles a third faster on the ESP32
 
@@ -80,9 +95,9 @@ A review of the compiler for speed and memory, nothing else: every script compil
 - **Applications: a console look.** `uiTheme(1)` before `uiBegin()`, in the style of the LCARS screens: a black panel with rounded corners in a frame of flat coloured bars (a side bar joined by rounded elbows to segmented top and bottom bars, the title at the top bar's end, coloured blocks with codes down the side bar); pill buttons, peach by default, cream where the keyboard is, darker while pressed; tall, narrow capitals in a font of its own: Antonio (SIL Open Font License) rasterized at four sizes by tools/make_ui_font.py into src/script_ui_font_console.h, each distinct row of a glyph stored once with how many times it repeats (10.9 KB for the four), larger sizes a face shown two or three times as big; a switch for the checkbox, a row of cells and a thin knob for the slider, a line and two upright bars for a text box, flat fields with a square button for dropdown lists, tabs in the top bar for menus with lists of flat rows, a bracket for messages and the line asked for. The classic look is unchanged (its pictures are byte for byte the same). New: `uiSideButton(text)` (a block of the side bar; a row at the bottom in the classic look), `uiTop()`, the `align` property (a console button's label at its bottom right, a label right-aligned). A widget's `x` counts from the left of the room for the widgets, which `uiTop()`, `uiWidth()` and `uiHeight()` give, so a layout computed from them fits both looks. Each look has a colour scheme of nine roles (background, text, button, accent, second, third, alert, quiet, highlight) with defaults: `uiColor(role)` gives a colour of it, `uiSetColor(role, colour)` changes one for the whole application (drawn again), `uiTheme()` puts the defaults back; side buttons take theirs from it in turn (alert, quiet, third, second). The console scripts write no colour of their own but the ones their subject is. docs/ui/console: every example of the tutorial in that look (1_hello.sc to 8_paint.sc, Quit in the side bar, the layout from `uiTop()`) and 9_panel.sc, a home-control panel; the tutorial's step 9 shows them at 800 x 480.
 - **Applications: menus, dropdown lists, pictures, a paint application.** `uiMenu("File")` and `uiMenuItem(menu, "Save...")`: a menu bar under the title, each line a widget with its function, its key and its properties. `uiDropdown(x, y, w, h, "Pen|Line|Box")`: a list that opens to choose one option, its number the widget's value. `uiCanvas()`: a picture whose pixels the library keeps (shown again after a menu or a message), drawn with `uiPen(colour, size)` and `uiDraw(canvas, shape, x0, y0, x1, y1)` (line, rectangle, ellipse, the filled ones), `uiPreview()` for a shape being placed, `uiPointerX()`, `uiPointerY()`, `uiPointerDown()` in its function, `uiCanvasClear()`, `uiCanvasSave()` and `uiCanvasLoad()` (runs of one colour: 6 KB for the tutorial's drawing of 101152 pixels). `uiInput(title, label, initial)` asks for a line of text. The port gains three optional functions: `blit()`, `saveFile()`, `loadFile()`. 48 widgets, texts of 95 characters. docs/ui/8_paint.sc and the tutorial's step 8 use all of them.
 - **Applications: the look of a classic Windows application, a text box, a message box, a tutorial.** The widgets are drawn as Windows 95's: a grey window, a navy title bar, raised buttons that sink when pressed, a dotted frame where the keyboard is, sunken white fields, a tick in the checkbox, greyed texts engraved; a button with a `backColor` keeps its edges in shades of that colour and its text turns black or white. `uiTextBox()` is a line one types in (a blinking caret, backspace, Enter calls its function); `uiText(widget)` and the `text` property read a widget's text. `uiMessage(title, text, "Yes|No")` opens a window over the application and returns the button pressed. `uiSetFloat(widget, value, decimals)` writes a number with decimals. [docs/ui_tutorial.md](docs/ui_tutorial.md) builds the applications step by step, each a script in docs/ui, with pictures drawn by `ui_preview`.
-- **Applications with buttons** (opt in with `registerUiBuiltins()` and a `ScriptUiPort`): `uiBegin()`, `uiButton()`, `uiLabel()`, `uiCheckbox()`, `uiSlider()`, `uiOnPress(widget, f)`, `uiKey()`, `uiSetText()`, `uiSetNumber()`, `uiValue()`, `uiSetValue()`, `uiRun()`, `uiQuit()`, `uiUpdate()`, `uiWidth()`, `uiHeight()`. The widgets are kept and drawn on the host side (src/script_ui.cpp), only what changed, through the sketch's port: fill a rectangle, present, the pointer, a key, wait; the texts in a built-in 5x7 font (Adafruit's, BSD) unless the port has its own. A widget is pressed by a touch released on it, by its key, or with the arrows, Tab, Enter and the space bar. Its action is a function of the script given by name, as for `startTask()`: `addCallbackFunction(name, argument)` tells the parser which argument of a bound function is one (checked: a `void f(int)` of the script; passed as its name), and the host calls it with `callFunction()`. A sketch asks for all this with `#define USE_SCRIPT_UI` before `#include "script_executable.h"` (registered with the built-ins before the first compile, through `scriptEnableOption()`); without it the linker leaves it out: 877731 bytes against 927551 for the same ESP32-S3 sketch (with the console look and its font). **Properties as in Visual Basic** on the `int` that holds a widget: `plus.textColor = 0xFFFFFF;`, `plus.backColor`, `borderColor`, `text`, `value`, `enabled`, `visible`, `x`, `y`, `width`, `height`, read and assigned, on an array element too (`keys[i].backColor = c;`): `addProperty(name, id, setter, getter)` names them and the parser's `rewriteProperty()` turns them into calls, for a variable of type `int` only. Fixed on the way: a member read on a number (`n.text` of an `int`) asserted in the parser instead of *member does not exist*. Tests: 9 parser cases (test/host), and `test/host/ui_preview.cpp` (`make ui_preview`), which draws the widgets into pictures on a computer. README: [Applications with buttons](README.md#applications-with-buttons).
-- **The network for scripts** (esp32, opt in with `registerNetworkBuiltins()`): `netConnect()`, `netConnectTLS()` (the certificate checked against ESP-IDF's bundle), `netListen()`, `netAccept()`, `netUdp()`, `netSend()`, `netPrint()`, `netRecv()` and `netSendTo()` with timeouts in ms, `netRemoteIP()`, `netRemotePort()`, `netClose()`, `netPing()`, `netReady()`, `netLocalIP()`, through lwIP's sockets. 8 sockets per script, closed when `main()` returns, at `kill()` and before `free()`. The parser adds the script's `_handle_` to the calls of bound functions named with `addHandleFunction()`, so that a host function knows which script called it (here, to find its sockets). Opt in, because every binding's declaration takes memory during each compile: the large-script test's compile is unchanged. Tests: 3 parser cases (test/host), and `test/board_s3/NetTest` on the MaTouch 5" over Wi-Fi (ping, DNS, HTTP, HTTPS, an expired certificate refused, TCP and UDP to the board itself, timeouts, the ninth socket refused, sockets closed at the end of `main()`): it passes. Examples: NetHttpPing, NetTelnetChat, NetUdp. README: [The network](README.md#the-network-tcp-tls-udp-ping).
-- **Tasks started by the script:** `startTask(f, arg)` and `startTaskOn(f, arg, core, priority, stack)` run a function of the script, `void f(int)`, on a FreeRTOS task of its own; `waitTask(t)`, `taskRunning(t)`, `stopTask(t)`, and 8 locks, `lock(n)` / `unlock(n)`, for the globals the tasks share. The function is named, not given as a string, and checked at compile time. At most 8 tasks of a script at once; they all stop when `main()` returns, at `kill()` and before `free()`, and a lock a stopped task held is given back. Each task has its own unwind point, so a `safe_mode` error in a task ends that task only. The parser turns the calls into two built-ins, `__startTaskOn()` and `__taskOp()`, with the script's `_handle_`; two bindings, not seven, because every binding's declaration is in memory during each compile (the large-script test's compile: 372 bytes more). On the MaTouch's ESP32-S3, a loop split between the two cores took 23 ms instead of 35. Tests: 7 parser cases (test/host), and the `ScriptTasks` sketch (test/qemu_full): two tasks on two cores, waiting, stopping, a stopped task's lock, a `safe_mode` error in a task, the ninth task refused, tasks stopped at the end of `main()` and when the script is freed; it passes in QEMU and on the MaTouch 5". README: [Tasks started by the script](README.md#tasks-started-by-the-script).
+- **Applications with buttons** (opt in with `registerUiBuiltins()` and a `ScriptUiPort`): `uiBegin()`, `uiButton()`, `uiLabel()`, `uiCheckbox()`, `uiSlider()`, `uiOnPress(widget, f)`, `uiKey()`, `uiSetText()`, `uiSetNumber()`, `uiValue()`, `uiSetValue()`, `uiRun()`, `uiQuit()`, `uiUpdate()`, `uiWidth()`, `uiHeight()`. The widgets are kept and drawn on the host side (src/script_ui.cpp), only what changed, through the sketch's port: fill a rectangle, present, the pointer, a key, wait; the texts in a built-in 5x7 font (Adafruit's, BSD) unless the port has its own. A widget is pressed by a touch released on it, by its key, or with the arrows, Tab, Enter and the space bar. Its action is a function of the script given by name, as for `startTask()`: `addCallbackFunction(name, argument)` tells the parser which argument of a bound function is one (checked: a `void f(int)` of the script; passed as its name), and the host calls it with `callFunction()`. A sketch asks for all this with `#define USE_SCRIPT_UI` before `#include "script_executable.h"` (registered with the built-ins before the first compile, through `scriptEnableOption()`); without it the linker leaves it out: 877731 bytes against 927551 for the same ESP32-S3 sketch (with the console look and its font). **Properties as in Visual Basic** on the `int` that holds a widget: `plus.textColor = 0xFFFFFF;`, `plus.backColor`, `borderColor`, `text`, `value`, `enabled`, `visible`, `x`, `y`, `width`, `height`, read and assigned, on an array element too (`keys[i].backColor = c;`): `addProperty(name, id, setter, getter)` names them and the parser's `rewriteProperty()` turns them into calls, for a variable of type `int` only. Fixed on the way: a member read on a number (`n.text` of an `int`) asserted in the parser instead of *member does not exist*. Tests: 9 parser cases (test/host), and `test/host/ui_preview.cpp` (`make ui_preview`), which draws the widgets into pictures on a computer. README: [Applications with buttons](docs/details.md#applications-with-buttons).
+- **The network for scripts** (esp32, opt in with `registerNetworkBuiltins()`): `netConnect()`, `netConnectTLS()` (the certificate checked against ESP-IDF's bundle), `netListen()`, `netAccept()`, `netUdp()`, `netSend()`, `netPrint()`, `netRecv()` and `netSendTo()` with timeouts in ms, `netRemoteIP()`, `netRemotePort()`, `netClose()`, `netPing()`, `netReady()`, `netLocalIP()`, through lwIP's sockets. 8 sockets per script, closed when `main()` returns, at `kill()` and before `free()`. The parser adds the script's `_handle_` to the calls of bound functions named with `addHandleFunction()`, so that a host function knows which script called it (here, to find its sockets). Opt in, because every binding's declaration takes memory during each compile: the large-script test's compile is unchanged. Tests: 3 parser cases (test/host), and `test/board_s3/NetTest` on the MaTouch 5" over Wi-Fi (ping, DNS, HTTP, HTTPS, an expired certificate refused, TCP and UDP to the board itself, timeouts, the ninth socket refused, sockets closed at the end of `main()`): it passes. Examples: NetHttpPing, NetTelnetChat, NetUdp. README: [The network](docs/details.md#the-network-tcp-tls-udp-ping).
+- **Tasks started by the script:** `startTask(f, arg)` and `startTaskOn(f, arg, core, priority, stack)` run a function of the script, `void f(int)`, on a FreeRTOS task of its own; `waitTask(t)`, `taskRunning(t)`, `stopTask(t)`, and 8 locks, `lock(n)` / `unlock(n)`, for the globals the tasks share. The function is named, not given as a string, and checked at compile time. At most 8 tasks of a script at once; they all stop when `main()` returns, at `kill()` and before `free()`, and a lock a stopped task held is given back. Each task has its own unwind point, so a `safe_mode` error in a task ends that task only. The parser turns the calls into two built-ins, `__startTaskOn()` and `__taskOp()`, with the script's `_handle_`; two bindings, not seven, because every binding's declaration is in memory during each compile (the large-script test's compile: 372 bytes more). On the MaTouch's ESP32-S3, a loop split between the two cores took 23 ms instead of 35. Tests: 7 parser cases (test/host), and the `ScriptTasks` sketch (test/qemu_full): two tasks on two cores, waiting, stopping, a stopped task's lock, a `safe_mode` error in a task, the ninth task refused, tasks stopped at the end of `main()` and when the script is freed; it passes in QEMU and on the MaTouch 5". README: [Tasks started by the script](docs/details.md#tasks-started-by-the-script).
 - **Shaders for CRGB and RGB888 pictures:** `shader CRGB name(vint16 x, int y)` returns `rgb888(colour)` (bytes red, green, blue) or `bgr888(colour)`, into a `CRGB` picture (LEDs: `shade(leds, 128, 96, name)`) or a `uint8_t` one of 3 bytes a pixel (a function of each, found by the picture's type); `shade()` and `shadeRows()` as before, the width in pixels. The vector code stores two values for 8 pixels (red and green, then blue) and `sh_copy888()`, a short `__ASM__` loop, writes the 3 bytes of each pixel: 8 pixels at a time as 6 words when the picture's bytes start on a multiple of 4, one byte at a time otherwise. The rainbow of 128 x 96 LEDs in QEMU: 20 instructions an LED as a shader, 40 as a plain loop on the same tables, 59 with FastLED's `hsv()` for each (with the byte-by-byte copy, the shader took 25.6). A 400x240 plasma on the MaTouch 7", with the byte-by-byte copy: 13.9 ms a frame in RGB888, 11.1 ms in RGB565. Tests: `shader_rgb888` in QEMU (test/qemu_s3: a uint8_t picture and a CRGB one, read as red, green, blue), compared with the C written by `shader_c.py`, which now knows `shader CRGB`; the same program on the board gives the same 9469 values. Every other script compiles to the same code. Guide: [docs/shaders.md](docs/shaders.md#pictures-of-3-bytes-a-pixel-crgb-and-rgb888). Example: [matouch/ShaderRainbow888](examples/matouch/ShaderRainbow888), the rainbow in RGB888, every byte equal to FastLED's `CHSV` on the board, 51.8 ms a frame for 800x480.
 
 ### Fixed
@@ -166,7 +181,7 @@ Found with the benchmark kernels of [test/bench](test/bench) and on the board (a
 
 ### New
 
-`a[i]++`, `p.x--`, `%=` `&=` `|=` `<<=` `>>=`; values for arrays and structures in a function; `do`/`while`; `const` and `enum`; `int8_t`; `'a'`; constant expressions as array sizes. See the [language notes](README.md#what-you-can-do-with-the-language).
+`a[i]++`, `p.x--`, `%=` `&=` `|=` `<<=` `>>=`; values for arrays and structures in a function; `do`/`while`; `const` and `enum`; `int8_t`; `'a'`; constant expressions as array sizes. See the [language notes](docs/details.md#what-you-can-do-with-the-language).
 
 PrismBreak (matouch and guiton) drew its ball's shine above the frame buffer while the ball waited at (0, 0) before a serve, over the system's memory there: a crash at the next `printf()`.
 
@@ -194,7 +209,7 @@ The notes of 2.2.0 said that the new fills and copies left Lumenfall and GT 32 a
 
 ## 2.2.1 (2026-11-29)
 
-Documentation only, the code is the same as 2.2.0. The README has a new section, [When and how to write loops for the vector unit](README.md#when-and-how-to-write-loops-for-the-vector-unit): when vector code pays off (loops over arrays in internal RAM) and when it doesn't (a PSRAM frame buffer, pixel-by-pixel drawing), how to measure it, rewrites that bring a loop to a vectorized shape (masks instead of `if`, `uint8_t` temporaries, bounds and indexes in variables, one store per loop, `vadd16` for 16-bit sums), and what can't be rewritten.
+Documentation only, the code is the same as 2.2.0. The README has a new section, [When and how to write loops for the vector unit](docs/details.md#when-and-how-to-write-loops-for-the-vector-unit): when vector code pays off (loops over arrays in internal RAM) and when it doesn't (a PSRAM frame buffer, pixel-by-pixel drawing), how to measure it, rewrites that bring a loop to a vectorized shape (masks instead of `if`, `uint8_t` temporaries, bounds and indexes in variables, one store per loop, `vadd16` for 16-bit sums), and what can't be rewritten.
 
 ## 2.2.0 (2026-11-29)
 
@@ -202,11 +217,11 @@ More vector code on the ESP32-S3, and an editor-friendly API. Six vector functio
 
 ### 🧮 Vector functions built in
 
-`vfill16(dst, value, n)`, `vcopy16(dst, src, n)`, `vadd16(dst, a, b, n)` and `vsub16` (saturated), `vmax16` and `vmin16`, on arrays of 16-bit values, always available like `printf`. On the ESP32-S3 they run 8 values per instruction on the vector unit, at any alignment of the arrays; elsewhere they are plain loops. In internal RAM, 16384 values: `vadd16` 96 µs instead of 1499 µs for the same loop in C, `vfill16` 44 µs instead of 139, `vcopy16` 70 µs (`memcpy` 86). In PSRAM the memory sets the pace (`vadd16` 11.7 ms instead of 18.1 for a 400x240 picture). Checked against the same done one value at a time for every length up to 70 and every alignment, on the board (test/board_s3/VectorBuiltins) and on the host (`runVectorBuiltinsTest`). → [Vector functions built in](README.md#vector-functions-built-in)
+`vfill16(dst, value, n)`, `vcopy16(dst, src, n)`, `vadd16(dst, a, b, n)` and `vsub16` (saturated), `vmax16` and `vmin16`, on arrays of 16-bit values, always available like `printf`. On the ESP32-S3 they run 8 values per instruction on the vector unit, at any alignment of the arrays; elsewhere they are plain loops. In internal RAM, 16384 values: `vadd16` 96 µs instead of 1499 µs for the same loop in C, `vfill16` 44 µs instead of 139, `vcopy16` 70 µs (`memcpy` 86). In PSRAM the memory sets the pace (`vadd16` 11.7 ms instead of 18.1 for a 400x240 picture). Checked against the same done one value at a time for every length up to 70 and every alignment, on the board (test/board_s3/VectorBuiltins) and on the host (`runVectorBuiltinsTest`). → [Vector functions built in](docs/details.md#vector-functions-built-in)
 
 ### 🔁 More loops vectorized on the ESP32-S3
 
-Byte-array loops may have variables for bounds (`for (int x = x0; x < n - 1; x++)`), and a loop whose body has no braces is now vectorized like one in braces (it was always left alone, the README's examples included). A new shape copies one 16-bit array into another, `pic[o + x] = sprite[p + x]`, 8 pixels at a time at any alignment (the assembler learnt `ee.src.q.qup` for it). On the board: blur and threshold loops with variable bounds 58.0 ms to 13.3 ms, a sprite drawn into a PSRAM picture 18.1 ms to 11.8 ms (16.4 ms unaligned). Checked on the board against the same script compiled without vectors (test/board_s3/VectorLoops), on QEMU's esp32s3 with two new programs (`copy16`, `var_bounds`) and 150 random loops, and by the host test. → [Copying 16-bit arrays](README.md#copying-16-bit-arrays)
+Byte-array loops may have variables for bounds (`for (int x = x0; x < n - 1; x++)`), and a loop whose body has no braces is now vectorized like one in braces (it was always left alone, the README's examples included). A new shape copies one 16-bit array into another, `pic[o + x] = sprite[p + x]`, 8 pixels at a time at any alignment (the assembler learnt `ee.src.q.qup` for it). On the board: blur and threshold loops with variable bounds 58.0 ms to 13.3 ms, a sprite drawn into a PSRAM picture 18.1 ms to 11.8 ms (16.4 ms unaligned). Checked on the board against the same script compiled without vectors (test/board_s3/VectorLoops), on QEMU's esp32s3 with two new programs (`copy16`, `var_bounds`) and 150 random loops, and by the host test. → [Copying 16-bit arrays](docs/details.md#copying-16-bit-arrays)
 
 The 16-bit fills and copies also take pointers: a bound one (SolarOS's `display`), a global or a local one (`uint16_t *src = layer;`); when two pointers make a copy's ranges overlap, it is done one element at a time. QEMU program `ptr16`.
 
@@ -228,7 +243,7 @@ Faster code and a faster compiler. On the ESP32-S3, byte-array loops and 16-bit 
 
 ### 🎮 A Game Boy emulator as a script
 
-[matouch/GameBoy](examples/matouch/GameBoy): an emulator of the first Game Boy in 1342 lines of script, processor, cartridge chips MBC1, MBC3 and MBC5, timer, interrupts, picture, buttons. It lists the `.gb` files on the SD card or the FFat partition (and on SolarOS in `/flash` and `/sdcard`) and runs the one chosen at the real Game Boy's speed on the ESP32-S3: 59.7 frames a second with Super Mario Land and Link's Awakening, about 49 drawn. It passes Blargg's `cpu_instrs` and `instr_timing` and draws `dmg-acid2` exactly; the board and a computer reach the same state frame after frame. 14 KB of code, compiled on the board in 15 s. → [Game Boy](README_GAMES.md#game-boy-an-emulator-of-the-first-game-boy), [Built for speed](README.md#-built-for-speed)
+[matouch/GameBoy](examples/matouch/GameBoy): an emulator of the first Game Boy in 1342 lines of script, processor, cartridge chips MBC1, MBC3 and MBC5, timer, interrupts, picture, buttons. It lists the `.gb` files on the SD card or the FFat partition (and on SolarOS in `/flash` and `/sdcard`) and runs the one chosen at the real Game Boy's speed on the ESP32-S3: 59.7 frames a second with Super Mario Land and Link's Awakening, about 49 drawn. It passes Blargg's `cpu_instrs` and `instr_timing` and draws `dmg-acid2` exactly; the board and a computer reach the same state frame after frame. 14 KB of code, compiled on the board in 15 s. → [Game Boy](README_GAMES.md#game-boy-an-emulator-of-the-first-game-boy), [Built for speed](docs/details.md#-built-for-speed)
 
 ### ⏱️ Large scripts compile twice as fast on an ESP32-S3
 
@@ -319,7 +334,7 @@ setCompileProgress(showProgress, NULL);
 ScriptExecutable exec = parseScript(script);
 ```
 
-The compiler calls the function as it works: a percentage from 0 to 100 that never goes back, and the stage (`reading`, `parsing`, `generating`, `optimizing`, `assembling`, `done`). The stages are weighted from their time on Valmora, Ironforge, Tetris and NeonRacer, and the long ones (parsing, two optimizer passes, the assembler) report as they go, so the number follows the clock to within a few percent; 70 to 100 calls a compile. The generated code is unchanged (every SolarOS example script compiles to the same bytes). New example [CompileProgress](examples/CompileProgress), README [Watching a long compile](README.md#watching-a-long-compile), host test.
+The compiler calls the function as it works: a percentage from 0 to 100 that never goes back, and the stage (`reading`, `parsing`, `generating`, `optimizing`, `assembling`, `done`). The stages are weighted from their time on Valmora, Ironforge, Tetris and NeonRacer, and the long ones (parsing, two optimizer passes, the assembler) report as they go, so the number follows the clock to within a few percent; 70 to 100 calls a compile. The generated code is unchanged (every SolarOS example script compiles to the same bytes). New example [CompileProgress](examples/CompileProgress), README [Watching a long compile](docs/details.md#watching-a-long-compile), host test.
 
 ### 🐛 Numbers above 65535 in a script
 
@@ -395,7 +410,7 @@ A parse error deep inside `if` / `for` blocks freed part of the parse tree twice
 
 ### 🔁 Compiling again after an error
 
-A compile that failed kept what it had generated so far, so compiling the corrected script failed in turn, with `label @_helper(num) is already declared` for every function the broken script had defined before its error; only restarting the board helped. A failed `parseScript()` / `parseScriptToBinary()` now frees everything a good compile frees (the parser's state and the generated assembly), right after copying the error into `lastCompileError()`, which is the place to read it from. Host test `runRecompileAfterErrorTest`; the suite runs clean under AddressSanitizer. → [Showing the error your own way](README.md#showing-the-error-your-own-way)
+A compile that failed kept what it had generated so far, so compiling the corrected script failed in turn, with `label @_helper(num) is already declared` for every function the broken script had defined before its error; only restarting the board helped. A failed `parseScript()` / `parseScriptToBinary()` now frees everything a good compile frees (the parser's state and the generated assembly), right after copying the error into `lastCompileError()`, which is the place to read it from. Host test `runRecompileAfterErrorTest`; the suite runs clean under AddressSanitizer. → [Showing the error your own way](docs/details.md#showing-the-error-your-own-way)
 ### 🧱 Structures as parameters of your C++ functions
 
 ```cpp
@@ -403,7 +418,7 @@ bindStruct(mode_definition);
 bindFunction((char *)"void", (char *)"setMode", (char *)"mode", (void *)setMode);   // void setMode(mode *m)
 ```
 
-`bindFunction()` used to turn every parameter type it did not know into a number, so a function taking a structure could not be called (`Function not found: setMode(mode); there is setMode(number)`). A structure bound with `bindStruct()` is now recognised, by value (`"mode"`) or by pointer (`"mode *"`); the function receives its address. → [bindFunction()](README.md#bindfunction)
+`bindFunction()` used to turn every parameter type it did not know into a number, so a function taking a structure could not be called (`Function not found: setMode(mode); there is setMode(number)`). A structure bound with `bindStruct()` is now recognised, by value (`"mode"`) or by pointer (`"mode *"`); the function receives its address. → [bindFunction()](docs/details.md#bindfunction)
 
 ### 🔗 Load errors that name the missing bindings
 
@@ -413,7 +428,7 @@ if (!exec.isExeExists())
    printf("%s\n", lastLoadError());   // missing binding: led16, show16()
 ```
 
-Loading a saved binary in a program that has not bound some of its names used to report only one of them, on the console. The loader now lists every missing binding, once each, functions with `()`, and the new `lastLoadError()` gives that text (or `not a valid binary: ...`, or the out-of-memory message) to a sketch that wants to show it itself; `""` after a load that worked. [LoadScriptBinary](examples/LoadScriptBinary) prints it. → [Saving executables](README.md#saving-executables)
+Loading a saved binary in a program that has not bound some of its names used to report only one of them, on the console. The loader now lists every missing binding, once each, functions with `()`, and the new `lastLoadError()` gives that text (or `not a valid binary: ...`, or the out-of-memory message) to a sketch that wants to show it itself; `""` after a load that worked. [LoadScriptBinary](examples/LoadScriptBinary) prints it. → [Saving executables](docs/details.md#saving-executables)
 
 ### 🎛️ Parameters for a script run as a task
 
@@ -428,7 +443,7 @@ args.add(0.5f);
 exec.executeAsTask("countTask", &args);
 ```
 
-`executeAsTask()` can now give the function its parameters, as `execute(name, &args)` does: an `Arguments` list (ints and floats keep their type; a string, structure or array goes by address, to a `char *` or pointer parameter) or a raw `int32_t[]`. Up to 6 values, copied before the call returns; the existing `executeAsTask(name, ...)` is unchanged. [TaskPointerParameters](examples/TaskPointerParameters) passes a string, an array and a structure by address, [TaskParameters](examples/TaskParameters) starts functions from commands typed in the Serial Monitor, and [matouch/BouncingBalls](examples/matouch/BouncingBalls) takes the number of balls as `main(int n)`'s parameter. → [Parameters for a task](README.md#parameters-for-a-task)
+`executeAsTask()` can now give the function its parameters, as `execute(name, &args)` does: an `Arguments` list (ints and floats keep their type; a string, structure or array goes by address, to a `char *` or pointer parameter) or a raw `int32_t[]`. Up to 6 values, copied before the call returns; the existing `executeAsTask(name, ...)` is unchanged. [TaskPointerParameters](examples/TaskPointerParameters) passes a string, an array and a structure by address, [TaskParameters](examples/TaskParameters) starts functions from commands typed in the Serial Monitor, and [matouch/BouncingBalls](examples/matouch/BouncingBalls) takes the number of balls as `main(int n)`'s parameter. → [Parameters for a task](docs/details.md#parameters-for-a-task)
 
 ### 📄 Variables filled from JSON, as in v1
 
@@ -443,11 +458,11 @@ json "speed" as int speed = 50;
 exec.execute("main", "{\"dp\":{\"value\":6},\"name\":\"first run\"}");
 ```
 
-v1's `json` declarations and `execute(name, json)` work again, with v1's unquoted paths, plus `executeOnly(name, json)` and `updateJson(json)`. The support comes on by itself when the sketch includes `<ArduinoJson.h>` (6 or 7). Compared with v1, each variable is written at its own size (a `uint8_t` used to get 4 bytes, overwriting its neighbours), a string is cut to its array and ended, a JSON array fills an array, `ffloat` works, a quoted path can index an array (`"list.1"`), and a key the document lacks leaves its variable alone. Saved binaries record each variable's size; older ones still load. → [Filling variables from JSON](README.md#filling-variables-from-json), [JsonInput](examples/JsonInput)
+v1's `json` declarations and `execute(name, json)` work again, with v1's unquoted paths, plus `executeOnly(name, json)` and `updateJson(json)`. The support comes on by itself when the sketch includes `<ArduinoJson.h>` (6 or 7). Compared with v1, each variable is written at its own size (a `uint8_t` used to get 4 bytes, overwriting its neighbours), a string is cut to its array and ended, a JSON array fills an array, `ffloat` works, a quoted path can index an array (`"list.1"`), and a key the document lacks leaves its variable alone. Saved binaries record each variable's size; older ones still load. → [Filling variables from JSON](docs/details.md#filling-variables-from-json), [JsonInput](examples/JsonInput)
 
 ### 🔄 New settings for a running script
 
-A script running as a task sees the values `updateJson()` writes at its next read of each variable. [JsonLiveSettings](examples/JsonLiveSettings) shows how to apply several settings at once, between two frames, with a function the script calls at the top of its loop. → [Changing the settings of a running script](README.md#changing-the-settings-of-a-running-script)
+A script running as a task sees the values `updateJson()` writes at its next read of each variable. [JsonLiveSettings](examples/JsonLiveSettings) shows how to apply several settings at once, between two frames, with a function the script calls at the top of its loop. → [Changing the settings of a running script](docs/details.md#changing-the-settings-of-a-running-script)
 
 ### 🐛 printfln with many values
 
@@ -465,7 +480,7 @@ The other scripts compile to exactly the same code as before.
 
 ### 📖 Arguments, JSON variables or bound variables?
 
-A new README section compares the three ways of giving values to a script: where each value lives, when a change reaches the script, what the script's writes do, and what each costs, measured on an esp32 (a call with 3 arguments 6.1 µs, with a 3-key JSON 112 µs, a bound variable nothing to pass). It also explains what happens when your C++ code changes a bound variable while the script runs (seen at the script's next read; declare it `volatile`). → [Arguments, JSON variables or bound variables?](README.md#arguments-json-variables-or-bound-variables)
+A new README section compares the three ways of giving values to a script: where each value lives, when a change reaches the script, what the script's writes do, and what each costs, measured on an esp32 (a call with 3 arguments 6.1 µs, with a 3-key JSON 112 µs, a bound variable nothing to pass). It also explains what happens when your C++ code changes a bound variable while the script runs (seen at the script's next read; declare it `volatile`). → [Arguments, JSON variables or bound variables?](docs/details.md#arguments-json-variables-or-bound-variables)
 
 ### 🐛 Unsized arrays
 
@@ -493,7 +508,7 @@ An array bound or declared without a size (`bindVariable("CRGB", "leds", "[]", l
 
 ### 🛠️ Assembly functions, as in v1
 
-`__ASM__ int f(int a, int b) { "entry a1,32" "add a2,a2,a3" "retw.n" }`: a function in Xtensa assembly, called from the script like any other. It worked already; it is documented now (calling convention, variables through `l32r @_name` and bound ones through `movExt @_ext_name`, labels), with two examples, [AssemblyFunctions](examples/AssemblyFunctions) and [AssemblyGPIO](examples/AssemblyGPIO), and a fuzz regression against gcc. The assembler learned `min`, `max`, `minu`, `maxu`, `nsau`, `nsa`, `clamps`, `sext`, `mul16u`, `mul16s`, `memw`, `extw`, `isync`, `nop` and special registers by name (`rsr a2,ccount`), each checked byte for byte against GNU as. Fixed on the way: a label starting with `b` in an assembly function crashed the optimizer, and an assembler error now shows the line as written instead of its number in the generated code. → [Assembly functions](README.md#assembly-functions-__asm__)
+`__ASM__ int f(int a, int b) { "entry a1,32" "add a2,a2,a3" "retw.n" }`: a function in Xtensa assembly, called from the script like any other. It worked already; it is documented now (calling convention, variables through `l32r @_name` and bound ones through `movExt @_ext_name`, labels), with two examples, [AssemblyFunctions](examples/AssemblyFunctions) and [AssemblyGPIO](examples/AssemblyGPIO), and a fuzz regression against gcc. The assembler learned `min`, `max`, `minu`, `maxu`, `nsau`, `nsa`, `clamps`, `sext`, `mul16u`, `mul16s`, `memw`, `extw`, `isync`, `nop` and special registers by name (`rsr a2,ccount`), each checked byte for byte against GNU as. Fixed on the way: a label starting with `b` in an assembly function crashed the optimizer, and an assembler error now shows the line as written instead of its number in the generated code. → [Assembly functions](docs/details.md#assembly-functions-__asm__)
 
 ### 🎮 XenoWing: the ship moves while a key is held
 
@@ -529,7 +544,7 @@ After a compile, the parse tree, the tokens and their text, and the assembler's 
 
 ### 📖 Binding an array or a pointer
 
-A README section explains, with one example run on an esp32, how an array (`"CRGB"`, `"[]"`, its own address) and a pointer (`"CRGB *"`, the pointer variable's address) are bound, what the script does with each, and why binding an array as `"CRGB *"` crashes since 2.0.0. And `leds[3].red` on a `CRGB` (not supported) now says *Member does not exist* instead of an assertion that rebooted the board. → [Binding an array or a pointer](README.md#binding-an-array-or-a-pointer)
+A README section explains, with one example run on an esp32, how an array (`"CRGB"`, `"[]"`, its own address) and a pointer (`"CRGB *"`, the pointer variable's address) are bound, what the script does with each, and why binding an array as `"CRGB *"` crashes since 2.0.0. And `leds[3].red` on a `CRGB` (not supported) now says *Member does not exist* instead of an assertion that rebooted the board. → [Binding an array or a pointer](docs/details.md#binding-an-array-or-a-pointer)
 
 ## 2.0.0 (2026-11-07)
 
@@ -537,7 +552,7 @@ The first tagged release of ESPLiveScript 2. Until now the library said 1.3.0, a
 
 ### 🏎️ Constant indexes cost nothing
 
-A constant index is now part of the load or store instruction itself: `arr[3]`, `q[1]` through a pointer, `parts[2].h` and `p[2].x` through a struct pointer each compile to one instruction (`l32i a2,a6,12`) instead of computing `index × size` at run time. And a structure passed by value no longer copies its padding bytes. Measured on an esp32 at 240MHz, 20000 calls each ([the bench](README.md#constant-indexes-and-structure-copies)):
+A constant index is now part of the load or store instruction itself: `arr[3]`, `q[1]` through a pointer, `parts[2].h` and `p[2].x` through a struct pointer each compile to one instruction (`l32i a2,a6,12`) instead of computing `index × size` at run time. And a structure passed by value no longer copies its padding bytes. Measured on an esp32 at 240MHz, 20000 calls each ([the bench](docs/details.md#constant-indexes-and-structure-copies)):
 
 |Code|Before|2.0.0| |
 |:----|----:|----:|:----|
@@ -545,7 +560,7 @@ A constant index is now part of the load or store instruction itself: `arr[3]`, 
 |array cells with constant indexes|8.29ms|**5.36ms**|1.55× faster|
 |calls passing a structure by value|2.52ms|**2.27ms**|10% faster|
 
-The benchmarks of the [Performance](README.md#performance) section compile to exactly the same code as before (they use none of this) and run at the same speed, to the microsecond.
+The benchmarks of the [Performance](docs/details.md#performance) section compile to exactly the same code as before (they use none of this) and run at the same speed, to the microsecond.
 
 ### 🖨️ `%f` in a script's `printf`
 
@@ -559,11 +574,11 @@ error   : Function not found: blink(number); no function has that name
 error   : Function not found: make() can't give a structure: functions can't return one yet
 ```
 
-The message shows what the call asked for and the functions of that name that exist, with their parameter types, in `showCompileError()` and `lastCompileError()` alike. → [Calling a function the wrong way](README.md#calling-a-function-the-wrong-way)
+The message shows what the call asked for and the functions of that name that exist, with their parameter types, in `showCompileError()` and `lastCompileError()` alike. → [Calling a function the wrong way](docs/details.md#calling-a-function-the-wrong-way)
 
 ### ⌨️ A USB keyboard driving a script
 
-[KeyboardTest](examples/KeyboardTest), confirmed on an ESP32-S3 with a real keyboard: every key runs the script's `keyboard()` function, reading the keyboard library's own `key_return` structure through `BIND_STRUCT`. The README walks through it, including the few lines the keyboard library needs. → [A USB keyboard driving a script](README.md#a-usb-keyboard-driving-a-script)
+[KeyboardTest](examples/KeyboardTest), confirmed on an ESP32-S3 with a real keyboard: every key runs the script's `keyboard()` function, reading the keyboard library's own `key_return` structure through `BIND_STRUCT`. The README walks through it, including the few lines the keyboard library needs. → [A USB keyboard driving a script](docs/details.md#a-usb-keyboard-driving-a-script)
 
 ### 🧪 Tests in minutes, not hours
 
@@ -599,7 +614,7 @@ step(&balls[2]);              // &variable, &array[i], &variable.field
 - **Your sketch can call a script function with a pointer to its own structure**, e.g. a keyboard handler `void keyboard(key_event *k)`.
 - Pointer fixes on the way: a pointer passed as the first argument (or declared as a local) was overwritten by `p[i] = v`, and reading `*p` gave the wrong value.
 
-Every case is checked against the same code compiled by GCC on an emulated ESP32. → [Structures](README.md#structures)
+Every case is checked against the same code compiled by GCC on an emulated ESP32. → [Structures](docs/details.md#structures)
 
 ### 🗂️ A script scheduler, like v1's `scriptRuntime`
 
@@ -619,7 +634,7 @@ scriptScheduler.list();
     core 0 load 0.0%   core 1 load 83.7%
 ```
 
-`list()` shows what every script is doing and **how much CPU it uses**, measured by FreeRTOS itself, with each core's load. It is FreeRTOS all the way down (tasks, suspend/resume/delete, a mutex, run-time statistics) and uses no STL. → [The script scheduler](README.md#the-script-scheduler), [SchedulerDemo](examples/SchedulerDemo)
+`list()` shows what every script is doing and **how much CPU it uses**, measured by FreeRTOS itself, with each core's load. It is FreeRTOS all the way down (tasks, suspend/resume/delete, a mutex, run-time statistics) and uses no STL. → [The script scheduler](docs/details.md#the-script-scheduler), [SchedulerDemo](examples/SchedulerDemo)
 
 ### 🚨 Compile errors you can show
 
@@ -637,7 +652,7 @@ line 5  :    a = a + 1;
              ^
 ```
 
-`showCompileError()` prints the error with the line and a `^` where it was found; `lastCompileError()` gives you the message, line and position to put on a display or a web page. → [Checking for errors](README.md#checking-for-errors), [CompileErrors](examples/CompileErrors)
+`showCompileError()` prints the error with the line and a `^` where it was found; `lastCompileError()` gives you the message, line and position to put on a display or a web page. → [Checking for errors](docs/details.md#checking-for-errors), [CompileErrors](examples/CompileErrors)
 
 ### ⚡ Much faster code
 
@@ -650,7 +665,7 @@ The compiler now keeps loop constants and array addresses in registers, moves wo
 |Game of Life 128x128, per generation|13.7ms|**7.13ms**|5.95ms|
 |60 bouncing balls `ffloat`|7.04ms|**6.86ms**|7.02ms (fixed point)|
 
-Scripts now run at 1 to 1.3 times the time of gcc-compiled code, and the same pictures come out, checksum for checksum. → [Performance](README.md#performance)
+Scripts now run at 1 to 1.3 times the time of gcc-compiled code, and the same pictures come out, checksum for checksum. → [Performance](docs/details.md#performance)
 
 ### 🧹 No more memory lost at each compile
 
@@ -658,8 +673,8 @@ Every successful compile used to lose about 300 bytes. Now compiling again and a
 
 ### 🐛 More bugs found and fixed
 
-The differential fuzzer (random programs run through the compiler and as plain C) found three more miscompiles (in four failing programs), all fixed and kept as regression tests; a new frame-by-frame test covers float values kept across calls. → [Testing](README.md#testing)
+The differential fuzzer (random programs run through the compiler and as plain C) found three more miscompiles (in four failing programs), all fixed and kept as regression tests; a new frame-by-frame test covers float values kept across calls. → [Testing](docs/details.md#testing)
 
 ### 📚 New examples
 
-[KeyboardTest](examples/KeyboardTest) (a USB keyboard driving a script, → [walkthrough](README.md#a-usb-keyboard-driving-a-script)), [StructArguments](examples/StructArguments), [HostStructs](examples/HostStructs), [LibraryStruct](examples/LibraryStruct), [SchedulerDemo](examples/SchedulerDemo), [CompileErrors](examples/CompileErrors), [RainbowCompare](examples/RainbowCompare), [BouncingBallsCompare](examples/BouncingBallsCompare), [DirectGPIOSpeed](examples/DirectGPIOSpeed), and a [general purpose sample](README.md#more-than-a-led-language) that has nothing to do with leds.
+[KeyboardTest](examples/KeyboardTest) (a USB keyboard driving a script, → [walkthrough](docs/details.md#a-usb-keyboard-driving-a-script)), [StructArguments](examples/StructArguments), [HostStructs](examples/HostStructs), [LibraryStruct](examples/LibraryStruct), [SchedulerDemo](examples/SchedulerDemo), [CompileErrors](examples/CompileErrors), [RainbowCompare](examples/RainbowCompare), [BouncingBallsCompare](examples/BouncingBallsCompare), [DirectGPIOSpeed](examples/DirectGPIOSpeed), and a [general purpose sample](docs/details.md#more-than-a-led-language) that has nothing to do with leds.
