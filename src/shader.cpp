@@ -60,6 +60,7 @@
 #include "compiler_error.h"
 #include "parser_enum.h"
 #include "vect.h"
+#include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -179,7 +180,7 @@ static int readFunction(Script *script, SBuf *text, bool vec)
     }
     word[length] = 0;
     bool wordEnded = length > 0 && !isIna_zA_Z_0_9((unsigned char)c);
-    bool known = vec ? (strcmp(word, "void") == 0 || strcmp(word, "int") == 0)
+    bool known = vec ? (strcmp(word, "void") == 0 || strcmp(word, "int") == 0 || strcmp(word, "ffloat") == 0)
                      : (strcmp(word, "uint16_t") == 0 || strcmp(word, "CRGB") == 0);
     if (!wordEnded || !known)
     {
@@ -375,7 +376,9 @@ enum
     TY_INT,
     TY_VINT16,
     TY_VRGB,
-    TY_STATIC // static vint16, in a vector function
+    TY_STATIC, // static vint16 or static vffloat (a: 1), in a vector function
+    TY_FFLOAT, // a plain number with a point: LiveScript's ffloat
+    TY_VFFLOAT // 8 numbers with a point: 16 bits each, 256 is 1
 };
 
 struct SStmt
@@ -386,11 +389,14 @@ struct SStmt
     int16_t expr, a, b, first, count, tok;
 };
 
-// one value: 's' a plain int (an expression of the script), 'v' 8 lanes (a node)
+// one value: 's' a plain number (an expression of the script), 'v' 8 lanes
+// (a node). fix: a number with a point. A plain one is an ffloat of the
+// script; in the lanes it is 16 bits, 256 for 1.
 struct CV
 {
     char t;
     int16_t e, n;
+    bool fix;
 };
 // what an expression is: 's', 'v', or 'c' a colour, three values
 struct SVal
@@ -405,7 +411,7 @@ struct Var
     const char *name;
     uint16_t len;
     char t;
-    bool set;
+    bool set, fix; // fix: an ffloat ('s') or a vffloat ('v')
     int16_t gen;
     int16_t par1, stat1; // a vector function's array parameter or static: its number + 1
     SVal val;
@@ -455,7 +461,7 @@ struct DNode
 struct Bc
 {
     char *text;
-    bool isConst;
+    bool isConst, fix; // fix: text is an ffloat, read as 256 times its value
     int32_t value;
     int16_t gen;
 };
@@ -474,7 +480,7 @@ struct VPar
 {
     const char *name;
     uint16_t len;
-    bool array, written, read;
+    bool array, written, read, fix; // fix: a vffloat array, or an ffloat
     int16_t reg, cur; // which array (a2 + reg); the node of what is stored
 };
 
@@ -483,7 +489,7 @@ struct VStat
 {
     const char *name;
     uint16_t len;
-    bool written;
+    bool written, fix;
     int16_t init, cur; // the expression of its first value; the node of its next one
 };
 
@@ -550,7 +556,7 @@ struct State
     int nslots;
     bool rgb888; // shader CRGB: two values for 8 pixels, red and green, then blue
     // a vector function
-    bool vec, retInt, retSeen, usesSwap4;
+    bool vec, retInt, retFix, retSeen, usesSwap4; // retInt: it returns a value; retFix: an ffloat
     Arr<VPar> pars;
     int narr;
     Arr<VStat> stats;
@@ -665,8 +671,26 @@ static void lex(const char *s, int line, const char *lineStart)
                 for (; *s >= '0' && *s <= '9'; s++)
                     v = v * 10 + (*s - '0');
             }
+            if (*s == '.' && s[1] >= '0' && s[1] <= '9' && !(t->s[0] == '0' && (t->s[1] == 'x' || t->s[1] == 'X' || t->s[1] == 'b' || t->s[1] == 'B')))
+            {
+                if (!S->vec)
+                    fail("the numbers of a shader are integers");
+                // a number with a point: kept as 65536 times its value, and as its text
+                double whole = (double)v, unit = 0.1;
+                for (s++; *s >= '0' && *s <= '9'; s++, unit /= 10)
+                    whole += (*s - '0') * unit;
+                if (isIna_zA_Z_((unsigned char)*s) || *s == '.')
+                    fail("a number is expected here");
+                if (whole >= 32768.0)
+                    fail("a number with a point is under 32768");
+                t->kind = T_NUM;
+                t->op = 1;
+                t->num = (int32_t)floor(whole * 65536.0 + 0.5);
+                t->len = (uint16_t)(s - t->s);
+                continue;
+            }
             if (*s == '.' || isIna_zA_Z_((unsigned char)*s))
-                fail("the numbers of a shader are integers");
+                fail("a number is expected here");
             t->kind = T_NUM;
             t->num = (int32_t)v;
             t->len = (uint16_t)(s - t->s);
@@ -862,6 +886,12 @@ static int pPostfix()
     {
         S->ti++;
         e = newNum(t.num);
+        if (t.op != 0)
+        {
+            X(e).op = 1; // with a point
+            X(e).s = t.s;
+            X(e).len = t.len;
+        }
     }
     else if (t.kind == T_ID)
     {
@@ -1001,8 +1031,9 @@ static int pStmt()
     {
         S->ti++;
         S->where = S->ti;
-        if (!isWord("vint16"))
-            fail("a value kept from 8 numbers to the next is `static vint16 name = start;`");
+        if (!isWord("vint16") && !isWord("vffloat"))
+            fail("a value kept from 8 numbers to the next is `static vint16 name = start;` (or vffloat)");
+        bool withPoint = isWord("vffloat");
         S->ti++;
         S->where = S->ti;
         STok name = *cur();
@@ -1011,19 +1042,21 @@ static int pStmt()
         S->ti++;
         S->where = S->ti;
         if (!acceptOp('='))
-            fail("a static vint16 starts from a plain int: `static vint16 best = -32768;`");
+            fail("a static starts from a plain number: `static vint16 best = -32768;`");
         int e = pExpr();
         expectOp(';');
         s = S->st.add();
         S->st.p[s].kind = S_DECL;
         S->st.p[s].type = TY_STATIC;
+        S->st.p[s].a = withPoint ? 1 : 0;
         S->st.p[s].name = name.s;
         S->st.p[s].len = name.len;
         S->st.p[s].expr = (int16_t)e;
     }
-    else if (isWord("int") || isWord("vint16") || isWord("vrgb"))
+    else if (isWord("int") || isWord("vint16") || isWord("vrgb") || (S->vec && (isWord("ffloat") || isWord("vffloat"))))
     {
-        int type = isWord("int") ? TY_INT : isWord("vint16") ? TY_VINT16 : TY_VRGB;
+        int type = isWord("int") ? TY_INT : isWord("vint16") ? TY_VINT16 : isWord("vrgb") ? TY_VRGB : isWord("ffloat") ? TY_FFLOAT
+                                                                                                                       : TY_VFFLOAT;
         S->ti++;
         S->where = S->ti;
         STok name = *cur();
@@ -1106,7 +1139,10 @@ static void un(SBuf *b, int e)
     switch (x.kind)
     {
     case E_NUM:
-        bprintf(b, x.num < 0 ? "(%d)" : "%d", (int)x.num);
+        if (x.op != 0)
+            bputn(b, x.s, x.len);
+        else
+            bprintf(b, x.num < 0 ? "(%d)" : "%d", (int)x.num);
         break;
     case E_ID:
         bputn(b, x.s, x.len);
@@ -1198,6 +1234,8 @@ static bool constEval(int e, int32_t *out, int depth)
     switch (x.kind)
     {
     case E_NUM:
+        if (x.op != 0)
+            return false; // a number with a point: see constEvalFix()
         *out = x.num;
         return true;
     case E_ID:
@@ -1398,7 +1436,7 @@ static int bcNode(int e)
     SBuf t = {NULL, 0, 0};
     un(&t, e);
     for (int i = 0; i < S->bc.n; i++)
-        if (!S->bc.p[i].isConst && S->bc.p[i].gen == S->gen && strcmp(S->bc.p[i].text, t.p) == 0)
+        if (!S->bc.p[i].isConst && !S->bc.p[i].fix && S->bc.p[i].gen == S->gen && strcmp(S->bc.p[i].text, t.p) == 0)
         {
             free(t.p);
             return mk(D_BC, -1, -1, i);
@@ -1412,21 +1450,163 @@ static int bcNode(int e)
     return mk(D_BC, -1, -1, i);
 }
 
+static bool scalarFix(int e);
+static bool constEvalFix(int e, double *out);
 static CV cvS(int e)
 {
-    CV c = {'s', (int16_t)e, -1};
+    CV c = {'s', (int16_t)e, -1, false};
     return c;
 }
 
 static CV cvV(int n)
 {
-    CV c = {'v', -1, (int16_t)n};
+    CV c = {'v', -1, (int16_t)n, false};
     return c;
 }
 
+static CV cvQ(int e)
+{
+    CV c = {'s', (int16_t)e, -1, true};
+    return c;
+}
+
+static CV cvF(int n)
+{
+    CV c = {'v', -1, (int16_t)n, true};
+    return c;
+}
+
+// a plain expression: does it have a point (a number written with one, an ffloat)?
+static bool scalarFix(int e)
+{
+    SExpr x = X(e);
+    switch (x.kind)
+    {
+    case E_NUM:
+        return x.op != 0;
+    case E_ID:
+    {
+        Var *v = findVar(x.s, x.len);
+        return v != NULL && v->t == 's' && v->fix;
+    }
+    case E_UN:
+        return x.op != '!' && scalarFix(x.a);
+    case E_BIN:
+        if (x.op == '<' || x.op == '>' || x.op == OP_LE || x.op == OP_GE || x.op == OP_EQ || x.op == OP_NE || x.op == OP_AND2 || x.op == OP_OR2)
+            return false;
+        return scalarFix(x.a) || scalarFix(x.b);
+    case E_COND:
+        return scalarFix(x.b) || scalarFix(x.c);
+    default:
+        return false;
+    }
+}
+
+// a constant with a point, as the script would compute it in an ffloat (7 / 2 is 3.5)
+static bool constEvalFix(int e, double *out)
+{
+    SExpr x = X(e);
+    int32_t c;
+    double a, b;
+    if (x.kind == E_NUM && x.op != 0)
+    {
+        *out = x.num / 65536.0;
+        return true;
+    }
+    if (x.kind == E_UN && x.op == '-')
+    {
+        if (!constEvalFix(x.a, &a))
+            return false;
+        *out = -a;
+        return true;
+    }
+    if (x.kind == E_BIN && (x.op == '+' || x.op == '-' || x.op == '*' || x.op == '/'))
+    {
+        if (!constEvalFix(x.a, &a) || !constEvalFix(x.b, &b) || (x.op == '/' && b == 0))
+            return false;
+        *out = x.op == '+' ? a + b : x.op == '-' ? a - b : x.op == '*' ? a * b
+                                                                         : a / b;
+        return true;
+    }
+    if (!constEval(e, &c, 0))
+        return false;
+    *out = c;
+    return true;
+}
+
+// a plain number in every lane as a number with a point: 256 times its value
+static int bcFix(int e)
+{
+    double d;
+    if (constEvalFix(e, &d))
+    {
+        double r = floor(d * 256.0 + 0.5);
+        if (r > 32767 || r < -32768)
+            fail("8 numbers with a point go from -128 to 127.996");
+        return bcNode(newNum((int32_t)r));
+    }
+    if (!scalarFix(e))
+        return bcNode(newBin('*', e, newNum(256))); // plain ints: no ffloat needed
+    SBuf t = {NULL, 0, 0};
+    un(&t, e);
+    for (int i = 0; i < S->bc.n; i++)
+        if (!S->bc.p[i].isConst && S->bc.p[i].fix && S->bc.p[i].gen == S->gen && strcmp(S->bc.p[i].text, t.p) == 0)
+        {
+            free(t.p);
+            return mk(D_BC, -1, -1, i);
+        }
+    S->strings.push(t.p);
+    int i = S->bc.add();
+    S->bc.p[i].text = t.p;
+    S->bc.p[i].fix = true;
+    S->bc.p[i].gen = (int16_t)S->gen;
+    RowItem it = {R_BC, (int16_t)i};
+    S->row.push(it);
+    return mk(D_BC, -1, -1, i);
+}
+
+// the 8 lanes of a value, as it is
 static int vec(CV a)
 {
-    return a.t == 's' ? bcNode(a.e) : a.n;
+    return a.t == 's' ? (a.fix ? bcFix(a.e) : bcNode(a.e)) : a.n;
+}
+
+// the 8 lanes of a value as numbers with a point (256 for 1), or as whole numbers
+static int nodeFix(CV a)
+{
+    if (a.t == 's')
+        return bcFix(a.e);
+    return a.fix ? a.n : mk(D_MUL, a.n, bcNode(newNum(256)), 0);
+}
+
+static int wholeOf(int e)
+{
+    double d;
+    if (!constEvalFix(e, &d))
+        fail("a number with a point goes to a vffloat or an ffloat, not to whole numbers");
+    return newNum((int32_t)floor(d));
+}
+
+static int nodeInt(CV a)
+{
+    if (a.t == 's')
+        return bcNode(a.fix ? wholeOf(a.e) : a.e);
+    return a.fix ? mk(D_MUL, a.n, bcNode(newNum(1)), 8) : a.n;
+}
+
+// a value for a variable with a point (toFix) or of whole numbers
+static CV convertCV(CV a, bool toFix)
+{
+    if (a.fix == toFix)
+        return a;
+    if (a.t == 's')
+    {
+        if (!toFix)
+            return cvS(wholeOf(a.e));
+        a.fix = true; // the same number
+        return a;
+    }
+    return toFix ? cvF(nodeFix(a)) : cvV(nodeInt(a));
 }
 
 static SVal one(CV v)
@@ -1439,36 +1619,59 @@ static SVal one(CV v)
 }
 
 // ints combine as ints; an int meeting a vector is put in every lane
+// With a point on one side: the other is brought to it for + - and the
+// comparisons (256 for 1); a product of two is shifted back by 8, a product
+// by a whole number is not; & and | take the bits as they are.
 static CV op2(int op, CV a, CV b)
 {
+    bool compare = op == '<' || op == '>' || op == OP_EQ || op == OP_LE || op == OP_GE || op == OP_NE;
+    bool fix = a.fix || b.fix;
     if (a.t == 's' && b.t == 's')
-        return cvS(newBin(op, a.e, b.e));
-    int A = vec(a);
-    int B = vec(b);
+    {
+        CV r = cvS(newBin(op, a.e, b.e));
+        r.fix = fix && !compare;
+        return r;
+    }
+    bool asIs = !fix || op == '*' || op == '&' || op == '|';
+    int A = asIs ? vec(a) : nodeFix(a);
+    int B = asIs ? vec(b) : nodeFix(b);
+    CV r = cvV(-1);
+    r.fix = fix && !compare;
     switch (op)
     {
     case '+':
-        return cvV(mk(D_ADD, A, B, 0));
+        r.n = (int16_t)mk(D_ADD, A, B, 0);
+        return r;
     case '-':
-        return cvV(mk(D_SUB, A, B, 0));
+        r.n = (int16_t)mk(D_SUB, A, B, 0);
+        return r;
     case '*':
-        return cvV(mk(D_MUL, A, B, 0));
+        r.n = (int16_t)mk(D_MUL, A, B, a.fix && b.fix ? 8 : 0);
+        return r;
     case '&':
-        return cvV(mk(D_AND, A, B, 0));
+        r.n = (int16_t)mk(D_AND, A, B, 0);
+        return r;
     case '|':
-        return cvV(mk(D_OR, A, B, 0));
+        r.n = (int16_t)mk(D_OR, A, B, 0);
+        return r;
     case '<':
-        return cvV(mk(D_LT, A, B, 0));
+        r.n = (int16_t)mk(D_LT, A, B, 0);
+        return r;
     case '>':
-        return cvV(mk(D_GT, A, B, 0));
+        r.n = (int16_t)mk(D_GT, A, B, 0);
+        return r;
     case OP_EQ:
-        return cvV(mk(D_EQ, A, B, 0));
+        r.n = (int16_t)mk(D_EQ, A, B, 0);
+        return r;
     case OP_LE:
-        return cvV(mk(D_NOT, mk(D_GT, A, B, 0), -1, 0));
+        r.n = (int16_t)mk(D_NOT, mk(D_GT, A, B, 0), -1, 0);
+        return r;
     case OP_GE:
-        return cvV(mk(D_NOT, mk(D_LT, A, B, 0), -1, 0));
+        r.n = (int16_t)mk(D_NOT, mk(D_LT, A, B, 0), -1, 0);
+        return r;
     case OP_NE:
-        return cvV(mk(D_NOT, mk(D_EQ, A, B, 0), -1, 0));
+        r.n = (int16_t)mk(D_NOT, mk(D_EQ, A, B, 0), -1, 0);
+        return r;
     case '/':
     case '%':
         fail("%s is for plain ints: the vector unit has no division (use lut() with a table)", opText(op));
@@ -1478,8 +1681,11 @@ static CV op2(int op, CV a, CV b)
 }
 
 // a * b >> n: the product keeps its 32 bits before the shift
+static CV shiftRight(CV a, int n);
 static CV mulShift(CV a, CV b, int n)
 {
+    if (a.fix || b.fix)
+        return shiftRight(op2('*', a, b), n);
     if (a.t == 's' && b.t == 's')
     {
         int e = newBin('*', a.e, b.e);
@@ -1492,20 +1698,28 @@ static CV mulShift(CV a, CV b, int n)
 
 static CV shiftRight(CV a, int n)
 {
+    if (a.t == 's' && a.fix)
+        fail("a plain number with a point is not shifted: multiply or divide it");
     if (a.t == 's')
         return cvS(newBin(OP_SHR, a.e, newNum(n)));
     if (n == 0)
         return a;
     int unit = bcNode(newNum(1));
-    return cvV(mk(D_MUL, a.n, unit, n));
+    CV r = cvV(mk(D_MUL, a.n, unit, n));
+    r.fix = a.fix;
+    return r;
 }
 
 static CV shiftLeft(CV a, int n)
 {
+    if (a.t == 's' && a.fix)
+        fail("a plain number with a point is not shifted: multiply or divide it");
     if (a.t == 's')
         return cvS(newBin(OP_SHL, a.e, newNum(n)));
     int k = bcNode(newNum((int32_t)(1u << n)));
-    return cvV(mk(D_MUL, a.n, k, 0));
+    CV r = cvV(mk(D_MUL, a.n, k, 0));
+    r.fix = a.fix;
+    return r;
 }
 
 // a where the mask is set, else b: b ^ ((a ^ b) & mask)
@@ -1518,20 +1732,25 @@ static CV choose(int m, CV a, CV b)
         a = b;
         b = t;
     }
-    if (a.t == 's' && b.t == 's')
+    bool fix = a.fix || b.fix;
+    if (a.t == 's' && b.t == 's' && !fix)
     {
         // the bits where the two ints differ, (a | b) - (a & b): LiveScript has no xor
         int d = bcNode(newBin('-', newBin('|', a.e, b.e), newBin('&', a.e, b.e)));
         int B = bcNode(b.e);
         return cvV(mk(D_XOR, B, mk(D_AND, d, m, 0), 0));
     }
-    int A = vec(a);
-    int B = vec(b);
+    int A = fix ? nodeFix(a) : vec(a);
+    int B = fix ? nodeFix(b) : vec(b);
+    CV r = cvV(-1);
+    r.fix = fix;
     if (S->dn.p[A].op == D_ZERO)
-        return cvV(mk(D_AND, B, mk(D_NOT, m, -1, 0), 0));
-    if (S->dn.p[B].op == D_ZERO)
-        return cvV(mk(D_AND, A, m, 0));
-    return cvV(mk(D_XOR, B, mk(D_AND, mk(D_XOR, A, B, 0), m, 0), 0));
+        r.n = (int16_t)mk(D_AND, B, mk(D_NOT, m, -1, 0), 0);
+    else if (S->dn.p[B].op == D_ZERO)
+        r.n = (int16_t)mk(D_AND, A, m, 0);
+    else
+        r.n = (int16_t)mk(D_XOR, B, mk(D_AND, mk(D_XOR, A, B, 0), m, 0), 0);
+    return r;
 }
 
 enum
@@ -1557,9 +1776,12 @@ static CV apply(int f, int p, CV a, CV b)
     case F_MIN:
     case F_MAX:
     {
-        int A = vec(a);
-        int B = vec(b);
-        return cvV(mk(f == F_MIN ? D_MIN : D_MAX, A, B, 0));
+        bool fix = a.fix || b.fix;
+        int A = fix ? nodeFix(a) : vec(a);
+        int B = fix ? nodeFix(b) : vec(b);
+        CV r = cvV(mk(f == F_MIN ? D_MIN : D_MAX, A, B, 0));
+        r.fix = fix;
+        return r;
     }
     case F_SEL:
         return choose(p, a, b);
@@ -1568,7 +1790,11 @@ static CV apply(int f, int p, CV a, CV b)
     case F_SHL:
         return shiftLeft(a, p);
     default:
-        return cvV(mk(D_NOT, vec(a), -1, 0));
+    {
+        CV r = cvV(mk(D_NOT, vec(a), -1, 0));
+        r.fix = a.fix;
+        return r;
+    }
     }
 }
 
@@ -1581,7 +1807,11 @@ static SVal map2(int f, int p, SVal a, SVal b)
     memset(&r, 0, sizeof(r));
     r.t = 'c';
     for (int k = 0; k < 3; k++)
+    {
+        // a colour's values are whole numbers: colour * 0.5 is brought back to them
         r.ch[k] = apply(f, p, a.t == 'c' ? a.ch[k] : a.v, b.t == 'c' ? b.ch[k] : b.v);
+        r.ch[k] = convertCV(r.ch[k], false);
+    }
     return r;
 }
 
@@ -1618,7 +1848,7 @@ static char ty(int e)
             if (isName(x, "hmax") || isName(x, "hmin") || isName(x, "hsum"))
             {
                 S->where = x.tok;
-                fail("%.*s() gives one int from a static vint16: it is for the return of a `vector int` function", (int)x.len, x.s);
+                fail("%.*s() gives one number from a static: it is for the return of a `vector int` or `vector ffloat` function", (int)x.len, x.s);
             }
         }
         if (isName(x, "rgb"))
@@ -1678,7 +1908,7 @@ static SVal lo(int e)
     SExpr x = X(e);
     S->where = x.tok;
     if (ty(e) == 's')
-        return one(cvS(e));
+        return one(scalarFix(e) ? cvQ(e) : cvS(e));
     switch (x.kind)
     {
     case E_ID:
@@ -1748,7 +1978,9 @@ static SVal lo(int e)
                 fail("a complex product takes two vint16, not a colour");
             int A = vec(a.v);
             int B = vec(b.v);
-            return one(cvV(mk(D_CMUL, A, B, n | (conj ? 64 : 0))));
+            CV r = cvV(mk(D_CMUL, A, B, n | (conj ? 64 : 0)));
+            r.fix = a.v.fix || b.v.fix;
+            return one(r);
         }
         if (S->vec && isName(x, "swap"))
         {
@@ -1762,7 +1994,9 @@ static SVal lo(int e)
                 fail("swap(v, n): v is a vint16");
             if (n == 4)
                 S->usesSwap4 = true;
-            return one(cvV(mk(D_SWAP, vec(a.v), -1, n)));
+            CV r = cvV(mk(D_SWAP, vec(a.v), -1, n));
+            r.fix = a.v.fix;
+            return one(r);
         }
         if (S->vec && isName(x, "complex"))
         {
@@ -1772,9 +2006,12 @@ static SVal lo(int e)
             S->where = x.tok;
             if (a.t == 'c' || b.t == 'c')
                 fail("complex(re, im): each is an int or a vint16");
-            int A = vec(a.v);
-            int B = vec(b.v);
-            return one(cvV(mk(D_ZIP, A, B, 0)));
+            bool fix = a.v.fix || b.v.fix;
+            int A = fix ? nodeFix(a.v) : vec(a.v);
+            int B = fix ? nodeFix(b.v) : vec(b.v);
+            CV r = cvV(mk(D_ZIP, A, B, 0));
+            r.fix = fix;
+            return one(r);
         }
         if (S->vec && isName(x, "lanes"))
         {
@@ -1785,12 +2022,29 @@ static SVal lo(int e)
                     S->where = x.tok;
                     fail("lanes(a, b, c, d, e, f, g, h): 8 plain ints, one for each of the 8 numbers");
                 }
+            // with a point on one of them: constants, each 256 times its value
+            bool fix = false;
+            for (int i = 0; i < 8; i++)
+                if (scalarFix(S->args.p[x.args + i]))
+                    fix = true;
             int k = S->lanes.n / 8;
             for (int i = 0; i < 8; i++)
-                S->lanes.push(S->args.p[x.args + i]);
+            {
+                int arg = S->args.p[x.args + i];
+                if (fix)
+                {
+                    double d;
+                    if (!constEvalFix(arg, &d) || d * 256.0 > 32767 || d * 256.0 < -32768)
+                        fail("lanes() with a point: 8 constants from -128 to 127.996");
+                    arg = newNum((int32_t)floor(d * 256.0 + 0.5));
+                }
+                S->lanes.push((int16_t)arg);
+            }
             RowItem it = {R_LANES, (int16_t)k};
             S->row.push(it);
-            return one(cvV(mk(D_LANES, -1, -1, k)));
+            CV r = cvV(mk(D_LANES, -1, -1, k));
+            r.fix = fix;
+            return one(r);
         }
         if (S->vec && isName(x, "lut"))
             fail("lut() is for shaders");
@@ -1834,7 +2088,7 @@ static SVal lo(int e)
             SVal ix = lo(a1);
             if (ix.t == 'c')
                 fail("lut(table, index): the index is a vint16");
-            return one(cvV(mk(D_LUT, vec(ix.v), -1, k)));
+            return one(cvV(mk(D_LUT, nodeInt(ix.v), -1, k)));
         }
         if (isName(x, "rgb"))
         {
@@ -1856,7 +2110,7 @@ static SVal lo(int e)
                 SVal c = lo(arg[k]);
                 if (c.t == 'c')
                     fail("rgb(red, green, blue): each is one value");
-                r.ch[k] = c.v;
+                r.ch[k] = convertCV(c.v, false);
                 arg = &S->args.p[x.args];
             }
             return r;
@@ -1960,7 +2214,7 @@ static void checkPlain(int s)
     if (st.kind == S_DECL || st.kind == S_ASSIGN)
     {
         Var *v = findVar(st.name, st.len);
-        if ((st.kind == S_DECL && st.type != TY_INT) || (st.kind == S_ASSIGN && v != NULL && v->t != 's'))
+        if ((st.kind == S_DECL && st.type != TY_INT && st.type != TY_FFLOAT) || (st.kind == S_ASSIGN && v != NULL && v->t != 's'))
             fail("if is for plain ints: use sel(mask, a, b) for vectors");
         if (st.expr >= 0 && ty(st.expr) != 's')
             fail("%.*s is a plain int: it can't hold 8 pixels", (int)st.len, st.name);
@@ -2025,7 +2279,7 @@ static int reduced(int e)
                     v = findVar(a.s, a.len);
             }
             if (v == NULL || v->stat1 == 0)
-                fail("%.*s(v): v is a static vint16 of the function", (int)x.len, x.s);
+                fail("%.*s(v): v is a static of the function", (int)x.len, x.s);
             char name[16];
             snprintf(name, sizeof(name), "vf_h%d", S->hred.n / 2);
             S->hred.push((int16_t)which);
@@ -2114,11 +2368,11 @@ static void lowerStatement(int s)
         if (S->vec)
         {
             if (!S->retInt)
-                fail("a `vector void` function returns nothing: write `vector int name(...)` to return an int");
+                fail("a `vector void` function returns nothing: write `vector int name(...)` or `vector ffloat name(...)` to return a number");
             int e = reduced(st.expr);
             S->where = st.tok;
             if (ty(e) != 's')
-                fail("a vector function returns a plain int: hmax(v), hmin(v) or hsum(v) of a static vint16");
+                fail("a vector function returns a plain number: hmax(v), hmin(v) or hsum(v) of a static");
             S->retExpr = e;
             S->retSeen = true;
             return;
@@ -2140,11 +2394,15 @@ static void lowerStatement(int s)
         if (known != NULL)
             fail("%.*s is already declared", (int)st.len, st.name);
         if (ty(st.expr) != 's')
-            fail("a static vint16 starts from a plain int: `static vint16 best = -32768;`");
+            fail("a static starts from a plain number: `static vint16 best = -32768;`");
+        int first = st.expr;
+        if (st.a == 0 && scalarFix(first))
+            first = wholeOf(first);
         int k = S->stats.add();
         S->stats.p[k].name = st.name;
         S->stats.p[k].len = st.len;
-        S->stats.p[k].init = st.expr;
+        S->stats.p[k].init = (int16_t)first;
+        S->stats.p[k].fix = st.a != 0;
         S->stats.p[k].cur = -1;
         RowItem it = {R_STATE, (int16_t)k};
         S->row.push(it);
@@ -2155,7 +2413,8 @@ static void lowerStatement(int s)
         S->vars.p[i].t = 'v';
         S->vars.p[i].set = true;
         S->vars.p[i].stat1 = (int16_t)(k + 1);
-        S->vars.p[i].val = one(cvV(node));
+        S->vars.p[i].fix = st.a != 0;
+        S->vars.p[i].val = one(st.a != 0 ? cvF(node) : cvV(node));
         return;
     }
     if (st.kind == S_DECL)
@@ -2165,8 +2424,9 @@ static void lowerStatement(int s)
         int i = S->vars.add();
         S->vars.p[i].name = st.name;
         S->vars.p[i].len = st.len;
-        S->vars.p[i].t = st.type == TY_INT ? 's' : st.type == TY_VINT16 ? 'v'
-                                                                         : 'c';
+        S->vars.p[i].t = (st.type == TY_INT || st.type == TY_FFLOAT) ? 's' : (st.type == TY_VINT16 || st.type == TY_VFFLOAT) ? 'v'
+                                                                                                                         : 'c';
+        S->vars.p[i].fix = st.type == TY_FFLOAT || st.type == TY_VFFLOAT;
         known = &S->vars.p[i];
     }
     char t = known != NULL ? known->t : 's';
@@ -2184,6 +2444,12 @@ static void lowerStatement(int s)
     if (t == 'v' && v.t == 'c')
         fail("%.*s is a vint16: it can't hold a colour", (int)st.len, st.name);
     known = findVar(st.name, st.len); // the table may have moved
+    if (t == 'v')
+    {
+        // to what the variable holds: numbers with a point, or whole numbers
+        v = one(convertCV(v.v, known->fix));
+        known = findVar(st.name, st.len);
+    }
     if (known->par1 > 0 || known->stat1 > 0)
     {
         // what goes to an array or stays for the next 8: a value of its own now
@@ -2206,10 +2472,11 @@ static void lowerStatement(int s)
         SVal c;
         memset(&c, 0, sizeof(c));
         c.t = 'c';
-        c.ch[0] = c.ch[1] = c.ch[2] = v.v;
+        c.ch[0] = c.ch[1] = c.ch[2] = convertCV(v.v, false);
         v = c;
     }
     known = findVar(st.name, st.len); // the table may have moved
+
     known->val = v;
     known->set = true;
     known->gen = (int16_t)S->gen;
@@ -3021,7 +3288,7 @@ static void writeStatement(SBuf *b, int s, int indent)
     switch (st.kind)
     {
     case S_DECL:
-        ln(b, line, "%*sint %.*s", indent, "", (int)st.len, st.name);
+        ln(b, line, "%*s%s %.*s", indent, "", st.type == TY_FFLOAT ? "ffloat" : "int", (int)st.len, st.name);
         if (st.expr >= 0)
         {
             bput(b, " = ");
@@ -3176,7 +3443,16 @@ static void generate(int line, int lastLine)
                         used = true;
             if (!used)
                 continue;
-            if (!direct)
+            if (S->bc.p[it.idx].fix)
+            {
+                // a number with a point: 256 times its value, computed as an ffloat
+                direct = false;
+                ln(o, line, "   ffloat sh_f%d = (", it.idx);
+                bput(o, text);
+                bput(o, ") * 256;");
+                ln(o, line, "   int sh_b%d = sh_f%d;", it.idx, it.idx);
+            }
+            else if (!direct)
             {
                 ln(o, line, "   int sh_b%d = ", it.idx);
                 bput(o, text);
@@ -3429,18 +3705,102 @@ static void generateVector(int line, int lastLine)
     ln(o, line, "\"retw.n\"");
     ln(o, line, "}");
 
+    // through the buffers, for arrays that do not start on 16 bytes or a
+    // count that is not a multiple of 8: a function of its own
+    ln(o, line, "void vf_%.*s_slow(", nl, nm);
+    for (int k = 0; k < S->pars.n; k++)
+        if (S->pars.p[k].array)
+            bprintf(o, "s_int *%.*s, ", (int)S->pars.p[k].len, S->pars.p[k].name);
+    bput(o, "int vf_n)");
+    ln(o, line, "{");
+    if (ns > 0)
+        ln(o, line, "   s_int *vf_w = vf_align16(vf_%.*s_ws);", nl, nm);
+    ln(o, line, "   int vf_r = 0;");
+    for (int k = 0; k < na; k++)
+        ln(o, line, "   s_int *vf_b%d = vf_align16(vf_%.*s_b%d);", k, nl, nm, k);
+    ln(o, line, "   int vf_at = 0;");
+    ln(o, line, "   while (vf_at < vf_n)");
+    ln(o, line, "   {");
+    ln(o, line, "      int vf_c = vf_n - vf_at;");
+    ln(o, line, "      if (vf_c > %d)", SHADER_CHUNK);
+    ln(o, line, "      {");
+    ln(o, line, "         vf_c = %d;", SHADER_CHUNK);
+    ln(o, line, "      }");
+    for (int k = 0; k < S->pars.n; k++)
+    {
+        VPar *pr = &S->pars.p[k];
+        if (!pr->array || !pr->read)
+            continue;
+        ln(o, line, "      for (int vf_i = 0; vf_i < vf_c; vf_i++)");
+        ln(o, line, "      {");
+        ln(o, line, "         vf_b%d[vf_i] = %.*s[vf_at + vf_i];", pr->reg, (int)pr->len, pr->name);
+        ln(o, line, "      }");
+    }
+    if (ns == 0)
+    {
+        // the numbers after the last, to a multiple of 8, are computed and left in the buffers
+        ln(o, line, "      vf_r = vf_%.*s_px(", nl, nm);
+        for (int k = 0; k < na; k++)
+            bprintf(o, "vf_b%d, ", k);
+        bput(o, "((vf_c + 7) >> 3) << 3);");
+    }
+    else
+    {
+        // a static must not see the numbers after the last: the last, shorter
+        // group of 8 runs alone, and each static takes back its other numbers
+        ln(o, line, "      int vf_f = (vf_c >> 3) << 3;");
+        ln(o, line, "      if (vf_f > 0)");
+        ln(o, line, "      {");
+        ln(o, line, "         vf_r = vf_%.*s_px(", nl, nm);
+        for (int k = 0; k < na; k++)
+            bprintf(o, "vf_b%d, ", k);
+        bput(o, "vf_f);");
+        ln(o, line, "      }");
+        ln(o, line, "      if (vf_c > vf_f)");
+        ln(o, line, "      {");
+        ln(o, line, "         for (int vf_i = 0; vf_i < %d; vf_i++)", 8 * ns);
+        ln(o, line, "         {");
+        ln(o, line, "            vf_w[%d + vf_i] = vf_w[8 + vf_i];", saved);
+        ln(o, line, "         }");
+        ln(o, line, "         vf_r = vf_%.*s_px(", nl, nm);
+        for (int k = 0; k < na; k++)
+            bprintf(o, "&vf_b%d[vf_f], ", k);
+        bput(o, "8);");
+        for (int k = 0; k < ns; k++)
+        {
+            ln(o, line, "         for (int vf_i = vf_c - vf_f; vf_i < 8; vf_i++)");
+            ln(o, line, "         {");
+            ln(o, line, "            vf_w[%d + vf_i] = vf_w[%d + vf_i];", 8 + 8 * k, saved + 8 * k);
+            ln(o, line, "         }");
+        }
+        ln(o, line, "      }");
+    }
+    for (int k = 0; k < S->pars.n; k++)
+    {
+        VPar *pr = &S->pars.p[k];
+        if (!pr->array || !pr->written)
+            continue;
+        ln(o, line, "      for (int vf_i = 0; vf_i < vf_c; vf_i++)");
+        ln(o, line, "      {");
+        ln(o, line, "         %.*s[vf_at + vf_i] = vf_b%d[vf_i];", (int)pr->len, pr->name, pr->reg);
+        ln(o, line, "      }");
+    }
+    ln(o, line, "      vf_at = vf_at + vf_c;");
+    ln(o, line, "   }");
+    ln(o, line, "}");
     // the function that runs it over n numbers
     if (ns > 0)
         ln(o, line, "int vf_%.*s_on;", nl, nm); // the statics have their first values
     // (the arrays first: a script function's pointers are among its first 6 arguments)
-    ln(o, line, "%s vf_%.*s_run(", S->retInt ? "int" : "void", nl, nm);
+    const char *gives = S->retFix ? "ffloat" : S->retInt ? "int" : "void";
+    ln(o, line, "%s vf_%.*s_run(", gives, nl, nm);
     for (int k = 0; k < S->pars.n; k++)
         if (S->pars.p[k].array)
             bprintf(o, "s_int *%.*s, ", (int)S->pars.p[k].len, S->pars.p[k].name);
     bput(o, "int vf_n, int vf_keep");
     for (int k = 0; k < S->pars.n; k++)
         if (!S->pars.p[k].array)
-            bprintf(o, ", int %.*s", (int)S->pars.p[k].len, S->pars.p[k].name);
+            bprintf(o, ", %s %.*s", S->pars.p[k].fix ? "ffloat" : "int", (int)S->pars.p[k].len, S->pars.p[k].name);
     bput(o, ")");
     ln(o, line, "{");
     if (ns + nc > 0)
@@ -3464,9 +3824,23 @@ static void generateVector(int line, int lastLine)
             // the first value of a static, in its 8 numbers
             ln(o, line, "   if (vf_keep == 0)");
             ln(o, line, "   {");
-            ln(o, line, "      int vf_s%d = ", it.idx);
-            un(o, S->stats.p[it.idx].init);
-            bput(o, ";");
+            double first;
+            if (!S->stats.p[it.idx].fix)
+            {
+                ln(o, line, "      int vf_s%d = ", it.idx);
+                un(o, S->stats.p[it.idx].init);
+                bput(o, ";");
+            }
+            else if (constEvalFix(S->stats.p[it.idx].init, &first))
+                ln(o, line, "      int vf_s%d = %d;", it.idx, (int)floor(first * 256.0 + 0.5));
+            else
+            {
+                // 256 times its value, computed as an ffloat
+                ln(o, line, "      ffloat vf_q%d = (", it.idx);
+                un(o, S->stats.p[it.idx].init);
+                bput(o, ") * 256;");
+                ln(o, line, "      int vf_s%d = vf_q%d;", it.idx, it.idx);
+            }
             ln(o, line, "      for (int vf_i = 0; vf_i < 8; vf_i++)");
             ln(o, line, "      {");
             ln(o, line, "         vf_w[%d + vf_i] = vf_s%d;", 8 + 8 * it.idx, it.idx);
@@ -3493,7 +3867,16 @@ static void generateVector(int line, int lastLine)
                     used = true;
             if (!used)
                 continue;
-            if (!direct)
+            if (S->bc.p[it.idx].fix)
+            {
+                // a number with a point: 256 times its value, computed as an ffloat
+                direct = false;
+                ln(o, line, "   ffloat sh_f%d = (", it.idx);
+                bput(o, text);
+                bput(o, ") * 256;");
+                ln(o, line, "   int sh_b%d = sh_f%d;", it.idx, it.idx);
+            }
+            else if (!direct)
             {
                 ln(o, line, "   int sh_b%d = ", it.idx);
                 bput(o, text);
@@ -3517,85 +3900,30 @@ static void generateVector(int line, int lastLine)
         if (S->pars.p[k].array)
             bprintf(o, "%.*s, ", (int)S->pars.p[k].len, S->pars.p[k].name);
     bput(o, "vf_n);");
-    // or through the buffers
     ln(o, line, "   if (vf_r != 0)");
     ln(o, line, "   {");
-    for (int k = 0; k < na; k++)
-        ln(o, line, "      s_int *vf_b%d = vf_align16(vf_%.*s_b%d);", k, nl, nm, k);
-    ln(o, line, "      int vf_at = 0;");
-    ln(o, line, "      while (vf_at < vf_n)");
-    ln(o, line, "      {");
-    ln(o, line, "         int vf_c = vf_n - vf_at;");
-    ln(o, line, "         if (vf_c > %d)", SHADER_CHUNK);
-    ln(o, line, "         {");
-    ln(o, line, "            vf_c = %d;", SHADER_CHUNK);
-    ln(o, line, "         }");
+    ln(o, line, "      vf_%.*s_slow(", nl, nm);
     for (int k = 0; k < S->pars.n; k++)
-    {
-        VPar *pr = &S->pars.p[k];
-        if (!pr->array || !pr->read)
-            continue;
-        ln(o, line, "         for (int vf_i = 0; vf_i < vf_c; vf_i++)");
-        ln(o, line, "         {");
-        ln(o, line, "            vf_b%d[vf_i] = %.*s[vf_at + vf_i];", pr->reg, (int)pr->len, pr->name);
-        ln(o, line, "         }");
-    }
-    if (ns == 0)
-    {
-        // the numbers after the last, to a multiple of 8, are computed and left in the buffers
-        ln(o, line, "         vf_r = vf_%.*s_px(", nl, nm);
-        for (int k = 0; k < na; k++)
-            bprintf(o, "vf_b%d, ", k);
-        bput(o, "((vf_c + 7) >> 3) << 3);");
-    }
-    else
-    {
-        // a static must not see the numbers after the last: the last, shorter
-        // group of 8 runs alone, and each static takes back its other numbers
-        ln(o, line, "         int vf_f = (vf_c >> 3) << 3;");
-        ln(o, line, "         if (vf_f > 0)");
-        ln(o, line, "         {");
-        ln(o, line, "            vf_r = vf_%.*s_px(", nl, nm);
-        for (int k = 0; k < na; k++)
-            bprintf(o, "vf_b%d, ", k);
-        bput(o, "vf_f);");
-        ln(o, line, "         }");
-        ln(o, line, "         if (vf_c > vf_f)");
-        ln(o, line, "         {");
-        ln(o, line, "            for (int vf_i = 0; vf_i < %d; vf_i++)", 8 * ns);
-        ln(o, line, "            {");
-        ln(o, line, "               vf_w[%d + vf_i] = vf_w[8 + vf_i];", saved);
-        ln(o, line, "            }");
-        ln(o, line, "            vf_r = vf_%.*s_px(", nl, nm);
-        for (int k = 0; k < na; k++)
-            bprintf(o, "&vf_b%d[vf_f], ", k);
-        bput(o, "8);");
-        for (int k = 0; k < ns; k++)
-        {
-            ln(o, line, "            for (int vf_i = vf_c - vf_f; vf_i < 8; vf_i++)");
-            ln(o, line, "            {");
-            ln(o, line, "               vf_w[%d + vf_i] = vf_w[%d + vf_i];", 8 + 8 * k, saved + 8 * k);
-            ln(o, line, "            }");
-        }
-        ln(o, line, "         }");
-    }
-    for (int k = 0; k < S->pars.n; k++)
-    {
-        VPar *pr = &S->pars.p[k];
-        if (!pr->array || !pr->written)
-            continue;
-        ln(o, line, "         for (int vf_i = 0; vf_i < vf_c; vf_i++)");
-        ln(o, line, "         {");
-        ln(o, line, "            %.*s[vf_at + vf_i] = vf_b%d[vf_i];", (int)pr->len, pr->name, pr->reg);
-        ln(o, line, "         }");
-    }
-    ln(o, line, "         vf_at = vf_at + vf_c;");
-    ln(o, line, "      }");
+        if (S->pars.p[k].array)
+            bprintf(o, "%.*s, ", (int)S->pars.p[k].len, S->pars.p[k].name);
+    bput(o, "vf_n);");
     ln(o, line, "   }");
     for (int h = 0; h < S->hred.n; h += 2)
     {
         int which = S->hred.p[h];
-        ln(o, line, "   int vf_h%d = vf_h%s(&vf_w[%d]);", h / 2, which == 0 ? "max" : which == 1 ? "min" : "sum", 8 + 8 * S->hred.p[h + 1]);
+        const char *reduce = which == 0 ? "max" : which == 1 ? "min" : "sum";
+        if (!S->stats.p[S->hred.p[h + 1]].fix)
+        {
+            ln(o, line, "   int vf_h%d = vf_h%s(&vf_w[%d]);", h / 2, reduce, 8 + 8 * S->hred.p[h + 1]);
+            continue;
+        }
+        // with a point: its 256ths, then the whole part (a sum of 8 can be past an ffloat times 256)
+        ln(o, line, "   int vf_r%d = vf_h%s(&vf_w[%d]);", h / 2, reduce, 8 + 8 * S->hred.p[h + 1]);
+        ln(o, line, "   int vf_l%d = vf_r%d & 255;", h / 2, h / 2);
+        ln(o, line, "   int vf_u%d = vf_r%d >> 8;", h / 2, h / 2);
+        ln(o, line, "   ffloat vf_h%d = vf_l%d;", h / 2, h / 2);
+        ln(o, line, "   vf_h%d = vf_h%d / 256;", h / 2, h / 2);
+        ln(o, line, "   vf_h%d = vf_h%d + vf_u%d;", h / 2, h / 2, h / 2);
     }
     if (S->retInt)
     {
@@ -3605,9 +3933,10 @@ static void generateVector(int line, int lastLine)
     }
     ln(o, line, "}");
     // the function as it is declared: 8 numbers
-    ln(o, line, "%s %.*s(", S->retInt ? "int" : "void", nl, nm);
+    ln(o, line, "%s %.*s(", gives, nl, nm);
     for (int k = 0; k < S->pars.n; k++)
-        bprintf(o, S->pars.p[k].array ? "%ss_int *%.*s" : "%sint %.*s", k > 0 ? ", " : "", (int)S->pars.p[k].len, S->pars.p[k].name);
+        bprintf(o, S->pars.p[k].array ? "%ss_int *%.*s" : S->pars.p[k].fix ? "%sffloat %.*s" : "%sint %.*s", k > 0 ? ", " : "", (int)S->pars.p[k].len,
+                S->pars.p[k].name);
     bput(o, ")");
     ln(o, line, "{");
     ln(o, line, "   %svf_%.*s_run(", S->retInt ? "return " : "", nl, nm);
@@ -3625,9 +3954,10 @@ static void generateVector(int line, int lastLine)
 
 static void translateVector(int line, int lastLine)
 {
-    const char *const usage = "a vector function's parameters are `vint16 name` (8 numbers of an s_int array) and `int name`";
-    // void name(vint16 a, int k, ...) {, or int
-    S->retInt = isWord("int");
+    const char *const usage = "a vector function's parameters are `vint16 name` or `vffloat name` (8 numbers of an s_int array), `int name` and `ffloat name`";
+    // void name(vint16 a, int k, ...) {, or int, or ffloat
+    S->retFix = isWord("ffloat");
+    S->retInt = isWord("int") || S->retFix;
     S->ti++;
     S->where = S->ti;
     if (cur()->kind != T_ID)
@@ -3642,8 +3972,9 @@ static void translateVector(int line, int lastLine)
     for (;;)
     {
         S->where = S->ti;
-        bool array = isWord("vint16");
-        if (!array && !isWord("int"))
+        bool array = isWord("vint16") || isWord("vffloat");
+        bool withPoint = isWord("vffloat") || isWord("ffloat");
+        if (!array && !isWord("int") && !isWord("ffloat"))
             fail("%s", usage);
         S->ti++;
         S->where = S->ti;
@@ -3662,6 +3993,7 @@ static void translateVector(int line, int lastLine)
         S->pars.p[k].name = cur()->s;
         S->pars.p[k].len = cur()->len;
         S->pars.p[k].array = array;
+        S->pars.p[k].fix = withPoint;
         S->pars.p[k].reg = (int16_t)(array ? S->narr++ : -1);
         S->pars.p[k].cur = -1;
         S->ti++;
@@ -3690,6 +4022,7 @@ static void translateVector(int line, int lastLine)
         int i = S->vars.add();
         S->vars.p[i].name = S->pars.p[k].name;
         S->vars.p[i].len = S->pars.p[k].len;
+        S->vars.p[i].fix = S->pars.p[k].fix;
         if (!S->pars.p[k].array)
         {
             S->vars.p[i].t = 's';
@@ -3698,13 +4031,14 @@ static void translateVector(int line, int lastLine)
         S->vars.p[i].t = 'v';
         S->vars.p[i].set = true;
         S->vars.p[i].par1 = (int16_t)(k + 1);
-        S->vars.p[i].val = one(cvV(mk(D_IN, -1, -1, S->pars.p[k].reg)));
+        int node = mk(D_IN, -1, -1, S->pars.p[k].reg);
+        S->vars.p[i].val = one(S->pars.p[k].fix ? cvF(node) : cvV(node));
     }
     for (int k = 0; k < S->top.n; k++)
         lowerStatement(S->top.p[k]);
     S->where = S->tok.n - 2;
     if (S->retInt && !S->retSeen)
-        fail("a `vector int` function must end with `return ...;`");
+        fail("a function that returns a number must end with `return ...;`");
     for (int k = 0; k < S->pars.n; k++)
         if (S->pars.p[k].array && S->pars.p[k].written)
         {

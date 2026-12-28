@@ -1078,7 +1078,7 @@ Example: [SafeMode](examples/SafeMode).
 
 The ESP32-S3 has instructions that work on 8 numbers of 16 bits at once (its vector unit, called PIE). A script uses them in three ways, on that chip only.
 
-**A vector function**, for arrays of numbers. It is written like any function, with the word `vector` before it; the compiler writes the vector instructions. It works on 8 numbers, what a vector register holds: each `vint16` parameter is 8 numbers of an `s_int` array, and giving one a value writes them. An `int` parameter is a plain int.
+**A vector function**, for arrays of numbers. It is written like any function, with the word `vector` before it; the compiler writes the vector instructions. It works on 8 numbers, what a vector register holds: each `vint16` parameter is 8 numbers of an `s_int` array, and giving one a value writes them. An `int` parameter is a plain int. For numbers with a point there is `vffloat`, further down.
 
 ```c
 s_int x[1024];
@@ -1128,6 +1128,36 @@ Called as it is declared, the function computes 8 numbers. `vloop(count, name, .
 | `swap(v, n)` | neighbouring groups of `n` numbers exchanged (`n` is 1, 2 or 4) |
 | `complex(re, im)`, `cmul(a, b, n)`, `cmulc(a, b, n)` | 4 complex numbers (re, im, re, im...); their product shifted right by `n` (`cmulc`: the conjugate of `a`) |
 
+**Numbers with a point: `vffloat`.** 8 numbers written like floats; the compiler does the scaling. Each is 16 bits, 256 for 1: from -128 to 127.996 in steps of 1/256 (an `ffloat`, the script's own number with a point, is 32 bits). A `vffloat` parameter is 8 numbers of an `s_int` array that holds 256 times each value; an `ffloat` parameter is a plain number, the same for the 8.
+
+```c
+// a curve: v * v / 2 - v / 4 + 2
+vector void curve(vffloat v, vffloat result)
+{
+   result = v * v * 0.5 - v * 0.25 + 2;
+}
+
+// from q (k = 0) to p (k = 1)
+vector void fade(vffloat p, vffloat q, vffloat result, ffloat k)
+{
+   result = p * k + q * (1 - k);
+}
+
+// the highest of an array: a `vector ffloat` returns a number with a point
+vector ffloat highest(vffloat v)
+{
+   static vffloat best = -128;
+   best = vmax(best, v);
+   return hmax(best);
+}
+...
+vloop(1024, curve, x, out);
+vloop(1024, fade, x, y, out, 0.375);
+ffloat top = vloop(1024, highest, x);
+```
+
+A whole number meeting a `vffloat` is converted for you; a `vffloat` given to a `vint16` is rounded down. To put a value in the array: `ffloat scaled = v * 256; int held = scaled; x[i] = held;`, and back: `ffloat v = x[i]; v = v / 256;`.
+
 As in a shader there is no `if`, loop or division on a `vint16`; plain `int` statements are ordinary code, run once per call or per `vloop`. A script's arrays start on multiples of 16 bytes, which the vector instructions need: from the start of an array, or from a multiple of 8 numbers, with a count that is a multiple of 8, the function works on the arrays as they are. From anywhere else, or for another count, it gives the same numbers through a copy, slower. The reference is in [docs/details.md](docs/details.md#vector-functions-arrays-8-numbers-at-a-time).
 
 **A shader**: a function of the script run for every pixel of a picture. Its values of type `vint16` are computed for 8 pixels at a time:
@@ -1170,6 +1200,8 @@ __ASM__ void addSatAsm(s_int *sum, s_int *a, s_int *b, int n)
 
 | Example | What it shows | Measured on an ESP32-S3 |
 |---|---|---|
+| [PieSpeed](examples/PieSpeed) | how much faster: seven computations on 1024 numbers (sum, product, brightness, blend, distance, largest, count), each as a plain loop and as a vector function, in a table | 4 to 41 times faster (5 to 8 µs against 29 to 297 µs), the same results |
+| [PieFfloat](examples/PieFfloat) | numbers with a point, 8 at a time (`vffloat`): a curve, a fade and the highest of an array, each against a plain loop on `ffloat` | 6 to 9 µs against 31 to 112 µs; the results differ by under 0.01, the precision of 16 bits |
 | [PieVectors](examples/PieVectors) | a sum that stops at the ends, a product and the largest of an array of 1024 numbers, each as a vector function, in assembly and as a plain loop | vector functions 5 µs each, assembly 4 to 5 µs, plain script 30 to 110 µs; the same results |
 | [PieFFT](examples/PieFFT) | a Fourier transform (FFT) of 256 numbers of 16 bits, 4 complex numbers at a time, with vector functions (`cmulc`, `complex`, `swap`, `lanes`), in assembly and in plain script | vector functions 59 µs, assembly 18 µs, plain script about 1 ms; the same 512 values |
 | [ShaderArt](examples/ShaderArt) | a shader with `vint16`, its picture printed as characters, and the same picture one pixel at a time | 3.1 ms for 256 x 96 pixels; plain script 5.0 ms, the same pixels |
@@ -1274,6 +1306,8 @@ All are in `examples/`, one folder each, ready to open in the Arduino IDE. In le
 | [MandelbrotFfloat](examples/MandelbrotFfloat), [MandelbrotFixedPoint](examples/MandelbrotFixedPoint), [BouncingBallsFfloat](examples/BouncingBallsFfloat) | the same pictures with fixed-point numbers |
 | [DirectGPIO](examples/DirectGPIO), [DirectGPIOSpeed](examples/DirectGPIOSpeed) | pins driven by a script through the chip's registers |
 | [AssemblyFunctions](examples/AssemblyFunctions), [AssemblyGPIO](examples/AssemblyGPIO) | functions written in assembly inside a script |
+| [PieSpeed](examples/PieSpeed) | the ESP32-S3's vector instructions against plain loops: seven computations, timed in a table |
+| [PieFfloat](examples/PieFfloat) | `vffloat`: numbers with a point, 8 at a time, against plain `ffloat` loops |
 | [PieVectors](examples/PieVectors), [PieFFT](examples/PieFFT) | the ESP32-S3's vector instructions, as vector functions (`vint16` objects) and in assembly: sums, products and the largest of an array 8 numbers at a time; a Fourier transform |
 | [LanguageBasics](examples/LanguageBasics), [PrintFibonacciAssembly](examples/PrintFibonacciAssembly), [PrintBinaryHex](examples/PrintBinaryHex) | what the compiler makes of a script |
 

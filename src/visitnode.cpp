@@ -6157,8 +6157,13 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
         }
         if (t->getChildPtr(2)->getChildPtr(i)->isPointer)
         {
+            // An address is an int whatever the expression the call is in:
+            // `ffloat r = f(&b[2]);` shifted the address as an int going
+            // to an ffloat, and f read 65536 times too far.
             register_numl.duplicate();
+            globalType.push(__int__);
             nd->getChildPtr(2)->getChildPtr(i)->visitNode();
+            globalType.pop();
             register_numl.pop();
             if (hold)
             {

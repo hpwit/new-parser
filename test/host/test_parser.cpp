@@ -1825,14 +1825,24 @@ static void runVectorFunctionTest()
         {"vector int test(vint16 x, vint16 y, int m)\n{\n   static vint16 high = -32768;\n   static vint16 sum = 0;\n   high = vmax(high, x * m >> 2);\n"
          "   sum = sum + (y >> 4);\n   return hmax(high) + hsum(sum) - m;\n}\n",
          "", NULL, 0},
+        // numbers with a point: vffloat (8 of them) and ffloat (a plain one), with whole numbers
+        {"vector void test(vffloat x, vffloat y, int m)\n{\n   ffloat half = 0.5;\n   ffloat part = half / 4 + m;\n   vffloat t = x * 0.75 + 1.5 - part;\n"
+         "   vint16 whole = t * 2;\n   y = sel(t > 0.25, clamp(t * x, -2.5, 3) + whole, lanes(0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5) * half + m);\n}\n",
+         "", NULL, 0},
+        {"vector ffloat test(vffloat x, vint16 y, int m)\n{\n   static vffloat high = -128;\n   static vffloat sum = 0.5;\n   high = vmax(high, x * y);\n"
+         "   sum = sum + (x >> 3);\n   return hmax(high) + hsum(sum) * m;\n}\n",
+         "", NULL, 0},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   ffloat half = 0.5;\n   y = half;\n}\n", "", "Shader: a number with a point goes to a vffloat", 8},
+        {"vector void test(vffloat x, vffloat y, int m)\n{\n   y = lanes(0.5, m, 1, 1, 1, 1, 1, 1);\n}\n", "", "Shader: lanes() with a point", 7},
+        {"vector void test(vffloat x, vffloat y, int m)\n{\n   y = x + 200.5;\n}\n", "", "Shader: 8 numbers with a point go from -128", 7},
         {"vector void test(vint16 x, vint16 y, int m)\n{\n   vint16 t = x + ;\n   y = t;\n}\n", "", "Shader: a value is expected here", 7},
         {"vector void test(vint16 x, vint16 y, int m)\n{\n   vint16 t = x + m;\n}\n", "", "Shader: the function changes nothing", 8},
         {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = swap(x, 3);\n}\n", "", "Shader: swap(v, n): n is 1, 2 or 4", 7},
         {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = cmul(x, y, m);\n}\n", "", "Shader: the product is shifted by a constant", 7},
         {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = x;\n   return 3;\n}\n", "", "Shader: a `vector void` function returns nothing", 8},
-        {"vector int test(vint16 x, vint16 y, int m)\n{\n   y = x;\n}\n", "", "Shader: a `vector int` function must end with", 8},
-        {"vector int test(vint16 x, vint16 y, int m)\n{\n   y = x;\n   return hmax(y);\n}\n", "", "Shader: hmax(v): v is a static vint16", 8},
-        {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = hsum(x);\n}\n", "", "Shader: hsum() gives one int", 7},
+        {"vector int test(vint16 x, vint16 y, int m)\n{\n   y = x;\n}\n", "", "Shader: a function that returns a number must end with", 8},
+        {"vector int test(vint16 x, vint16 y, int m)\n{\n   y = x;\n   return hmax(y);\n}\n", "", "Shader: hmax(v): v is a static of the function", 8},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = hsum(x);\n}\n", "", "Shader: hsum() gives one number", 7},
         {"vector void test(vint16 x, vint16 y, int m)\n{\n   for (int i = 0; i < 3; i++)\n   {\n      y = x;\n   }\n}\n", "", "Shader: no loop in a vector function", 7},
         {"vector void test(vint16 x, vint16 y, float m)\n{\n   y = x;\n}\n", "", "Shader: a vector function's parameters are", 5},
         {"vector void test(int x, int y, int m)\n{\n   m = x;\n}\n", "", "Shader: a vector function needs a vint16 parameter", 5},

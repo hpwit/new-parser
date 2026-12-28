@@ -2051,13 +2051,14 @@ vloop(1024, addSat, x, y, total);   // 1024 numbers, 8 at a time: the loop is in
 
 | | |
 |---|---|
-| `vector void name(...)`, `vector int name(...)` | the function; `vector int` returns a plain int (below) |
+| `vector void name(...)`, `vector int name(...)`, `vector ffloat name(...)` | the function; `vector int` and `vector ffloat` return a plain number (below) |
 | a `vint16` parameter | 8 numbers of an `s_int` array: the call gives the array, or a pointer into it. Reading it reads them; giving it a value writes them. 5 of them at most, among the first 6 parameters; 8 parameters at most |
 | an `int` parameter | a plain int; with a `vint16` it is put in the 8 numbers |
+| `vffloat`, `ffloat` | numbers with a point: 8 of them, and a plain one. See [below](#numbers-with-a-point-vffloat) |
 | `int v = ...;` | ordinary code, run once per call or per `vloop`: anything a script does |
 | `vint16 v = ...;` | 8 numbers; the operations of a [shader](#shaders-a-function-for-every-pixel): `+ -` (they stop at 32767 and -32768), `*`, `a * b >> n`, `>>`, `<<`, `& \| ~`, the comparisons (all ones where true), `sel(mask, a, b)`, `vmin`, `vmax`, `clamp`, `vabs`, `vsin`, `lerp` |
 | `static vint16 v = start;` | 8 numbers kept from one group of 8 to the next: from one call to the next, as a `static` in C; a `vloop` starts it again from `start`, a plain int |
-| `return ...;` | in a `vector int`, the last statement: a plain int made of `hmax(v)`, `hmin(v)`, `hsum(v)` (the largest, the smallest, the sum of the 8 numbers of a static) and ints |
+| `return ...;` | in a `vector int` or a `vector ffloat`, the last statement: a plain number made of `hmax(v)`, `hmin(v)`, `hsum(v)` (the largest, the smallest, the sum of the 8 numbers of a static) and plain numbers |
 | `lanes(a, b, c, d, e, f, g, h)` | 8 plain ints, one for each of the 8 numbers: a mask (`lanes(-1, -1, -1, -1, 0, 0, 0, 0)`), a ramp |
 | `swap(v, n)` | neighbouring groups of `n` numbers exchanged: `swap(v, 1)` gives numbers 1 0 3 2 5 4 7 6, `swap(v, 2)` 2 3 0 1 6 7 4 5, `swap(v, 4)` 4 5 6 7 0 1 2 3 |
 | `complex(re, im)` | 4 complex numbers, re im re im re im re im: from two ints, the same complex number four times; from two `vint16`, their first four numbers |
@@ -2090,6 +2091,53 @@ vector void both(vint16 a, vint16 b)
    b = a - b;
 }
 ```
+
+### Numbers with a point: vffloat
+
+`vffloat` is 8 numbers with a point, written like floats: the compiler does the scaling, as it does for the script's `ffloat`. Each is 16 bits, 256 for 1: **from -128 to 127.996, in steps of 1/256** (an `ffloat` is 32 bits: about ±32768 in steps of 1/65536; the vector unit multiplies 16-bit numbers only).
+
+```c
+vector void curve(vffloat v, vffloat result)
+{
+   result = v * v * 0.5 - v * 0.25 + 2;
+}
+
+vector void fade(vffloat p, vffloat q, vffloat result, ffloat k)
+{
+   result = p * k + q * (1 - k);
+}
+...
+vloop(1024, fade, x, y, out, 0.375);
+```
+
+| | |
+|---|---|
+| a `vffloat` parameter | 8 numbers of an `s_int` array that holds 256 times each value |
+| an `ffloat` parameter, `ffloat v = ...;` | a plain number with a point: the script's `ffloat`, computed as everywhere in a script (once per call or per `vloop`); with a `vffloat` it is put in the 8 numbers, cut to 1/256 |
+| `vffloat v = ...;`, `static vffloat v = start;` | 8 numbers with a point |
+| a number written with a point (`0.75`) | a constant, computed by the compiler |
+| `a + b`, `a - b`, comparisons, `vmin`, `vmax`, `clamp`, `sel` | a whole number (an `int`, a `vint16`) meeting a number with a point is converted to it |
+| `a * b` | two numbers with a point: the product is brought back to 256 for 1 (it keeps its 32 bits before); by a whole number: the product as it is |
+| a `vffloat` given to a `vint16` | rounded down to the whole number; a `vint16` given to a `vffloat` is converted |
+| `vector ffloat name(...)` | returns an `ffloat`: `hmax(v)` of a `static vffloat` is its value with its point |
+| `lanes(0, 0.125, 0.25, ...)` | with a point: 8 constants |
+
+The sums stop at the ends (127.996 and -128) instead of wrapping round, and a product whose result is outside them wraps: keep the values well inside. There is no division on 8 numbers: multiply by the inverse (`v * 0.25`).
+
+To fill an array from the script and read it back:
+
+```c
+ffloat scaled = v * 256;      // v an ffloat
+int held = scaled;
+x[i] = held;                  // the s_int array holds 256 times the value
+...
+ffloat w = x[i];
+w = w / 256;
+```
+
+[PieFfloat](../examples/PieFfloat) computes a curve, a fade and the highest of 1024 numbers this way, next to plain loops on `ffloat` arrays. On an ESP32-S3: 9, 8 and 6 µs against 87, 112 and 31 µs; the results differ by 0.007 at most, the precision of 16 bits. `test/qemu_s3/programs/vector_ffloat` checks each operation against C.
+
+`vffloat` and `ffloat` are for vector functions; a shader's numbers are whole.
 
 ### The count, and where the arrays start
 
@@ -2128,7 +2176,7 @@ The 8 vector registers hold the values; an int read in the loop keeps a register
 
 A mistake is reported at its own line, under the name of the shaders' errors (`Shader: swap(v, n): n is 1, 2 or 4`).
 
-Tests: on QEMU's ESP32-S3, `test/qemu_s3/programs/vector_ops` runs every operation against the same in C, on arrays that start on multiples of 16 bytes and on others, for counts that are multiples of 8 and for others, and checks that nothing is written around; `fft_vector` is the transform against a C version of its arithmetic. On a computer (`test/host`): the errors and their lines. On an ESP32-S3 board: [PieVectors](../examples/PieVectors) and [PieFFT](../examples/PieFFT)'s scripts, the same results as plain script. Only on the ESP32-S3, and only numbers of 16 bits (`s_int` arrays) for now.
+Tests: on QEMU's ESP32-S3, `test/qemu_s3/programs/vector_ops` runs every operation against the same in C, on arrays that start on multiples of 16 bytes and on others, for counts that are multiples of 8 and for others, and checks that nothing is written around; `fft_vector` is the transform against a C version of its arithmetic. On a computer (`test/host`): the errors and their lines. On an ESP32-S3 board: [PieVectors](../examples/PieVectors) and [PieFFT](../examples/PieFFT)'s scripts, the same results as plain script. Only on the ESP32-S3, and only numbers of 16 bits (`s_int` arrays, whole or with a point) for now.
 
 ## Vector instructions in assembly
 
@@ -2790,6 +2838,8 @@ The compiler adds about 165KB of flash and 8.6KB of RAM to a sketch; the loader 
 | `DirectGPIOSpeed` | The fastest a script can switch a pin, timed against native code. |
 | `AssemblyFunctions` | Functions written in Xtensa assembly (`__ASM__`) next to C ones, timed. |
 | `AssemblyGPIO` | A pin switched from assembly, the BOOT button read, `rgb565(r, g, b)`. |
+| `PieSpeed` | How much faster the ESP32-S3's vector instructions are: seven computations on 1024 numbers, each as a plain loop and as a [vector function](#vector-functions-arrays-8-numbers-at-a-time), timed in a table: 4 to 41 times faster, the same results. ESP32-S3 only. |
+| `PieFfloat` | [`vffloat`](#numbers-with-a-point-vffloat): numbers with a point, 8 at a time, against plain loops on `ffloat` arrays: 6 to 9 µs against 31 to 112 µs. ESP32-S3 only. |
 | `PieVectors` | A saturated sum, a product and the largest of an array of 1024 numbers with the ESP32-S3's PIE instructions, each as a [vector function](#vector-functions-arrays-8-numbers-at-a-time), as an `__ASM__` function and in plain script, compared and timed: 5 µs, 4 to 5 µs, 30 to 110 µs. ESP32-S3 only. |
 | `PieFFT` | A Fourier transform of 256 numbers of 16 bits in PIE instructions, with [vector functions](#vector-functions-arrays-8-numbers-at-a-time), in assembly (`ee.cmul.s16`) and in plain script: 59 µs, 18 µs, about 1 ms, the same values. ESP32-S3 only. |
 | `ShaderArt` | A [shader](#shaders-a-function-for-every-pixel) that needs no screen: its picture printed as characters, and compared with plain script. ESP32-S3 only. |

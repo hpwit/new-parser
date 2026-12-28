@@ -4,6 +4,16 @@ What changed, newest first. The [README](README.md) is the guide to writing scri
 
 ## Unreleased
 
+### vffloat: numbers with a point in the vector instructions; a speed table
+
+- **`vffloat`**: 8 numbers with a point in a vector function, written like floats (`result = v * v * 0.5 - v * 0.25 + 2;`); the compiler does the scaling. 16 bits each, 256 for 1: -128 to 127.996 in steps of 1/256. A `vffloat` parameter is 8 numbers of an `s_int` array holding 256 times each value; an `ffloat` parameter or variable is the script's own, put in the 8 numbers when it meets them; whole numbers are converted; `vector ffloat name(...)` returns one. The reference: [docs/details.md](docs/details.md#numbers-with-a-point-vffloat).
+- **[PieFfloat](examples/PieFfloat)**: a curve, a fade and the highest of 1024 numbers with `vffloat`, next to plain loops on `ffloat` arrays. On an ESP32-S3: 9, 8 and 6 µs against 87, 112 and 31 µs; the results differ by 0.007 at most.
+- **[PieSpeed](examples/PieSpeed)**: how much faster the vector instructions are. Seven computations on 1024 numbers, each as a plain loop and as a vector function, in a table. On an ESP32-S3: a saturated sum 158 -> 5 µs, a product 68 -> 5, brightness kept between 0 and 255 185 -> 5, a blend 207 -> 8, a distance 297 -> 7, the largest 34 -> 5, a count 29 -> 7: 4 to 41 times faster, the same results.
+- **`ffloat r = f(&b[2]);` reads the right place.** A pointer given to a function whose result goes to an `ffloat` was converted as an int going to an `ffloat` (shifted by 16 bits): the function read 65536 times too far, a crash. An address is now an int whatever the expression the call is in. The 144 example scripts compile to the same bytes; `test/fuzz/regressions/ffloat_pointer_argument` keeps it.
+- Tests: `test/qemu_s3/programs/vector_ffloat` (each operation with a point against C); the test on the computer has the new cases and errors.
+
+The scripts of the two examples were run on an ESP32-S3 board through XtOs32, which has the same compiler; the sketches themselves were only built.
+
 ### Vector functions: the ESP32-S3's vector instructions on arrays, written with `vint16` objects
 
 - **`vector void name(vint16 a, vint16 b, int k) { ... }`**: a function for 8 numbers, what a vector register holds. Each `vint16` parameter is 8 numbers of an `s_int` array, giving it a value writes them, and the compiler writes the PIE instructions. It is called as it is declared, `name(x, y, 3)`, for 8 numbers; **`vloop(count, name, x, y, 3)`** runs it over `count` numbers with the loop inside the vector code. The operations are the shaders' (`+ - * >> << & | ~`, comparisons, `sel`, `vmin`, `vmax`, `clamp`, `vabs`), with what arrays need: `static vint16` (a value kept from 8 numbers to the next) and `hmax()`, `hmin()`, `hsum()` in the `return` of a `vector int`; `lanes()` (8 different ints); `swap(v, n)`; `complex(re, im)`, `cmul()` and `cmulc()` (the chip's product of complex numbers). Translated in `src/shader.cpp`, with the shaders; the errors are reported at the function's own lines. The reference: [docs/details.md](docs/details.md#vector-functions-arrays-8-numbers-at-a-time).
