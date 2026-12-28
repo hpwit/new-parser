@@ -44,6 +44,7 @@ This page teaches how to use it, step by step. How the compiler works inside, ho
 - [Several scripts, managed by name](#several-scripts-managed-by-name)
 - [Keeping a compiled script](#keeping-a-compiled-script)
 - [Finding a write outside an array](#finding-a-write-outside-an-array)
+- [The ESP32-S3's vector instructions](#the-esp32-s3s-vector-instructions)
 - [The network, applications with buttons, shaders](#the-network-applications-with-buttons-shaders)
 
 **Looking things up**
@@ -1073,6 +1074,58 @@ Execution error: index 10 is out of bounds for array 'table' (size 10)
 
 Example: [SafeMode](examples/SafeMode).
 
+## The ESP32-S3's vector instructions
+
+The ESP32-S3 has instructions that work on 8 numbers of 16 bits at once (its vector unit, called PIE). A script uses them in two ways, on that chip only.
+
+**A shader**: a function of the script run for every pixel of a picture. Its values of type `vint16` are computed for 8 pixels at a time, without a line of assembly:
+
+```c
+shader uint16_t rings(vint16 x, int y)
+{
+   int dy = (y - cy) * 2;                  // an int: computed once for the row
+   int dy2 = dy * dy;
+   vint16 dx = x - cx;                     // a vint16: 8 columns at once
+   vint16 d2 = dx * dx + dy2;              // the square of the distance to the middle
+   vint16 turn = (d2 - t) & 255;           // 0 to 255, again and again: rings
+   vint16 level = vabs(turn - 128) * 2;
+   return rgb565(rgb(level, level, level));
+}
+...
+shade(picture, 64, 24, rings);             // every pixel of a picture of 64 x 24
+```
+
+[ShaderArt](examples/ShaderArt) prints that picture as characters on the Serial Monitor, no screen needed. The [shaders guide](docs/shaders.md) goes from one colour to a plasma in eight steps.
+
+**A function in assembly** (`__ASM__` before it, one instruction a line): the vector instructions are those whose names start with `ee.`, and their registers are `q0` to `q7`.
+
+```c
+// d[i] = a[i] + b[i], stopping at 32767 and -32768 instead of wrapping
+// round; n a multiple of 8; the three arrays on addresses that are
+// multiples of 16
+__ASM__ void addSat(s_int *d, s_int *a, s_int *b, int n)
+{
+"entry a1,32"
+"srli a5,a5,3"
+"addsat_loop:"
+"ee.vld.128.ip q0,a3,16"
+"ee.vld.128.ip q1,a4,16"
+"ee.vadds.s16 q2,q0,q1"
+"ee.vst.128.ip q2,a2,16"
+"addi a5,a5,-1"
+"bnez a5,addsat_loop"
+"retw.n"
+}
+```
+
+| Example | What it shows | Measured on an ESP32-S3 |
+|---|---|---|
+| [PieVectors](examples/PieVectors) | three such functions on arrays of 1024 numbers: a sum that stops at the ends, a product, the largest of an array; how to start an array on a multiple of 16 | 4 to 5 µs each; the same loops in plain script 30 to 110 µs, with the same results |
+| [ShaderArt](examples/ShaderArt) | a shader with `vint16`, its picture printed as characters, and the same picture one pixel at a time | 3.1 ms for 256 x 96 pixels; plain script 5.0 ms, the same pixels |
+| [PieFFT](examples/PieFFT) | a Fourier transform (FFT) of 256 numbers of 16 bits, 4 complex numbers at a time, with `ee.cmul.s16`, the chip's instruction for the product of complex numbers | 21 µs; the same transform in plain script about 2 ms, the same 512 values |
+
+The chip also has instructions made for the Fourier transform (`ee.cmul.s16`, `ee.fft.r2bf.s16`, `ee.bitrev` and ten more): the script assembler knows them all. The whole list of vector instructions, and the rules of assembly in a script, are in [docs/details.md](docs/details.md#vector-instructions-in-assembly).
+
 ## The network, applications with buttons, shaders
 
 Three families of functions that a sketch switches on for its scripts. Each has a guide of its own:
@@ -1148,6 +1201,7 @@ All are in `examples/`, one folder each, ready to open in the Arduino IDE. In le
 | [ProceduralEffects](examples/ProceduralEffects) | plasma, fire, cells, a mandala and turning squares for a 128 x 96 matrix |
 | [MultiEffectController](examples/MultiEffectController) | a real script of several hundred lines that switches between effects |
 | [matouch](examples/matouch) | scripts for an 800 x 480 screen: rainbows, the Game of Life, Mandelbrot, shaders |
+| [ShaderArt](examples/ShaderArt) | a shader on an ESP32-S3 without a screen: its picture printed as characters |
 
 **The network, files, large programs**
 
@@ -1168,6 +1222,7 @@ All are in `examples/`, one folder each, ready to open in the Arduino IDE. In le
 | [MandelbrotFfloat](examples/MandelbrotFfloat), [MandelbrotFixedPoint](examples/MandelbrotFixedPoint), [BouncingBallsFfloat](examples/BouncingBallsFfloat) | the same pictures with fixed-point numbers |
 | [DirectGPIO](examples/DirectGPIO), [DirectGPIOSpeed](examples/DirectGPIOSpeed) | pins driven by a script through the chip's registers |
 | [AssemblyFunctions](examples/AssemblyFunctions), [AssemblyGPIO](examples/AssemblyGPIO) | functions written in assembly inside a script |
+| [PieVectors](examples/PieVectors), [PieFFT](examples/PieFFT) | the ESP32-S3's vector instructions in such functions: sums, products and the largest of an array 8 numbers at a time; a Fourier transform |
 | [LanguageBasics](examples/LanguageBasics), [PrintFibonacciAssembly](examples/PrintFibonacciAssembly), [PrintBinaryHex](examples/PrintBinaryHex) | what the compiler makes of a script |
 
 ## Reference: the language

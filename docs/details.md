@@ -2055,6 +2055,21 @@ __ASM__ void vadds16(s_int *d, s_int *a, s_int *b, int n)
 - Arithmetic, for `.s8`, `.s16` and `.s32` lanes: `ee.vadds`, `ee.vsubs` (saturating: they clamp where `+` in a script wraps), `ee.vmin`, `ee.vmax`, `ee.vcmp.eq`/`.lt`/`.gt` (all ones where true). `ee.vmul.s8`/`.s16`/`.u8`/`.u16` multiply and shift right by SAR (`ssai 8` first).
 - Bits and lanes: `ee.andq`, `ee.orq`, `ee.xorq`, `ee.notq`, `ee.zero.q`, `ee.movi.32.a`/`ee.movi.32.q` (one 32-bit lane to or from an `a` register), `ee.vsl.32`/`ee.vsr.32`, `ee.src.q`, `ee.vzip`/`ee.vunzip` (`.8`, `.16`, `.32`).
 - Addresses for the 128-bit loads and stores must be multiples of 16; script arrays aren't aligned that way, so round the address up in assembly first (`addi a2,a2,15`, `movi a3,-16`, `and a2,a2,a3`).
+- The stack is not always on a multiple of 16 either: to store a register there, ask `entry` for 16 bytes more than needed and round the address up (`addi a5,a1,15`, `movi a6,-16`, `and a5,a5,a6`, then `ee.vst.128.ip q0,a5,0`). A store at `a1` itself can land 8 bytes under it, on what the caller keeps there. [PieVectors](../examples/PieVectors)'s `largest()` does it.
+- **The Fourier transform's instructions**, 13 of them, some of 4 bytes (those that compute and load or store at once):
+
+  | | |
+  |---|---|
+  | `ee.cmul.s16 qz,qx,qy,sel` | the products of complex numbers (re, im, in 16 bits each), shifted right by SAR. `sel` 0: the two of the low half, qz = qx x qy; 1: the two of the high half; 2 and 3: the same halves with qx's conjugate (re = xr yr + xi yi, im = xr yi - xi yr). Each writes its half of qz only |
+  | `ee.cmul.s16.ld.incp qu,as,qz,qx,qy,sel`, `ee.cmul.s16.st.incp qv,as,qz,qx,qy,sel` | the same, and 16 bytes loaded into qu from the address in `as`, or qv stored there; `as` moves on by 16 |
+  | `ee.fft.r2bf.s16 qa0,qa1,qx,qy,sel` | the sums and the differences of a stage inside a register: qa0 from qx's two halves (`sel` 0) or its pairs (`sel` 1), qa1 from qy's |
+  | `ee.fft.r2bf.s16.st.incp qa0,qx,qy,as,sar` | sums and differences between qx and qy, shifted, stored |
+  | `ee.fft.cmul.s16.ld.xp qu,as,ad,qz,qx,qy,sel`, `ee.fft.cmul.s16.st.xp qx,qy,qv,as,ad,sel,upd,sar` | a product of complex numbers with a load or a store whose address moves by the register `ad` |
+  | `ee.fft.ams.s16.ld.incp qu,as,qz,qz1,qx,qy,qm,sel`, `.ld.incp.uaup`, `.ld.r32.decp`, `ee.fft.ams.s16.st.incp qv,qz1,as0,as,qx,qy,qm,sel` | a whole step at once: add, multiply by qm, subtract, with a load or a store |
+  | `ee.fft.vst.r32.decp qv,as,sar` | a store with its 32-bit numbers in the other order, the address moving back |
+  | `ee.bitrev qa,as` | the bits of an index in the other order, for the transform's last pass |
+
+  Their operands were checked against GNU as like the others'. `ee.cmul.s16` is the one Espressif's own transform uses (esp-dsp's `dsps_fft2r_sc16_aes3`), and the one [PieFFT](../examples/PieFFT) is written with: it gives the same 512 values as the same transform in plain script, in 21 µs for 256 numbers on an ESP32-S3 (plain script: about 2 ms), and the same values as a C version of its arithmetic on QEMU's ESP32-S3 (`test/qemu_s3/programs/fft_pie`). The others were not run here: what is written above about them is what Espressif's QEMU does.
 - Compiling a script with `ee.` instructions for another chip is an error: `ee.vadds.s16 needs an ESP32-S3 (PIE instructions)`.
 
 ---
@@ -2673,6 +2688,9 @@ The compiler adds about 165KB of flash and 8.6KB of RAM to a sketch; the loader 
 | `DirectGPIOSpeed` | The fastest a script can switch a pin, timed against native code. |
 | `AssemblyFunctions` | Functions written in Xtensa assembly (`__ASM__`) next to C ones, timed. |
 | `AssemblyGPIO` | A pin switched from assembly, the BOOT button read, `rgb565(r, g, b)`. |
+| `PieVectors` | Three `__ASM__` functions in the ESP32-S3's PIE instructions on arrays of 1024 numbers (a saturated sum, a product, the largest), each compared with plain script and timed. ESP32-S3 only. |
+| `PieFFT` | A Fourier transform of 256 numbers of 16 bits in PIE instructions (`ee.cmul.s16`), compared with the same in plain script: 21 µs against about 2 ms. ESP32-S3 only. |
+| `ShaderArt` | A [shader](#shaders-a-function-for-every-pixel) that needs no screen: its picture printed as characters, and compared with plain script. ESP32-S3 only. |
 | `SwitchCase` | `switch`/`case`/`default`: a state machine, shared cases, fall-through. |
 | `StringFunctions` | `char *` in and out of functions, `%s`. |
 | `MemoryAllocator` | `alloc()`/`free()`/`writeInt()`/`readInt()`. |

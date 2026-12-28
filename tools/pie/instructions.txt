@@ -56,3 +56,16 @@ ee.vst.l.64.ip q1,a2,8
 ee.vst.h.64.ip q1,a2,8
 ee.ld.128.usar.ip q1,a2,16
 ee.ld.128.usar.xp q1,a2,a3
+ee.bitrev q1,a3
+ee.cmul.s16 q1,q2,q3,2
+ee.cmul.s16.ld.incp q4,a3,q1,q2,q3,2
+ee.cmul.s16.st.incp q4,a3,q1,q2,q3,2
+ee.fft.r2bf.s16 q1,q2,q3,q4,1
+ee.fft.r2bf.s16.st.incp q1,q2,q3,a3,1
+ee.fft.cmul.s16.ld.xp q1,a3,a4,q2,q3,q4,5
+ee.fft.cmul.s16.st.xp q1,q2,q3,a3,a4,5,1,1
+ee.fft.ams.s16.ld.incp q1,a3,q2,q3,q4,q5,q6,1
+ee.fft.ams.s16.ld.incp.uaup q1,a3,q2,q3,q4,q5,q6,1
+ee.fft.ams.s16.ld.r32.decp q1,a3,q2,q3,q4,q5,q6,1
+ee.fft.ams.s16.st.incp q1,q2,a4,a3,q4,q5,q6,1
+ee.fft.vst.r32.decp q1,a3,1

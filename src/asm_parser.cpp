@@ -718,7 +718,8 @@ static result_parse_line parsePie(const char *op, char *str)
     asm_Error.error_message = string_format("%s needs an ESP32-S3 (PIE instructions)", op);
     return res;
 #endif
-    int32_t values[3] = {0, 0, 0};
+    res.size = p->size; // 3 bytes, or 4
+    int32_t values[PIE_MAX_OPERANDS] = {};
     SplitResult operandes(str, ",");
     if (operandes.size() != p->nops)
     {
@@ -728,7 +729,7 @@ static result_parse_line parsePie(const char *op, char *str)
     }
     for (int i = 0; i < p->nops; i++)
     {
-        const PieField &f = p->f[i];
+        const PieField &f = pieFields[p->first + i];
         result_parse_operande r;
         if (f.kind == PIE_Q)
         {
@@ -758,12 +759,15 @@ static result_parse_line parsePie(const char *op, char *str)
         }
         values[i] = r.value;
     }
-    if (p->distinctQ && values[0] == values[1])
-    {
-        asm_Error.error = 1;
-        asm_Error.error_message = string_format("%s needs two different q registers\n", op);
-        return res;
-    }
+    // (two results in one register, the two halves of a zip...: as refuses them)
+    for (int i = 0; i < p->nops; i++)
+        for (int j = i + 1; j < p->nops; j++)
+            if ((p->distinct >> (i * 8 + j) & 1) && values[i] == values[j])
+            {
+                asm_Error.error = 1;
+                asm_Error.error_message = string_format("%s: its operands %d and %d cannot be the same register\n", op, i + 1, j + 1);
+                return res;
+            }
     res.bincode = pieEncode(p, values);
     return res;
 }
@@ -1447,6 +1451,7 @@ static asm_error_message_struct parseASM(Text *_footer, Text *_header, Text *_co
     // runs off the end of the copied buffer into whatever memory follows.
     int nb_callExt = 0;
     int nb_loops = 0;
+    int nb_pie4 = 0;
     freeLoopHeads();
     labelCacheReset();
     findLoopHeads(_content);
@@ -1465,6 +1470,21 @@ static asm_error_message_struct parseASM(Text *_footer, Text *_header, Text *_co
                 nb_callExt++;
             else if (strncmp(str, "loop", 4) == 0)
                 nb_loops++; // up to a nop.n before it
+            else if (strncmp(str, "ee.", 3) == 0)
+            {
+                // (a PIE instruction of 4 bytes: one more than the 3 counted below for a line)
+                char name[40];
+                int n = 0;
+                while (str[n] != 0 && str[n] != ' ' && str[n] != '\t' && n < (int)sizeof(name) - 1)
+                {
+                    name[n] = str[n];
+                    n++;
+                }
+                name[n] = 0;
+                const PieOp *pie = findPieOp(name);
+                if (pie != NULL && pie->size == 4)
+                    nb_pie4++;
+            }
         }
     }
 
@@ -1505,7 +1525,7 @@ static asm_error_message_struct parseASM(Text *_footer, Text *_header, Text *_co
 
     _instr_size = (uint32_t)((nb_align_label + 1) * ALIGN_INSTR +
                               (_content->size() + _footer->size() - nb_not_aligned_label) * 3 +
-                              header_reservations * 4 + nb_callExt * 3 + _loopHeads.size() * 2 + nb_loops * 2);
+                              header_reservations * 4 + nb_callExt * 3 + _loopHeads.size() * 2 + nb_loops * 2 + nb_pie4);
     _instr_size = (_instr_size / 8) * 8 + 8;
     tmp_instr_size = (uint32_t)(_instr_size + (tmp_data_size / 4) * 4 + 4);
 

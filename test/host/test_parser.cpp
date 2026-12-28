@@ -799,34 +799,50 @@ static void runPieTest()
             printf("       assembler error: %s\n", bin.error.error_message ? bin.error.error_message : "?");
             fflush(stdout), _exit(1);
         }
+        // (an instruction is 3 bytes, or 4: the FFT's that compute and load or store at once)
         std::string want;
+        int fours = 0;
         for (int i = 0; i < n; i++)
-            for (int b = 0; b < 3; b++)
+        {
+            for (int b = 0; b < pieVectors[i].size; b++)
                 want += (char)(pieVectors[i].code >> (8 * b) & 0xff);
+            fours += pieVectors[i].size == 4;
+        }
         std::string got((const char *)bin.binary_data, bin.instruction_size);
         size_t at = got.find(want);
         if (at == std::string::npos)
         {
             // where the first line is, then the first difference
-            std::string first = want.substr(0, 3);
+            std::string first = want.substr(0, pieVectors[0].size);
             size_t f = got.find(first);
+            size_t done = 0;
             for (int i = 0; f != std::string::npos && i < n; i++)
-                if (got.compare(f + 3 * i, 3, want, 3 * i, 3) != 0)
+            {
+                const int size = pieVectors[i].size;
+                if (got.compare(f + done, size, want, done, size) != 0)
                 {
-                    printf("       %s: got %02x%02x%02x, GNU as %06x\n", pieVectors[i].line,
-                           (uint8_t)got[f + 3 * i + 2], (uint8_t)got[f + 3 * i + 1], (uint8_t)got[f + 3 * i],
+                    uint32_t code = 0;
+                    for (int b = 0; b < size && f + done + b < got.size(); b++)
+                        code |= (uint32_t)(uint8_t)got[f + done + b] << (8 * b);
+                    printf("       %s: got %0*x, GNU as %0*x\n", pieVectors[i].line, size * 2, code, size * 2,
                            pieVectors[i].code);
                     break;
                 }
+                done += size;
+            }
             if (f == std::string::npos)
                 printf("       the first line's encoding is not in the binary\n");
             fflush(stdout), _exit(1);
         }
-        printf("       %d ee.* lines, %d bytes, as GNU as encodes them\n", n, 3 * n);
+        printf("       %d ee.* lines (%d of 4 bytes), %d bytes, as GNU as encodes them\n", n, fours, (int)want.size());
         // refused: each must fail to assemble
         static const char *bad[] = {"ee.vld.128.ip q8,a2,16", "ee.vld.128.ip q0,a2,8", "ee.vld.128.ip q0,a2,2048",
                                     "ee.vadds.s16 q0,q1,a2", "ee.vzip.8 q1,q1", "ee.vldbc.16.ip q0,a2,3",
-                                    "ee.vadds.s16 q0,q1", "ee.nosuch q0"};
+                                    "ee.vadds.s16 q0,q1", "ee.nosuch q0",
+                                    // the FFT's: a selector out of range, two results in one register, an operand missing
+                                    "ee.cmul.s16 q1,q2,q3,4", "ee.fft.r2bf.s16 q1,q1,q2,q3,0",
+                                    "ee.cmul.s16.ld.incp q4,a3,q4,q2,q3,0", "ee.fft.cmul.s16.st.xp q1,q2,q3,a3,a4,8,1,1",
+                                    "ee.fft.ams.s16.ld.incp q1,a3,q2,q2,q4,q5,q6,1", "ee.fft.vst.r32.decp q1,a3"};
         for (unsigned k = 0; k < sizeof(bad) / sizeof(bad[0]); k++)
         {
             Parser p2;

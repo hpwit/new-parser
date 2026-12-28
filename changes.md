@@ -4,6 +4,15 @@ What changed, newest first. The [README](README.md) is the guide to writing scri
 
 ## Unreleased
 
+### The ESP32-S3's Fourier transform instructions, and three examples of its vector instructions
+
+- **The assembler knows PIE's 13 instructions for the Fourier transform**: `ee.cmul.s16` (the product of complex numbers) and its two forms with a load or a store, `ee.fft.r2bf.s16` and `.st.incp`, `ee.fft.cmul.s16.ld.xp` and `.st.xp`, the four `ee.fft.ams.s16...`, `ee.fft.vst.r32.decp` and `ee.bitrev`. Eight of them are 4 bytes and have up to 8 operands, which the table of PIE instructions did not allow: `tools/pie/gen_pie.py` now reads each instruction's size from GNU as, finds which pairs of operands cannot be the same register, and writes the operands in one list for all (`src/asm_pie.h`). 71 instructions, 2,840 random operand sets encoded as GNU as does; the test on the computer compares 568 lines, 72 of them of 4 bytes.
+- **[PieFFT](examples/PieFFT)**: a Fourier transform of 256 numbers of 16 bits as an `__ASM__` function, 4 complex numbers at a time, every stage in vector instructions. On an ESP32-S3: 21 µs, the same 512 values as the same transform in plain script (about 2 ms). `test/qemu_s3/programs/fft_pie` runs it on QEMU's ESP32-S3 against a C version of its arithmetic (`make_fft.py` writes both), and that C version is within 8 of the exact transform divided by N.
+- **[PieVectors](examples/PieVectors)**: a saturated sum, a product and the largest of an array in PIE instructions, each against plain script (4 to 5 µs against 30 to 110 for 1024 numbers); `test/qemu_s3/programs/pie_asm` runs them on QEMU.
+- **[ShaderArt](examples/ShaderArt)**: a shader (`vint16`) whose picture is printed as characters, for an ESP32-S3 without a screen.
+
+The three scripts were run on an ESP32-S3 board through XtOs32, which has the same compiler; the sketches themselves were only built (QEMU's ESP32-S3 stops in the loader's look at the heap before any script runs).
+
 ### The README is a guide, with its sketches as examples
 
 The README is rewritten for someone who wants to write a program: eight steps, each a complete sketch with its output (a first script, a mistake and its message, a function called with values, a variable linked, a function linked, a whole program whose rule is in the script, a script running by itself, the language by example), then what differs from C, short introductions to the rest, the examples in learning order and a short reference. The eight sketches are in [examples/Guide](examples/Guide), each run on Espressif's QEMU ESP32 before its output was written down. The page that was the README, with every feature in depth, the measurements, the vector code and the API reference, is [docs/details.md](docs/details.md), unchanged but for its links.
