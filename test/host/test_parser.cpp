@@ -6011,6 +6011,25 @@ int main()
     // -125, -1000/1 = -1000 -> 3347 - 3 - 125 - 1000 = 2219
     runCorrectnessTest("/ and % by a power of two, signed and unsigned: r == 2219", divPow2Script, 60, 2219);
 
+    // x ^ n for a whole n written in the script: n - 1 multiplications,
+    // their partial products in the register under x's. (It copied x to
+    // a10 first, whatever a10 held, and the optimizer then dropped x's
+    // value: 3^3 gave 81, 2^10 gave 41472.) With b = 3 and a = 2:
+    //   b^3 = 27, b^4 = 81, 2^10 = 1024, b^2 = 9, b^1 = 3, b^0 = 1,
+    //   and one deep in an expression, where the registers under it are
+    //   in use: a + (b * (a - (b + (a * (b^3))))) = 2 + 3 * (2 - 57) = -163
+    // r = 27 + 81 + 1024 + 9 + 3 + 1 - 163 = 982
+    static const char *powerScript =
+        "void main(){int b; b=3; int r; r=0; int a; a=2; "
+        "r = r + b^3; "
+        "r = r + b^4; "
+        "r = r + 2^10; "
+        "r = r + b^2; "
+        "r = r + b^1; "
+        "r = r + b^0; "
+        "r = r + (a + (b * (a - (b + (a * (b^3)))))); }";
+    runCorrectnessTest("a whole number to a power written in the script: r == 982", powerScript, 60, 982);
+
     // Zero-overhead loops (optimize.cpp's zeroOverheadLoops()): counted
     // for and while loops without a call become `loop`, run here by
     // MiniXtensa's LBEG/LEND/LCOUNT. main's result comes back in a2:

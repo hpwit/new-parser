@@ -539,6 +539,15 @@ static void emitFfloatMultiply(int a, int b)
     bufferText->addAfter(string_format("src a%d,a9,a%d", a, a));
 }
 
+// to = a * b in Q16.16, `to` another register than a9 (it may be a or b).
+static void emitFfloatMultiply3(int to, int a, int b)
+{
+    bufferText->addAfter(string_format("mulsh a9,a%d,a%d", a, b));
+    bufferText->addAfter(string_format("mull a%d,a%d,a%d", to, a, b));
+    bufferText->addAfter(string_format("ssai %d", FFLOAT_FRAC_BITS));
+    bufferText->addAfter(string_format("src a%d,a9,a%d", to, to));
+}
+
 // translateFfloatOnce: a local variable read used to convert its value to
 // the context type itself, and its consumer (operator, assignment, type
 // node, argument, return) converts it again. Harmless for float -- the
@@ -1158,7 +1167,14 @@ void _visitoperatorNode(NodeToken *nd)
     bool addSub = (nd->type == TokenAddition || nd->type == TokenSubstraction) && nd->children_size() >= 2;
     bool ptrLeft = addSub && pointerArithStep(nd->getChildPtr(0)) > 0;
     bool ptrRight = addSub && pointerArithStep(nd->getChildPtr(1)) > 0;
-    if (nd->children_size() >= 2 && !intRight && !ptrRight && !(globalType.get() == __ffloat__ && (nd->type == TokenShiftLeft || nd->type == TokenShiftRight)))
+    // (a power's right operand is a number read at compile time, never in a
+    // register: there is nothing to convert. Its conversion was written all
+    // the same, on the register of x itself, and the power's code then
+    // blanked "the line before": that one when x was a float already, but
+    // the conversion of x when x was a whole number in a float expression,
+    // which then multiplied a register never loaded: `float f = n ^ 2;`.)
+    if (nd->children_size() >= 2 && !intRight && !ptrRight && nd->type != TokenPower &&
+        !(globalType.get() == __ffloat__ && (nd->type == TokenShiftLeft || nd->type == TokenShiftRight)))
         translateType(globalType.get(), r, register_numr.get());
     if (!intLeft && !ptrLeft)
         translateType(globalType.get(), l, register_numl.get());
@@ -1567,54 +1583,65 @@ void _visitoperatorNode(NodeToken *nd)
         break;
     case TokenPower:
     {
-        // comment supprimer ce qu'il y a avant
+        // x ^ n, n a whole number written in the script: n - 1
+        // multiplications. The partial products go in the register under
+        // x's: it is free (a right operand would be computed there) and
+        // _visitbinOpNode() checked that it is above the registers' floor.
+        // x itself is never copied. The copy this used to make (`mov
+        // a10,x`, then n - 1 times x = x * a10) had two faults: a10 can hold
+        // a variable or a value still waited for, and the optimizer takes a
+        // value copied out of its register for one that has left it, so the
+        // multiplications got an x that had lost its value (3^3 gave 81,
+        // 2^10 gave 41472, the same in ffloat).
         int __num = 0;
         if (nd->getChildPtr(1)->_nodetype == numberNode)
         {
 
             sscanf(nd->getChildPtr(1)->getText(), "%d", &__num);
+            const int x = register_numl.get();
+            int under = x - 1;
             if (globalType.get() == __ffloat__)
             {
-                int x = register_numl.get();
-                if (__num > 2)
+                if (under == 9) // (a9 is the ffloat multiplication's own work register)
+                    under = 8;
+                if (__num > 2 && under < registerFloor)
+                    registersTooFew();
+                else if (__num > 2)
                 {
-                    bufferText->addAfter(string_format(mov, 10, x));
-                    for (int k = 1; k < __num; k++)
-                        emitFfloatMultiply(x, 10);
+                    emitFfloatMultiply3(under, x, x);
+                    for (int k = 3; k < __num; k++)
+                        emitFfloatMultiply3(under, under, x);
+                    emitFfloatMultiply3(x, under, x);
                 }
-                else
+                else if (__num == 2)
                     emitFfloatMultiply(x, x);
-            }
-            else if (__num > 2)
-            {
-                if (ff)
+                else if (__num == 0)
                 {
-                    bufferText->blankCurrent();
-                    bufferText->addAfter(string_format(movs, 10, register_numl.get()));
-                    asmInstr = muls;
-                }
-                else
-                {
-                    bufferText->addAfter(string_format(mov, 10, register_numl.get()));
-                    asmInstr = mull;
-                }
-                for (int k = 1; k < __num; k++)
-                {
-                    bufferText->addAfter(string_format(asmInstr, register_numl.get(), register_numl.get(), 10));
+                    bufferText->addAfter(string_format(movi, x, 1));
+                    bufferText->addAfter(string_format("slli a%d,a%d,%d", x, x, FFLOAT_FRAC_BITS));
                 }
             }
             else
             {
-                if (ff)
+                asmInstr = ff ? muls : mull;
+                if (__num > 2)
                 {
-                    bufferText->blankCurrent();
-                    asmInstr = muls;
+                    bufferText->addAfter(string_format(asmInstr, under, x, x));
+                    for (int k = 3; k < __num; k++)
+                        bufferText->addAfter(string_format(asmInstr, under, under, x));
+                    bufferText->addAfter(string_format(asmInstr, x, under, x));
                 }
-                else
+                else if (__num == 2)
+                    bufferText->addAfter(string_format(asmInstr, x, x, x));
+                else if (__num == 0 && ff)
                 {
-                    asmInstr = mull;
+                    // (1.0: the integer register under x's is free as its float one is)
+                    bufferText->addAfter(string_format(movi, under, 1));
+                    bufferText->addAfter(string_format("float.s f%d,a%d,0", x, under));
                 }
-                bufferText->addAfter(string_format(asmInstr, register_numl.get(), register_numl.get(), register_numl.get()));
+                else if (__num == 0)
+                    bufferText->addAfter(string_format(movi, x, 1));
+                // (x ^ 1 is x: nothing to do)
             }
         }
     }
