@@ -2,7 +2,7 @@
 
 A shader is a function that ESPLiveScript runs for every pixel of a picture. You write what one pixel is worth from where it is; the compiler turns it into the ESP32-S3's **PIE vector instructions**, which compute **8 pixels at a time**. To make that possible, a shader is written in an adapted form of the language: the same syntax and operators, with types that say what is computed once per row and what is computed for 8 pixels at a time, and without what the vector unit can't do (pixel `if`s, loops, divisions, floats).
 
-Shaders exist only on the ESP32-S3: the other chips have no PIE.
+Shaders exist only on the ESP32-S3: the other chips have no PIE. The same `vint16` objects work on arrays of numbers instead of pictures in a **vector function**: see [Vector functions](details.md#vector-functions-arrays-8-numbers-at-a-time).
 
 ### The video: without and with PIE
 

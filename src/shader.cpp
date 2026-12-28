@@ -47,6 +47,10 @@
 //   third), spread to the picture by sh_copy888()
 // There is no `if` on a pixel, no division and no float: PIE has none.
 //
+// A vector function (`vector void name(vint16 a, vint16 b, int k)`) is the
+// same for arrays of numbers: its vint16 parameters are s_int arrays, taken
+// 8 numbers at a time. See generateVector(), further down.
+//
 // The pixel code: the statements become a graph of operations (equal ones
 // are computed once), then a list, tried in two orders; the 8 q registers
 // are given by a linear scan, the value needed last going to a 16-byte
@@ -85,6 +89,10 @@ static vect<char *> generatedTexts;
 static char lastError[160] = "";
 static bool helperWritten = false;
 static bool copy888Written = false; // sh_copy888(), for the shaders CRGB
+static vect<char *> vectorNames;                          // the vector functions of the script
+static vect<char *> vectorKinds;                          // for each, its parameters: 'v' an array, 's' an int
+static bool vfAlignWritten = false;                       // vf_align16()
+static bool vfReduceWritten[3] = {false, false, false};   // vf_hmax(), vf_hmin(), vf_hsum()
 static char *generatedCopy = NULL;
 static bool keepGenerated = false;
 
@@ -147,11 +155,11 @@ static void bprintf(SBuf *b, const char *fmt, ...)
 // the brace is missing); another type followed by a name and `(` is a shader
 // of a type there is not (3). Anything else is the word used as a name:
 // everything is put back (0).
-static int readFunction(Script *script, SBuf *text)
+static int readFunction(Script *script, SBuf *text, bool vec)
 {
     int read = 0;
     char c;
-    bput(text, "shader");
+    bput(text, vec ? "vector" : "shader");
     do
     {
         c = script->nextChar();
@@ -171,7 +179,9 @@ static int readFunction(Script *script, SBuf *text)
     }
     word[length] = 0;
     bool wordEnded = length > 0 && !isIna_zA_Z_0_9((unsigned char)c);
-    if (!wordEnded || (strcmp(word, "uint16_t") != 0 && strcmp(word, "CRGB") != 0))
+    bool known = vec ? (strcmp(word, "void") == 0 || strcmp(word, "int") == 0)
+                     : (strcmp(word, "uint16_t") == 0 || strcmp(word, "CRGB") == 0);
+    if (!wordEnded || !known)
     {
         // `shader int name(`?
         bool otherType = wordEnded && (c == ' ' || c == '\t' || c == '\n' || c == '\r');
@@ -364,7 +374,8 @@ enum
 {
     TY_INT,
     TY_VINT16,
-    TY_VRGB
+    TY_VRGB,
+    TY_STATIC // static vint16, in a vector function
 };
 
 struct SStmt
@@ -396,6 +407,7 @@ struct Var
     char t;
     bool set;
     int16_t gen;
+    int16_t par1, stat1; // a vector function's array parameter or static: its number + 1
     SVal val;
 };
 
@@ -418,7 +430,17 @@ enum
     D_NOT,
     D_LUT,
     D_OUT,
-    D_PAIR // rgb888(): its two values stored one after the other
+    D_PAIR, // rgb888(): its two values stored one after the other
+    // vector functions
+    D_IN,      // 8 numbers of array k
+    D_STATE,   // static k, as the last 8 numbers left it
+    D_LANES,   // the 8 ints of lanes() number k
+    D_CMUL,    // 4 complex products, >> (k & 63); k & 64: the first one's conjugate
+    D_SWAP,    // neighbouring groups of k lanes exchanged (1, 2 or 4)
+    D_ZIP,     // a0 b0 a1 b1 a2 b2 a3 b3
+    D_STORE,   // to array k
+    D_SETSTATE, // to static k
+    D_ZIPC     // complex() of two plain ints (src: their Bc, or -1 for 0): made once, before the loop
 };
 
 struct DNode
@@ -442,7 +464,34 @@ enum
 {
     R_STMT,
     R_BC,
-    R_RETURN
+    R_RETURN,
+    R_STATE, // a static's first value
+    R_LANES  // the 8 ints of a lanes()
+};
+
+// a vector function's parameter: an array walked 8 numbers at a time, or an int
+struct VPar
+{
+    const char *name;
+    uint16_t len;
+    bool array, written, read;
+    int16_t reg, cur; // which array (a2 + reg); the node of what is stored
+};
+
+// a static vint16
+struct VStat
+{
+    const char *name;
+    uint16_t len;
+    bool written;
+    int16_t init, cur; // the expression of its first value; the node of its next one
+};
+
+// what a vector function leaves: a value stored to an array or to a static
+struct Root
+{
+    uint8_t kind;
+    int16_t node, k;
 };
 struct RowItem
 {
@@ -500,6 +549,15 @@ struct State
     int nameLen, xLen, yLen;
     int nslots;
     bool rgb888; // shader CRGB: two values for 8 pixels, red and green, then blue
+    // a vector function
+    bool vec, retInt, retSeen, usesSwap4;
+    Arr<VPar> pars;
+    int narr;
+    Arr<VStat> stats;
+    Arr<int16_t> lanes; // 8 expressions for each lanes()
+    Arr<Root> roots;
+    Arr<int16_t> hred; // hmax() hmin() hsum() of the return: which, of which static
+    int retExpr;
     SBuf out;
 };
 
@@ -939,6 +997,30 @@ static int pStmt()
         for (int i = 0; i < n; i++)
             S->list.push(kids[i]);
     }
+    else if (S->vec && isWord("static"))
+    {
+        S->ti++;
+        S->where = S->ti;
+        if (!isWord("vint16"))
+            fail("a value kept from 8 numbers to the next is `static vint16 name = start;`");
+        S->ti++;
+        S->where = S->ti;
+        STok name = *cur();
+        if (name.kind != T_ID)
+            fail("a name is expected here");
+        S->ti++;
+        S->where = S->ti;
+        if (!acceptOp('='))
+            fail("a static vint16 starts from a plain int: `static vint16 best = -32768;`");
+        int e = pExpr();
+        expectOp(';');
+        s = S->st.add();
+        S->st.p[s].kind = S_DECL;
+        S->st.p[s].type = TY_STATIC;
+        S->st.p[s].name = name.s;
+        S->st.p[s].len = name.len;
+        S->st.p[s].expr = (int16_t)e;
+    }
     else if (isWord("int") || isWord("vint16") || isWord("vrgb"))
     {
         int type = isWord("int") ? TY_INT : isWord("vint16") ? TY_VINT16 : TY_VRGB;
@@ -992,7 +1074,8 @@ static int pStmt()
     }
     else if (isWord("for") || isWord("while") || isWord("do") || isWord("switch"))
     {
-        fail("no loop in a shader: its statements run once, for 8 pixels at a time");
+        fail(S->vec ? "no loop in a vector function: its statements run once, for 8 numbers at a time"
+                    : "no loop in a shader: its statements run once, for 8 pixels at a time");
         return 0;
     }
     else
@@ -1261,7 +1344,8 @@ static Var *findVar(const char *name, int len)
 
 static bool isLeaf(int n)
 {
-    return S->dn.p[n].op == D_X || S->dn.p[n].op == D_BC || S->dn.p[n].op == D_ZERO;
+    int op = S->dn.p[n].op;
+    return op == D_X || op == D_BC || op == D_ZERO || op == D_IN || op == D_STATE || op == D_LANES;
 }
 
 // one node per operation: the same operation on the same values is the same node
@@ -1527,6 +1611,16 @@ static char ty(int e)
     }
     case E_CALL:
     {
+        if (S->vec)
+        {
+            if (isName(x, "cmul") || isName(x, "cmulc") || isName(x, "swap") || isName(x, "complex") || isName(x, "lanes"))
+                return 'v';
+            if (isName(x, "hmax") || isName(x, "hmin") || isName(x, "hsum"))
+            {
+                S->where = x.tok;
+                fail("%.*s() gives one int from a static vint16: it is for the return of a `vector int` function", (int)x.len, x.s);
+            }
+        }
         if (isName(x, "rgb"))
             return 'c';
         if (isName(x, "lut") || isName(x, "rgb565") || isName(x, "rgb565swap") || isName(x, "rgb888") || isName(x, "bgr888"))
@@ -1639,6 +1733,67 @@ static SVal lo(int e)
     {
         int16_t *arg = &S->args.p[x.args];
         int a0 = x.nargs > 0 ? arg[0] : -1, a1 = x.nargs > 1 ? arg[1] : -1, a2 = x.nargs > 2 ? arg[2] : -1;
+        if (S->vec && (isName(x, "cmul") || isName(x, "cmulc")))
+        {
+            bool conj = isName(x, "cmulc");
+            wantArgs(x, 3, conj ? "cmulc(a, b, n): a's conjugate times b for 4 complex numbers (re, im, re, im...), shifted right by n"
+                                : "cmul(a, b, n): a times b for 4 complex numbers (re, im, re, im...), shifted right by n");
+            int32_t n;
+            if (!constEval(a2, &n, 0) || n < 0 || n > 31)
+                fail("the product is shifted by a constant from 0 to 31");
+            SVal a = lo(a0);
+            SVal b = lo(a1);
+            S->where = x.tok;
+            if (a.t == 'c' || b.t == 'c')
+                fail("a complex product takes two vint16, not a colour");
+            int A = vec(a.v);
+            int B = vec(b.v);
+            return one(cvV(mk(D_CMUL, A, B, n | (conj ? 64 : 0))));
+        }
+        if (S->vec && isName(x, "swap"))
+        {
+            wantArgs(x, 2, "swap(v, n): neighbouring groups of n numbers exchanged (n is 1, 2 or 4)");
+            int32_t n;
+            if (!constEval(a1, &n, 0) || (n != 1 && n != 2 && n != 4))
+                fail("swap(v, n): n is 1, 2 or 4");
+            SVal a = lo(a0);
+            S->where = x.tok;
+            if (a.t == 'c')
+                fail("swap(v, n): v is a vint16");
+            if (n == 4)
+                S->usesSwap4 = true;
+            return one(cvV(mk(D_SWAP, vec(a.v), -1, n)));
+        }
+        if (S->vec && isName(x, "complex"))
+        {
+            wantArgs(x, 2, "complex(re, im): 4 complex numbers, re im re im re im re im");
+            SVal a = lo(a0);
+            SVal b = lo(a1);
+            S->where = x.tok;
+            if (a.t == 'c' || b.t == 'c')
+                fail("complex(re, im): each is an int or a vint16");
+            int A = vec(a.v);
+            int B = vec(b.v);
+            return one(cvV(mk(D_ZIP, A, B, 0)));
+        }
+        if (S->vec && isName(x, "lanes"))
+        {
+            wantArgs(x, 8, "lanes(a, b, c, d, e, f, g, h): 8 plain ints, one for each of the 8 numbers");
+            for (int i = 0; i < 8; i++)
+                if (ty(S->args.p[x.args + i]) != 's')
+                {
+                    S->where = x.tok;
+                    fail("lanes(a, b, c, d, e, f, g, h): 8 plain ints, one for each of the 8 numbers");
+                }
+            int k = S->lanes.n / 8;
+            for (int i = 0; i < 8; i++)
+                S->lanes.push(S->args.p[x.args + i]);
+            RowItem it = {R_LANES, (int16_t)k};
+            S->row.push(it);
+            return one(cvV(mk(D_LANES, -1, -1, k)));
+        }
+        if (S->vec && isName(x, "lut"))
+            fail("lut() is for shaders");
         if (isName(x, "sel"))
         {
             wantArgs(x, 3, "sel(mask, a, b): a where the mask is set, else b");
@@ -1776,7 +1931,7 @@ static SVal lo(int e)
         }
     }
     }
-    fail("this can't be computed for 8 pixels at a time");
+    fail(S->vec ? "this can't be computed for 8 numbers at a time" : "this can't be computed for 8 pixels at a time");
     return one(cvS(e));
 }
 
@@ -1848,11 +2003,69 @@ static void checkReturned(int root)
     }
 }
 
+// The return of a `vector int` function: a copy of its expression where
+// hmax(v), hmin(v) and hsum(v) of a static are names, computed after the
+// last 8 numbers.
+static int reduced(int e)
+{
+    SExpr x = X(e);
+    if (x.kind == E_NUM || x.kind == E_ID)
+        return e;
+    if (x.kind == E_CALL)
+    {
+        int which = isName(x, "hmax") ? 0 : isName(x, "hmin") ? 1 : isName(x, "hsum") ? 2 : -1;
+        if (which >= 0)
+        {
+            S->where = x.tok;
+            Var *v = NULL;
+            if (x.nargs == 1)
+            {
+                SExpr a = X(S->args.p[x.args]);
+                if (a.kind == E_ID)
+                    v = findVar(a.s, a.len);
+            }
+            if (v == NULL || v->stat1 == 0)
+                fail("%.*s(v): v is a static vint16 of the function", (int)x.len, x.s);
+            char name[16];
+            snprintf(name, sizeof(name), "vf_h%d", S->hred.n / 2);
+            S->hred.push((int16_t)which);
+            S->hred.push((int16_t)(v->stat1 - 1));
+            int n = newExpr(E_ID);
+            X(n).s = keepString(name);
+            X(n).len = (uint16_t)strlen(name);
+            X(n).tok = x.tok;
+            return n;
+        }
+        int a[8];
+        for (int i = 0; i < x.nargs; i++)
+            a[i] = reduced(S->args.p[x.args + i]);
+        int c = newExpr(E_CALL);
+        X(c).s = x.s;
+        X(c).len = x.len;
+        X(c).tok = x.tok;
+        X(c).args = (int16_t)S->args.n;
+        X(c).nargs = x.nargs;
+        for (int i = 0; i < x.nargs; i++)
+            S->args.push((int16_t)a[i]);
+        return c;
+    }
+    int a = x.a >= 0 ? reduced(x.a) : -1;
+    int b = x.b >= 0 ? reduced(x.b) : -1;
+    int c = x.c >= 0 ? reduced(x.c) : -1;
+    int n = newExpr(x.kind);
+    X(n).op = x.op;
+    X(n).tok = x.tok;
+    X(n).a = (int16_t)a;
+    X(n).b = (int16_t)b;
+    X(n).c = (int16_t)c;
+    return n;
+}
+
 static void lowerStatement(int s)
 {
     SStmt st = S->st.p[s];
     S->where = st.tok;
-    if (S->variants.n > 0 && S->variants.p[S->variants.n - 1].cond == NULL)
+    if ((S->variants.n > 0 && S->variants.p[S->variants.n - 1].cond == NULL) || S->retSeen)
         fail("statements after the last return");
     switch (st.kind)
     {
@@ -1862,6 +2075,14 @@ static void lowerStatement(int s)
         return;
     case S_IF:
     {
+        if (S->vec)
+        {
+            if (earlyReturn(s) >= 0)
+                fail("a vector function ends at its last line: no return inside an if");
+            checkPlain(s);
+            plainStatement(s);
+            return;
+        }
         int value = earlyReturn(s);
         if (value < 0)
         {
@@ -1890,6 +2111,18 @@ static void lowerStatement(int s)
     }
     case S_RETURN:
     {
+        if (S->vec)
+        {
+            if (!S->retInt)
+                fail("a `vector void` function returns nothing: write `vector int name(...)` to return an int");
+            int e = reduced(st.expr);
+            S->where = st.tok;
+            if (ty(e) != 's')
+                fail("a vector function returns a plain int: hmax(v), hmin(v) or hsum(v) of a static vint16");
+            S->retExpr = e;
+            S->retSeen = true;
+            return;
+        }
         SVal v = lo(expand(st.expr));
         S->where = st.tok;
         if (v.t == 'c')
@@ -1902,6 +2135,29 @@ static void lowerStatement(int s)
     }
     }
     Var *known = findVar(st.name, st.len);
+    if (st.kind == S_DECL && st.type == TY_STATIC)
+    {
+        if (known != NULL)
+            fail("%.*s is already declared", (int)st.len, st.name);
+        if (ty(st.expr) != 's')
+            fail("a static vint16 starts from a plain int: `static vint16 best = -32768;`");
+        int k = S->stats.add();
+        S->stats.p[k].name = st.name;
+        S->stats.p[k].len = st.len;
+        S->stats.p[k].init = st.expr;
+        S->stats.p[k].cur = -1;
+        RowItem it = {R_STATE, (int16_t)k};
+        S->row.push(it);
+        int node = mk(D_STATE, -1, -1, k);
+        int i = S->vars.add();
+        S->vars.p[i].name = st.name;
+        S->vars.p[i].len = st.len;
+        S->vars.p[i].t = 'v';
+        S->vars.p[i].set = true;
+        S->vars.p[i].stat1 = (int16_t)(k + 1);
+        S->vars.p[i].val = one(cvV(node));
+        return;
+    }
     if (st.kind == S_DECL)
     {
         if (known != NULL)
@@ -1917,7 +2173,7 @@ static void lowerStatement(int s)
     if (t == 's')
     {
         if (st.expr >= 0 && ty(st.expr) != 's')
-            fail("%.*s is a plain int: it can't hold 8 pixels", (int)st.len, st.name);
+            fail(S->vec ? "%.*s is a plain int: it can't hold 8 numbers" : "%.*s is a plain int: it can't hold 8 pixels", (int)st.len, st.name);
         plainStatement(s);
         return;
     }
@@ -1927,6 +2183,24 @@ static void lowerStatement(int s)
     S->where = st.tok;
     if (t == 'v' && v.t == 'c')
         fail("%.*s is a vint16: it can't hold a colour", (int)st.len, st.name);
+    known = findVar(st.name, st.len); // the table may have moved
+    if (known->par1 > 0 || known->stat1 > 0)
+    {
+        // what goes to an array or stays for the next 8: a value of its own now
+        int node = vec(v.v);
+        v = one(cvV(node));
+        known = findVar(st.name, st.len);
+        if (known->par1 > 0)
+        {
+            S->pars.p[known->par1 - 1].written = true;
+            S->pars.p[known->par1 - 1].cur = (int16_t)node;
+        }
+        else
+        {
+            S->stats.p[known->stat1 - 1].written = true;
+            S->stats.p[known->stat1 - 1].cur = (int16_t)node;
+        }
+    }
     if (t == 'c' && v.t != 'c')
     {
         SVal c;
@@ -1955,6 +2229,12 @@ static void lowerStatement(int s)
 // otherwise each one when the result first needs it
 static void linearize(Arr<Op> *ops, int root, bool sourceOrder)
 {
+    // a shader has one result, its pixel; a vector function several: what it
+    // stores to its arrays and to its statics, after everything is computed
+    // (an array may be read up to the end of the 8 numbers)
+    Root single = {D_OUT, (int16_t)root, 0};
+    const Root *roots = S->vec ? S->roots.p : &single;
+    int nroots = S->vec ? S->roots.n : 1;
     int n = S->dn.n;
     for (int i = 0; i < n; i++)
     {
@@ -1974,8 +2254,9 @@ static void linearize(Arr<Op> *ops, int root, bool sourceOrder)
             d->need = (int8_t)(k > 100 ? 100 : k);
         }
     }
-    S->dn.p[root].live = true;
-    for (int i = root; i >= 0; i--)
+    for (int r = 0; r < nroots; r++)
+        S->dn.p[roots[r].node].live = true;
+    for (int i = n - 1; i >= 0; i--)
         if (S->dn.p[i].live)
         {
             if (S->dn.p[i].a >= 0)
@@ -1985,13 +2266,13 @@ static void linearize(Arr<Op> *ops, int root, bool sourceOrder)
         }
     int nvid = 0;
     Arr<int16_t> todo = {NULL, 0, 0};
-    for (int pass = 0; pass <= S->stmtNodes.n; pass++)
+    for (int pass = 0; pass < S->stmtNodes.n + nroots; pass++)
     {
-        int start = pass < S->stmtNodes.n ? S->stmtNodes.p[pass] : root;
+        int start = pass < S->stmtNodes.n ? S->stmtNodes.p[pass] : roots[pass - S->stmtNodes.n].node;
         if (pass < S->stmtNodes.n && (!sourceOrder || !S->dn.p[start].live || isLeaf(start)))
             continue;
         if (isLeaf(start))
-            break;
+            continue;
         todo.push((int16_t)start);
         while (todo.n > 0)
         {
@@ -2050,26 +2331,31 @@ static void linearize(Arr<Op> *ops, int root, bool sourceOrder)
         }
     }
     todo.drop();
-    if (S->dn.p[root].op == D_PAIR)
-        return; // the pair is its own output
-    Op out;
-    memset(&out, 0, sizeof(out));
-    out.kind = D_OUT;
-    out.nsrc = 1;
-    out.dst = -1;
-    if (isLeaf(root))
+    for (int r = 0; r < nroots; r++)
     {
-        Op load;
-        memset(&load, 0, sizeof(load));
-        load.kind = S->dn.p[root].op;
-        load.k = S->dn.p[root].k;
-        load.dst = (int16_t)nvid++;
-        ops->push(load);
-        out.src[0] = load.dst;
+        int at = roots[r].node;
+        if (S->dn.p[at].op == D_PAIR)
+            return; // the pair is its own output
+        Op out;
+        memset(&out, 0, sizeof(out));
+        out.kind = roots[r].kind;
+        out.k = roots[r].k;
+        out.nsrc = 1;
+        out.dst = -1;
+        if (isLeaf(at))
+        {
+            Op load;
+            memset(&load, 0, sizeof(load));
+            load.kind = S->dn.p[at].op;
+            load.k = S->dn.p[at].k;
+            load.dst = (int16_t)nvid++;
+            ops->push(load);
+            out.src[0] = load.dst;
+        }
+        else
+            out.src[0] = S->dn.p[at].vid;
+        ops->push(out);
     }
-    else
-        out.src[0] = S->dn.p[root].vid;
-    ops->push(out);
 }
 
 static void dropResult(Result *r)
@@ -2093,8 +2379,36 @@ struct Alloc
     int freeSlot[16], nFreeSlot;
 };
 
+// A vector function's memory: cells of 16 bytes after the first 16 of its
+// work space (a10): the statics, the lanes() and the slots. The first four
+// have a register of their own. Returns how many instructions the address took.
+static const int vcellReg[4] = {11, 12, 14, 15};
+static int cellAccess(Result *res, const char *ins, int q, int cell)
+{
+    if (cell < 4)
+    {
+        bprintf(&res->body, "%s q%d,a%d,0\n", ins, q, vcellReg[cell]);
+        return 0;
+    }
+    int off = 16 + 16 * cell, extra = 1;
+    if (off <= 127)
+        bprintf(&res->body, "addi a13,a10,%d\n", off);
+    else
+    {
+        bprintf(&res->body, "movi a13,%d\nadd a13,a13,a10\n", off);
+        extra = 2;
+    }
+    bprintf(&res->body, "%s q%d,a13,0\n", ins, q);
+    return extra;
+}
+
 static void spillAccess(Alloc *a, const char *ins, int r, int slot)
 {
+    if (S->vec)
+    {
+        a->res->nSpill += 1 + cellAccess(a->res, ins, r, S->stats.n + S->lanes.n / 8 + slot);
+        return;
+    }
     if (slot < 5)
         bprintf(&a->res->body, "%s q%d,a%d,0\n", ins, r, 8 + slot);
     else
@@ -2108,7 +2422,14 @@ static void spillAccess(Alloc *a, const char *ins, int r, int slot)
 
 // a register for a new value at operation i; when none is free, the value
 // needed last leaves its register (for a slot if it is needed again)
+static int takeRegisterKeeping(Alloc *a, int i, const int16_t *keep, int nkeep);
 static int takeRegister(Alloc *a, int i, const Op *op)
+{
+    return takeRegisterKeeping(a, i, op->src, op->nsrc);
+}
+
+// the same; the values of `keep` stay where they are
+static int takeRegisterKeeping(Alloc *a, int i, const int16_t *keep, int nkeep)
 {
     if (a->nFree > 0)
     {
@@ -2122,7 +2443,11 @@ static int takeRegister(Alloc *a, int i, const Op *op)
     for (int r = 0; r < NQ; r++)
     {
         int v = a->inReg[r];
-        if (v < 0 || (op->nsrc > 0 && op->src[0] == v) || (op->nsrc > 1 && op->src[1] == v))
+        bool kept = false;
+        for (int k = 0; k < nkeep; k++)
+            if (keep[k] == v)
+                kept = true;
+        if (v < 0 || kept)
             continue;
         int next = 0x7fffffff;
         for (int j = i; j < a->nops; j++)
@@ -2187,6 +2512,31 @@ static bool allocate(Arr<Op> *list, int pins, Result *res)
         for (int k = 0; k < a.ops[i].nsrc; k++)
             a.lastUse[a.ops[i].src[k]] = (int16_t)i;
 
+    // the pairs made before the loop: the top registers
+    int forced = 0;
+    for (int i = 0; i < a.nops; i++)
+        if (a.ops[i].kind == D_ZIPC)
+        {
+            int reg = NQ - 1 - forced;
+            for (int k = 0; k < 2; k++)
+            {
+                int to = k == 0 ? reg : 0;
+                if (a.ops[i].src[k] < 0)
+                    bprintf(&res->prologue, "ee.zero.q q%d\n", to);
+                else
+                {
+                    bprintf(&res->prologue, "ee.vldbc.16.ip q%d,a8,2\n", to);
+                    res->tape.push(a.ops[i].src[k]);
+                }
+            }
+            bprintf(&res->prologue, "ee.vzip.16 q%d,q0\n", reg);
+            forced++;
+        }
+    if (pins + forced > 6)
+    {
+        free(work);
+        return false;
+    }
     // the ints read most: -1 is the zero, the others a Bc
     int pinKey[NQ], pinCount[NQ], pinReg[NQ], npin = 0;
     if (pins > 0)
@@ -2221,11 +2571,12 @@ static bool allocate(Arr<Op> *list, int pins, Result *res)
                 if (!taken && (best < 0 || count[order[k]] > count[best]))
                     best = order[k];
             }
-            if (best < 0 || count[best] < 2)
+            // (a vector function's loop is short: an int read once is worth a register too)
+            if (best < 0 || count[best] < (S->vec ? 1 : 2))
                 break;
             pinKey[npin] = best;
             pinCount[npin] = count[best];
-            pinReg[npin] = NQ - 1 - npin;
+            pinReg[npin] = NQ - 1 - forced - npin;
             npin++;
         }
         free(count);
@@ -2233,7 +2584,7 @@ static bool allocate(Arr<Op> *list, int pins, Result *res)
     (void)pinCount;
     for (int r = 0; r < NQ; r++)
         a.inReg[r] = -1;
-    a.nFree = NQ - npin;
+    a.nFree = NQ - forced - npin;
     for (int r = 0; r < a.nFree; r++)
         a.freeReg[r] = r;
     for (int p = 0; p < npin; p++)
@@ -2242,16 +2593,21 @@ static bool allocate(Arr<Op> *list, int pins, Result *res)
             bprintf(&res->prologue, "ee.zero.q q%d\n", pinReg[p]);
         else
         {
-            bprintf(&res->prologue, "ee.vldbc.16.ip q%d,a3,2\n", pinReg[p]);
+            bprintf(&res->prologue, "ee.vldbc.16.ip q%d,a%d,2\n", pinReg[p], S->vec ? 8 : 3);
             res->tape.push((int16_t)(pinKey[p] - 1));
         }
     }
-    int sar = -1;
+    int sar = -1, pairsSeen = 0;
     bool ok = true;
     for (int i = 0; i < a.nops && ok; i++)
     {
         Op *op = &a.ops[i];
         int sr[2] = {-1, -1};
+        if (op->kind == D_ZIPC)
+        {
+            a.regOf[op->dst] = (int16_t)(NQ - 1 - pairsSeen++);
+            continue;
+        }
         for (int k = 0; k < op->nsrc && ok; k++)
         {
             int s = op->src[k];
@@ -2272,6 +2628,79 @@ static bool allocate(Arr<Op> *list, int pins, Result *res)
             break;
         for (int k = 0; k < op->nsrc; k++)
             sr[k] = a.regOf[op->src[k]];
+        // these write their result while they still read what they are given:
+        // it gets a register of its own, and some need one more for a moment
+        bool apart = op->kind == D_CMUL || op->kind == D_SWAP || op->kind == D_ZIP;
+        if (apart)
+        {
+            int16_t keep[3];
+            int nkeep = 0;
+            for (int k = 0; k < op->nsrc; k++)
+                keep[nkeep++] = op->src[k];
+            int d = takeRegisterKeeping(&a, i, keep, nkeep);
+            int t = -1;
+            if (d >= 0)
+            {
+                a.regOf[op->dst] = (int16_t)d;
+                a.inReg[d] = op->dst;
+                if (op->kind == D_ZIP || (op->kind == D_SWAP && op->k != 4))
+                {
+                    keep[nkeep++] = op->dst;
+                    t = takeRegisterKeeping(&a, i, keep, nkeep);
+                    if (t < 0)
+                        d = -1;
+                }
+            }
+            if (d < 0)
+            {
+                ok = false;
+                break;
+            }
+            if (op->kind == D_CMUL)
+            {
+                int shift = op->k & 63, way = (op->k & 64) ? 2 : 0;
+                if (sar != shift)
+                {
+                    bprintf(&res->body, "ssai %d\n", shift);
+                    res->nOther++;
+                    sar = shift;
+                }
+                bprintf(&res->body, "ee.cmul.s16 q%d,q%d,q%d,%d\n", d, sr[0], sr[1], way);
+                bprintf(&res->body, "ee.cmul.s16 q%d,q%d,q%d,%d\n", d, sr[0], sr[1], way + 1);
+                res->nPie += 2;
+            }
+            else if (op->kind == D_SWAP && op->k == 4)
+            {
+                // the 16 bytes turned by 8: SAR_BYTE is 8 for the whole function
+                bprintf(&res->body, "ee.src.q q%d,q%d,q%d\n", d, sr[0], sr[0]);
+                res->nPie++;
+            }
+            else if (op->kind == D_SWAP)
+            {
+                // the even groups in one, the odd ones in the other, then put
+                // back together the other way round
+                int w = op->k == 2 ? 32 : 16;
+                bprintf(&res->body, "ee.andq q%d,q%d,q%d\n", d, sr[0], sr[0]);
+                bprintf(&res->body, "ee.andq q%d,q%d,q%d\n", t, sr[0], sr[0]);
+                bprintf(&res->body, "ee.vunzip.%d q%d,q%d\n", w, d, t);
+                bprintf(&res->body, "ee.vzip.%d q%d,q%d\n", w, t, d);
+                res->nPie += 4;
+            }
+            else
+            {
+                bprintf(&res->body, "ee.andq q%d,q%d,q%d\n", d, sr[0], sr[0]);
+                bprintf(&res->body, "ee.andq q%d,q%d,q%d\n", t, sr[1], sr[1]);
+                bprintf(&res->body, "ee.vzip.16 q%d,q%d\n", d, t);
+                res->nPie += 3;
+            }
+            if (t >= 0)
+            {
+                for (int j = a.nFree; j > 0; j--)
+                    a.freeReg[j] = a.freeReg[j - 1];
+                a.freeReg[0] = t;
+                a.nFree++;
+            }
+        }
         // the values read for the last time here give their registers back
         for (int k = 0; k < op->nsrc; k++)
         {
@@ -2293,6 +2722,20 @@ static bool allocate(Arr<Op> *list, int pins, Result *res)
                 a.freeSlot[a.nFreeSlot++] = a.slotOf[s];
                 a.slotOf[s] = -1;
             }
+        }
+        if (apart)
+            continue;
+        if (op->kind == D_STORE)
+        {
+            bprintf(&res->body, "ee.vst.128.ip q%d,a%d,0\n", sr[0], 2 + op->k);
+            res->nPie++;
+            continue;
+        }
+        if (op->kind == D_SETSTATE)
+        {
+            res->nOther += cellAccess(res, "ee.vst.128.ip", sr[0], op->k);
+            res->nPie++;
+            continue;
         }
         if (op->kind == D_PAIR)
         {
@@ -2338,9 +2781,21 @@ static bool allocate(Arr<Op> *list, int pins, Result *res)
             bprintf(&res->body, "ee.vld.128.ip q%d,a6,0\n", d);
             res->nLoad++;
             break;
+        case D_IN:
+            bprintf(&res->body, "ee.vld.128.ip q%d,a%d,0\n", d, 2 + op->k);
+            res->nLoad++;
+            break;
+        case D_STATE:
+            res->nOther += cellAccess(res, "ee.vld.128.ip", d, op->k);
+            res->nLoad++;
+            break;
+        case D_LANES:
+            res->nOther += cellAccess(res, "ee.vld.128.ip", d, S->stats.n + op->k);
+            res->nLoad++;
+            break;
         case D_BC:
             res->tape.push(op->k);
-            bprintf(&res->body, "ee.vldbc.16.ip q%d,a7,2\n", d);
+            bprintf(&res->body, "ee.vldbc.16.ip q%d,a%d,2\n", d, S->vec ? 9 : 7);
             res->nLoad++;
             break;
         case D_ZERO:
@@ -2389,15 +2844,117 @@ static bool allocate(Arr<Op> *list, int pins, Result *res)
     free(work);
     if (!ok)
         return false;
-    // the next 8 pixels: 8 more in the x of every lane
-    bput(&res->body, "ee.vld.128.ip q0,a6,0\nee.vldbc.16.ip q1,a7,2\nee.vadds.s16 q0,q0,q1\nee.vst.128.ip q0,a6,0\n");
-    res->tape.push(-1);
-    res->nLoad += 2;
-    res->nPie += 2;
+    if (S->vec)
+    {
+        // one shift for the whole loop: set before it
+        {
+            int shifts = 0, other = 0;
+            char first[16] = "";
+            for (const char *f = res->body.p; f != NULL && (f = strstr(f, "ssai ")) != NULL; f++)
+            {
+                const char *e = strchr(f, '\n');
+                int len = (int)(e - f) + 1;
+                if (len >= (int)sizeof(first))
+                    other++;
+                else if (shifts == 0)
+                {
+                    memcpy(first, f, len);
+                    first[len] = 0;
+                }
+                else if (strncmp(first, f, len) != 0)
+                    other++;
+                shifts++;
+            }
+            if (shifts > 0 && other == 0)
+            {
+                SBuf kept = {NULL, 0, 0};
+                const char *from = res->body.p;
+                for (const char *f; (f = strstr(from, first)) != NULL; from = f + strlen(first))
+                    bputn(&kept, from, (int)(f - from));
+                bput(&kept, from);
+                free(res->body.p);
+                res->body = kept;
+                bput(&res->prologue, first);
+                res->nOther -= shifts;
+            }
+        }
+        // the next 8 numbers of each array: the last instruction that reads
+        // or writes it moves its register on
+        for (int k = 0; k < S->narr; k++)
+        {
+            char pat[12];
+            snprintf(pat, sizeof(pat), ",a%d,0\n", 2 + k);
+            char *last = NULL;
+            for (char *f = res->body.p; f != NULL && (f = strstr(f, pat)) != NULL; f++)
+                last = f;
+            if (last == NULL)
+                continue;
+            SBuf moved = {NULL, 0, 0};
+            bputn(&moved, res->body.p, (int)(last - res->body.p));
+            bprintf(&moved, ",a%d,16\n", 2 + k);
+            bput(&moved, last + strlen(pat));
+            free(res->body.p);
+            res->body = moved;
+        }
+    }
+    else
+    {
+        // the next 8 pixels: 8 more in the x of every lane
+        bput(&res->body, "ee.vld.128.ip q0,a6,0\nee.vldbc.16.ip q1,a7,2\nee.vadds.s16 q0,q0,q1\nee.vst.128.ip q0,a6,0\n");
+        res->tape.push(-1);
+        res->nLoad += 2;
+        res->nPie += 2;
+    }
     res->pins = npin;
     res->perBlock = res->nPie + res->nLoad + res->nSpill + res->nOther + 3; // + the tape's start, the count and its branch
     res->nOther += 3;
     return true;
+}
+
+// complex(a, b) of two plain ints is the same for every 8 numbers: it is
+// made once, before the loop, and keeps a register (3 of them at most).
+static void constantPairs(Arr<Op> *ops)
+{
+    int made = 0;
+    for (int i = 0; i < ops->n && made < 3; i++)
+    {
+        Op *z = &ops->p[i];
+        if (z->kind != D_ZIP)
+            continue;
+        int from[2] = {-1, -1};
+        for (int k = 0; k < 2; k++)
+        {
+            int uses = 0;
+            for (int j = 0; j < ops->n; j++)
+            {
+                Op *o = &ops->p[j];
+                if (o->dst == z->src[k] && (o->kind == D_BC || o->kind == D_ZERO))
+                    from[k] = j;
+                for (int u = 0; u < o->nsrc; u++)
+                    if (o->src[u] == z->src[k])
+                        uses++;
+            }
+            if (uses != 1)
+                from[k] = -1;
+        }
+        if (from[0] < 0 || from[1] < 0 || from[0] == from[1])
+            continue;
+        Op a = ops->p[from[0]], b = ops->p[from[1]];
+        z->kind = D_ZIPC;
+        z->nsrc = 0;
+        z->src[0] = (int16_t)(a.kind == D_ZERO ? -1 : a.k);
+        z->src[1] = (int16_t)(b.kind == D_ZERO ? -1 : b.k);
+        // the two loads go
+        int first = from[0] < from[1] ? from[0] : from[1], second = from[0] < from[1] ? from[1] : from[0];
+        for (int j = second; j + 1 < ops->n; j++)
+            ops->p[j] = ops->p[j + 1];
+        ops->n--;
+        for (int j = first; j + 1 < ops->n; j++)
+            ops->p[j] = ops->p[j + 1];
+        ops->n--;
+        i -= 2;
+        made++;
+    }
 }
 
 static void compileVariants()
@@ -2411,6 +2968,7 @@ static void compileVariants()
         {
             Arr<Op> ops = {NULL, 0, 0};
             linearize(&ops, S->variants.p[v].root, order == 1);
+            constantPairs(&ops);
             for (int pins = 0; pins <= 6; pins++)
             {
                 Result r;
@@ -2430,7 +2988,8 @@ static void compileVariants()
         if (!found)
         {
             S->where = 0;
-            fail("the shader keeps too many values at once for the 8 vector registers: split it in two");
+            fail(S->vec ? "the function keeps too many values at once for the 8 vector registers: split it in two"
+                        : "the shader keeps too many values at once for the 8 vector registers: split it in two");
         }
         S->variants.p[v].r = best;
         if (best.nslots > S->nslots)
@@ -2732,10 +3291,453 @@ static void generate(int line, int lastLine)
     ln(o, line == lastLine ? line : lastLine, "}");
 }
 
+// ------------------------------------------------------ a vector function
+//    vector void add(vint16 a, vint16 b, vint16 sum)
+//    {
+//       sum = a + b;
+//    }
+//    ...
+//    add(x, y, total);                 // 8 numbers: what a vector register holds
+//    vloop(1024, add, x, y, total);    // 1024 numbers, 8 at a time
+// A vint16 parameter is 8 numbers of an s_int array; giving it a value
+// writes them. An int parameter is a plain int. The function is called as
+// it is declared, for 8 numbers; vloop(count, name, ...) runs it over count
+// numbers, the loop inside the vector code (vectorLoopCall()).
+// `static vint16 best = start;` keeps its value from 8 numbers to the next
+// (from one call to the next; a vloop starts it again), and a `vector int`
+// function returns an int made of hmax(), hmin() or hsum() of its statics.
+// What is written:
+//
+//   - `__ASM__ int vf_NAME_px(arrays..., n)`: the loop, in PIE instructions.
+//     a2... the arrays, then n; a8 the tape and a9 the place in it, a10 the
+//     work space, a11 a12 a14 a15 its first four cells, a13 scratch. It
+//     does nothing and returns 1 when an array does not start on a multiple
+//     of 16 bytes or n is not a multiple of 8.
+//   - `vf_NAME_run(n, keep, parameters)`: the plain ints, once, with the
+//     tape; then the loop on the arrays themselves, or, when it refuses
+//     them, 128 numbers at a time through buffers that start on 16 bytes.
+//     keep 1: the statics stay as the last call left them.
+//   - `NAME(parameters)`: vf_NAME_run(8, 1, parameters).
+static void generateVector(int line, int lastLine)
+{
+    SBuf *o = &S->out;
+    int nl = S->nameLen;
+    const char *nm = S->name;
+    Result *r = &S->variants.p[0].r;
+    int ns = S->stats.n, nc = S->lanes.n / 8, na = S->narr;
+    int cells = ns + nc + r->nslots;
+    int saved = 8 * (1 + cells); // where the statics wait while a last, shorter group of 8 runs
+    int count = 2 + na;          // the register of n
+    bprintf(o, " // vector %.*s: %d instructions for 8 numbers (%d PIE, %d loads, %d to and from slots, %d ordinary; %d ints read)",
+            nl, nm, r->perBlock, r->nPie, r->nLoad, r->nSpill, r->nOther, r->tape.n);
+    if (!vfAlignWritten)
+    {
+        ln(o, line, "__ASM__ s_int *vf_align16(s_int *vf_p)");
+        ln(o, line, "{");
+        const char *const lines[] = {"entry a1,32", "addi a2,a2,15", "movi a3,-16", "and a2,a2,a3", "retw.n"};
+        for (int i = 0; i < 5; i++)
+            ln(o, line, "\"%s\"", lines[i]);
+        ln(o, line, "}");
+    }
+    for (int h = 0; h < S->hred.n; h += 2)
+    {
+        int which = S->hred.p[h];
+        bool again = vfReduceWritten[which];
+        for (int k = 0; k < h; k += 2)
+            if (S->hred.p[k] == which)
+                again = true;
+        if (again)
+            continue;
+        ln(o, line, "int vf_h%s(s_int *vf_p)", which == 0 ? "max" : which == 1 ? "min" : "sum");
+        ln(o, line, "{");
+        ln(o, line, "   int vf_m = vf_p[0];");
+        ln(o, line, "   for (int vf_i = 1; vf_i < 8; vf_i++)");
+        ln(o, line, "   {");
+        if (which == 2)
+            ln(o, line, "      vf_m = vf_m + vf_p[vf_i];");
+        else
+        {
+            ln(o, line, "      if (vf_p[vf_i] %s vf_m)", which == 0 ? ">" : "<");
+            ln(o, line, "      {");
+            ln(o, line, "         vf_m = vf_p[vf_i];");
+            ln(o, line, "      }");
+        }
+        ln(o, line, "   }");
+        ln(o, line, "   return vf_m;");
+        ln(o, line, "}");
+    }
+    ln(o, line, "s_int vf_%.*s_tape[%d];", nl, nm, r->tape.n > 0 ? r->tape.n : 1);
+    ln(o, line, "s_int vf_%.*s_ws[%d];", nl, nm, saved + 8 * ns + 8);
+    for (int k = 0; k < na; k++)
+        ln(o, line, "s_int vf_%.*s_b%d[%d];", nl, nm, k, SHADER_CHUNK + 8);
+
+    // the loop
+    ln(o, line, "__ASM__ int vf_%.*s_px(", nl, nm);
+    for (int k = 0; k < na; k++)
+        bprintf(o, "s_int *vf_p%d, ", k);
+    bput(o, "int vf_n)");
+    ln(o, line, "{");
+    ln(o, line, "\"entry a1,32\"");
+    ln(o, line, "\"blti a%d,1,vf_%.*s_end\"", count, nl, nm);
+    ln(o, line, "\"slli a13,a%d,1\"", count);
+    for (int k = 0; k < na; k++)
+        ln(o, line, "\"or a13,a13,a%d\"", 2 + k);
+    ln(o, line, "\"extui a13,a13,0,4\"");
+    ln(o, line, "\"beqz a13,vf_%.*s_go\"", nl, nm);
+    ln(o, line, "\"movi a2,1\"");
+    ln(o, line, "\"retw.n\"");
+    ln(o, line, "\"vf_%.*s_go:\"", nl, nm);
+    ln(o, line, "\"srli a%d,a%d,3\"", count, count);
+    if (r->tape.n > 0)
+        ln(o, line, "\"l32r a8,@_vf_%.*s_tape\"", nl, nm);
+    if (cells > 0 || S->usesSwap4)
+    {
+        ln(o, line, "\"l32r a10,@_vf_%.*s_ws\"", nl, nm);
+        ln(o, line, "\"addi a10,a10,15\"");
+        ln(o, line, "\"movi a13,-16\"");
+        ln(o, line, "\"and a10,a10,a13\"");
+    }
+    for (int c = 0; c < cells && c < 4; c++)
+        ln(o, line, "\"addi a%d,a10,%d\"", vcellReg[c], 16 + 16 * c);
+    if (S->usesSwap4)
+    {
+        // swap(v, 4) turns the 16 bytes by SAR_BYTE: a load 8 bytes after a
+        // multiple of 16 sets it to 8 (what it reads is not used)
+        ln(o, line, "\"addi a13,a10,8\"");
+        ln(o, line, "\"ee.ld.128.usar.ip q0,a13,0\"");
+    }
+    for (int part = 0; part < 2; part++)
+    {
+        if (part == 1)
+        {
+            ln(o, line, "\"vf_%.*s_loop:\"", nl, nm);
+            if (r->body.p != NULL && strstr(r->body.p, ",a9,") != NULL)
+                ln(o, line, "\"mov a9,a8\""); // the ints of the tape, from the first
+        }
+        const char *t = part == 0 ? r->prologue.p : r->body.p;
+        while (t != NULL && *t != 0)
+        {
+            const char *e = strchr(t, '\n');
+            ln(o, line, "\"%.*s\"", (int)(e - t), t);
+            t = e + 1;
+        }
+    }
+    ln(o, line, "\"addi a%d,a%d,-1\"", count, count);
+    ln(o, line, "\"bnez a%d,vf_%.*s_loop\"", count, nl, nm);
+    ln(o, line, "\"vf_%.*s_end:\"", nl, nm);
+    ln(o, line, "\"movi a2,0\"");
+    ln(o, line, "\"retw.n\"");
+    ln(o, line, "}");
+
+    // the function that runs it over n numbers
+    if (ns > 0)
+        ln(o, line, "int vf_%.*s_on;", nl, nm); // the statics have their first values
+    // (the arrays first: a script function's pointers are among its first 6 arguments)
+    ln(o, line, "%s vf_%.*s_run(", S->retInt ? "int" : "void", nl, nm);
+    for (int k = 0; k < S->pars.n; k++)
+        if (S->pars.p[k].array)
+            bprintf(o, "s_int *%.*s, ", (int)S->pars.p[k].len, S->pars.p[k].name);
+    bput(o, "int vf_n, int vf_keep");
+    for (int k = 0; k < S->pars.n; k++)
+        if (!S->pars.p[k].array)
+            bprintf(o, ", int %.*s", (int)S->pars.p[k].len, S->pars.p[k].name);
+    bput(o, ")");
+    ln(o, line, "{");
+    if (ns + nc > 0)
+        ln(o, line, "   s_int *vf_w = vf_align16(vf_%.*s_ws);", nl, nm);
+    if (ns > 0)
+    {
+        // a vloop starts the statics again; a call keeps them, once they are set
+        ln(o, line, "   if (vf_%.*s_on == 0)", nl, nm);
+        ln(o, line, "   {");
+        ln(o, line, "      vf_keep = 0;");
+        ln(o, line, "   }");
+        ln(o, line, "   vf_%.*s_on = 1;", nl, nm);
+    }
+    for (int i = 0; i < S->row.n; i++)
+    {
+        RowItem it = S->row.p[i];
+        if (it.kind == R_STMT)
+            writeStatement(o, it.idx, 3);
+        else if (it.kind == R_STATE)
+        {
+            // the first value of a static, in its 8 numbers
+            ln(o, line, "   if (vf_keep == 0)");
+            ln(o, line, "   {");
+            ln(o, line, "      int vf_s%d = ", it.idx);
+            un(o, S->stats.p[it.idx].init);
+            bput(o, ";");
+            ln(o, line, "      for (int vf_i = 0; vf_i < 8; vf_i++)");
+            ln(o, line, "      {");
+            ln(o, line, "         vf_w[%d + vf_i] = vf_s%d;", 8 + 8 * it.idx, it.idx);
+            ln(o, line, "      }");
+            ln(o, line, "   }");
+        }
+        else if (it.kind == R_LANES)
+        {
+            for (int j = 0; j < 8; j++)
+            {
+                ln(o, line, "   vf_w[%d] = ", 8 + 8 * (ns + it.idx) + j);
+                un(o, S->lanes.p[8 * it.idx + j]);
+                bput(o, ";");
+            }
+        }
+        else
+        {
+            // an int the loop reads: computed once, at the place of the
+            // statement that needs it
+            const char *text = S->bc.p[it.idx].text;
+            bool direct = plainText(text), used = false;
+            for (int k = 0; k < r->tape.n; k++)
+                if (r->tape.p[k] == it.idx)
+                    used = true;
+            if (!used)
+                continue;
+            if (!direct)
+            {
+                ln(o, line, "   int sh_b%d = ", it.idx);
+                bput(o, text);
+                bput(o, ";");
+            }
+            for (int k = 0; k < r->tape.n; k++)
+                if (r->tape.p[k] == it.idx)
+                {
+                    ln(o, line, "   vf_%.*s_tape[%d] = ", nl, nm, k);
+                    if (direct)
+                        bput(o, text);
+                    else
+                        bprintf(o, "sh_b%d", it.idx);
+                    bput(o, ";");
+                }
+        }
+    }
+    // on the arrays themselves
+    ln(o, line, "   int vf_r = vf_%.*s_px(", nl, nm);
+    for (int k = 0; k < S->pars.n; k++)
+        if (S->pars.p[k].array)
+            bprintf(o, "%.*s, ", (int)S->pars.p[k].len, S->pars.p[k].name);
+    bput(o, "vf_n);");
+    // or through the buffers
+    ln(o, line, "   if (vf_r != 0)");
+    ln(o, line, "   {");
+    for (int k = 0; k < na; k++)
+        ln(o, line, "      s_int *vf_b%d = vf_align16(vf_%.*s_b%d);", k, nl, nm, k);
+    ln(o, line, "      int vf_at = 0;");
+    ln(o, line, "      while (vf_at < vf_n)");
+    ln(o, line, "      {");
+    ln(o, line, "         int vf_c = vf_n - vf_at;");
+    ln(o, line, "         if (vf_c > %d)", SHADER_CHUNK);
+    ln(o, line, "         {");
+    ln(o, line, "            vf_c = %d;", SHADER_CHUNK);
+    ln(o, line, "         }");
+    for (int k = 0; k < S->pars.n; k++)
+    {
+        VPar *pr = &S->pars.p[k];
+        if (!pr->array || !pr->read)
+            continue;
+        ln(o, line, "         for (int vf_i = 0; vf_i < vf_c; vf_i++)");
+        ln(o, line, "         {");
+        ln(o, line, "            vf_b%d[vf_i] = %.*s[vf_at + vf_i];", pr->reg, (int)pr->len, pr->name);
+        ln(o, line, "         }");
+    }
+    if (ns == 0)
+    {
+        // the numbers after the last, to a multiple of 8, are computed and left in the buffers
+        ln(o, line, "         vf_r = vf_%.*s_px(", nl, nm);
+        for (int k = 0; k < na; k++)
+            bprintf(o, "vf_b%d, ", k);
+        bput(o, "((vf_c + 7) >> 3) << 3);");
+    }
+    else
+    {
+        // a static must not see the numbers after the last: the last, shorter
+        // group of 8 runs alone, and each static takes back its other numbers
+        ln(o, line, "         int vf_f = (vf_c >> 3) << 3;");
+        ln(o, line, "         if (vf_f > 0)");
+        ln(o, line, "         {");
+        ln(o, line, "            vf_r = vf_%.*s_px(", nl, nm);
+        for (int k = 0; k < na; k++)
+            bprintf(o, "vf_b%d, ", k);
+        bput(o, "vf_f);");
+        ln(o, line, "         }");
+        ln(o, line, "         if (vf_c > vf_f)");
+        ln(o, line, "         {");
+        ln(o, line, "            for (int vf_i = 0; vf_i < %d; vf_i++)", 8 * ns);
+        ln(o, line, "            {");
+        ln(o, line, "               vf_w[%d + vf_i] = vf_w[8 + vf_i];", saved);
+        ln(o, line, "            }");
+        ln(o, line, "            vf_r = vf_%.*s_px(", nl, nm);
+        for (int k = 0; k < na; k++)
+            bprintf(o, "&vf_b%d[vf_f], ", k);
+        bput(o, "8);");
+        for (int k = 0; k < ns; k++)
+        {
+            ln(o, line, "            for (int vf_i = vf_c - vf_f; vf_i < 8; vf_i++)");
+            ln(o, line, "            {");
+            ln(o, line, "               vf_w[%d + vf_i] = vf_w[%d + vf_i];", 8 + 8 * k, saved + 8 * k);
+            ln(o, line, "            }");
+        }
+        ln(o, line, "         }");
+    }
+    for (int k = 0; k < S->pars.n; k++)
+    {
+        VPar *pr = &S->pars.p[k];
+        if (!pr->array || !pr->written)
+            continue;
+        ln(o, line, "         for (int vf_i = 0; vf_i < vf_c; vf_i++)");
+        ln(o, line, "         {");
+        ln(o, line, "            %.*s[vf_at + vf_i] = vf_b%d[vf_i];", (int)pr->len, pr->name, pr->reg);
+        ln(o, line, "         }");
+    }
+    ln(o, line, "         vf_at = vf_at + vf_c;");
+    ln(o, line, "      }");
+    ln(o, line, "   }");
+    for (int h = 0; h < S->hred.n; h += 2)
+    {
+        int which = S->hred.p[h];
+        ln(o, line, "   int vf_h%d = vf_h%s(&vf_w[%d]);", h / 2, which == 0 ? "max" : which == 1 ? "min" : "sum", 8 + 8 * S->hred.p[h + 1]);
+    }
+    if (S->retInt)
+    {
+        ln(o, line, "   return ");
+        un(o, S->retExpr);
+        bput(o, ";");
+    }
+    ln(o, line, "}");
+    // the function as it is declared: 8 numbers
+    ln(o, line, "%s %.*s(", S->retInt ? "int" : "void", nl, nm);
+    for (int k = 0; k < S->pars.n; k++)
+        bprintf(o, S->pars.p[k].array ? "%ss_int *%.*s" : "%sint %.*s", k > 0 ? ", " : "", (int)S->pars.p[k].len, S->pars.p[k].name);
+    bput(o, ")");
+    ln(o, line, "{");
+    ln(o, line, "   %svf_%.*s_run(", S->retInt ? "return " : "", nl, nm);
+    for (int k = 0; k < S->pars.n; k++)
+        if (S->pars.p[k].array)
+            bprintf(o, "%.*s, ", (int)S->pars.p[k].len, S->pars.p[k].name);
+    bput(o, "8, 1");
+    for (int k = 0; k < S->pars.n; k++)
+        if (!S->pars.p[k].array)
+            bprintf(o, ", %.*s", (int)S->pars.p[k].len, S->pars.p[k].name);
+    bput(o, ");");
+    // the last closing brace is on the function's own last line
+    ln(o, line == lastLine ? line : lastLine, "}");
+}
+
+static void translateVector(int line, int lastLine)
+{
+    const char *const usage = "a vector function's parameters are `vint16 name` (8 numbers of an s_int array) and `int name`";
+    // void name(vint16 a, int k, ...) {, or int
+    S->retInt = isWord("int");
+    S->ti++;
+    S->where = S->ti;
+    if (cur()->kind != T_ID)
+        fail("the function's name is expected here");
+    S->name = cur()->s;
+    S->nameLen = cur()->len;
+    for (int i = 0; i < vectorNames.size(); i++)
+        if ((int)strlen(vectorNames[i]) == S->nameLen && memcmp(vectorNames[i], S->name, S->nameLen) == 0)
+            fail("a vector function of this name already exists");
+    S->ti++;
+    expectOp('(');
+    for (;;)
+    {
+        S->where = S->ti;
+        bool array = isWord("vint16");
+        if (!array && !isWord("int"))
+            fail("%s", usage);
+        S->ti++;
+        S->where = S->ti;
+        if (cur()->kind != T_ID)
+            fail("a name is expected here");
+        for (int k = 0; k < S->pars.n; k++)
+            if (S->pars.p[k].len == cur()->len && memcmp(S->pars.p[k].name, cur()->s, cur()->len) == 0)
+                fail("two parameters of the same name");
+        if (array && S->narr == 5)
+            fail("a vector function walks 5 arrays at most");
+        if (array && S->pars.n >= 6)
+            fail("the vint16 parameters are among the first 6");
+        if (S->pars.n == 8)
+            fail("a vector function has 8 parameters at most");
+        int k = S->pars.add();
+        S->pars.p[k].name = cur()->s;
+        S->pars.p[k].len = cur()->len;
+        S->pars.p[k].array = array;
+        S->pars.p[k].reg = (int16_t)(array ? S->narr++ : -1);
+        S->pars.p[k].cur = -1;
+        S->ti++;
+        if (acceptOp(','))
+            continue;
+        expectOp(')');
+        break;
+    }
+    if (S->narr == 0)
+    {
+        S->where = 2;
+        fail("a vector function needs a vint16 parameter: the array it walks");
+    }
+    expectOp('{');
+    while (!isOp('}'))
+    {
+        S->where = S->ti;
+        if (cur()->kind == T_EOF)
+            fail("} expected");
+        S->top.push((int16_t)pStmt());
+    }
+    S->ti++;
+
+    for (int k = 0; k < S->pars.n; k++)
+    {
+        int i = S->vars.add();
+        S->vars.p[i].name = S->pars.p[k].name;
+        S->vars.p[i].len = S->pars.p[k].len;
+        if (!S->pars.p[k].array)
+        {
+            S->vars.p[i].t = 's';
+            continue;
+        }
+        S->vars.p[i].t = 'v';
+        S->vars.p[i].set = true;
+        S->vars.p[i].par1 = (int16_t)(k + 1);
+        S->vars.p[i].val = one(cvV(mk(D_IN, -1, -1, S->pars.p[k].reg)));
+    }
+    for (int k = 0; k < S->top.n; k++)
+        lowerStatement(S->top.p[k]);
+    S->where = S->tok.n - 2;
+    if (S->retInt && !S->retSeen)
+        fail("a `vector int` function must end with `return ...;`");
+    for (int k = 0; k < S->pars.n; k++)
+        if (S->pars.p[k].array && S->pars.p[k].written)
+        {
+            Root root = {D_STORE, S->pars.p[k].cur, S->pars.p[k].reg};
+            S->roots.push(root);
+        }
+    for (int k = 0; k < S->stats.n; k++)
+        if (S->stats.p[k].written)
+        {
+            Root root = {D_SETSTATE, S->stats.p[k].cur, (int16_t)k};
+            S->roots.push(root);
+        }
+    if (S->roots.n == 0)
+        fail("the function changes nothing: give a value to one of its vint16 parameters, or to a static vint16");
+    int v = S->variants.add();
+    S->variants.p[v].root = -1;
+    compileVariants();
+    // an array is copied to its buffer only when the loop reads it
+    for (int k = 0; k < S->pars.n; k++)
+        if (S->pars.p[k].array)
+            S->pars.p[k].read = S->dn.p[mk(D_IN, -1, -1, S->pars.p[k].reg)].live;
+    generateVector(line, lastLine);
+}
+
 static void translate(const char *text, int line, int lastLine)
 {
     lex(text + 6, line, text);
     S->ti = 0;
+    if (S->vec)
+    {
+        translateVector(line, lastLine);
+        return;
+    }
     // uint16_t name(vint16 x, int y) {, or CRGB
     S->rgb888 = isWord("CRGB");
     S->ti++;
@@ -2880,6 +3882,11 @@ static void releaseState()
         dropResult(&S->variants.p[v].r);
     S->variants.drop();
     S->stmtNodes.drop();
+    S->pars.drop();
+    S->stats.drop();
+    S->lanes.drop();
+    S->roots.drop();
+    S->hred.drop();
     for (int i = 0; i < S->strings.n; i++)
         free(S->strings.p[i]);
     S->strings.drop();
@@ -2891,10 +3898,10 @@ static void failNoMemory() {}
 #endif // SHADER_AVAILABLE
 } // namespace
 
-int shaderDefinition(Script *script, int line, Token *error)
+int shaderDefinition(Script *script, int line, Token *error, bool vector)
 {
     SBuf text = {NULL, 0, 0};
-    int found = readFunction(script, &text);
+    int found = readFunction(script, &text, vector);
     if (found == 0 || text.p == NULL)
     {
         if (text.p != NULL)
@@ -2907,16 +3914,17 @@ int shaderDefinition(Script *script, int line, Token *error)
     error->lineref = text.p;
     if (found == 2)
     {
-        snprintf(lastError, sizeof(lastError), "the } that ends the shader is missing");
+        snprintf(lastError, sizeof(lastError), vector ? "the } that ends the vector function is missing" : "the } that ends the shader is missing");
         return 2;
     }
     if (found == 3)
     {
-        snprintf(lastError, sizeof(lastError), "a shader gives uint16_t pixels (rgb565) or CRGB (rgb888): shader uint16_t name(vint16 x, int y)");
+        snprintf(lastError, sizeof(lastError), vector ? "a vector function is `vector void name(vint16 a, ...)` or `vector int name(vint16 a, ...)`"
+                                                      : "a shader gives uint16_t pixels (rgb565) or CRGB (rgb888): shader uint16_t name(vint16 x, int y)");
         return 2;
     }
 #if !SHADER_AVAILABLE
-    snprintf(lastError, sizeof(lastError), "a shader needs an ESP32-S3 (PIE instructions)");
+    snprintf(lastError, sizeof(lastError), vector ? "a vector function needs an ESP32-S3 (PIE instructions)" : "a shader needs an ESP32-S3 (PIE instructions)");
     return 2;
 #else
     int lastLine = line;
@@ -2930,6 +3938,7 @@ int shaderDefinition(Script *script, int line, Token *error)
         return 2;
     }
     memset(S, 0, sizeof(State));
+    S->vec = vector;
     TranslateJob job = {text.p, line, lastLine, 1, NULL, false};
     runTranslation(&job);
     int result = job.result;
@@ -2953,13 +3962,35 @@ int shaderDefinition(Script *script, int line, Token *error)
         {
             memcpy(name, S->name, S->nameLen);
             name[S->nameLen] = 0;
-            shaderNames.push_back(name);
+            if (S->vec)
+            {
+                char *kinds = (char *)malloc(S->pars.n + 1);
+                if (kinds != NULL)
+                {
+                    for (int k = 0; k < S->pars.n; k++)
+                        kinds[k] = S->pars.p[k].array ? 'v' : 's';
+                    kinds[S->pars.n] = 0;
+                }
+                vectorNames.push_back(name);
+                vectorKinds.push_back(kinds);
+            }
+            else
+                shaderNames.push_back(name);
         }
         keptTexts.push_back(S->out.p);
         generatedTexts.push_back(S->out.p);
-        helperWritten = true;
-        if (S->rgb888)
-            copy888Written = true;
+        if (S->vec)
+        {
+            vfAlignWritten = true;
+            for (int h = 0; h < S->hred.n; h += 2)
+                vfReduceWritten[S->hred.p[h]] = true;
+        }
+        else
+        {
+            helperWritten = true;
+            if (S->rgb888)
+                copy888Written = true;
+        }
         script->insert(S->out.p);
     }
     releaseState();
@@ -3024,6 +4055,100 @@ bool shaderCall(Script *script, bool rows)
     SBuf call = {NULL, 0, 0};
     bprintf(&call, " sh_%s_%s(", name, rows ? "rows" : "shade");
     bputn(&call, args.p, lastComma);
+    bput(&call, ")");
+    free(args.p);
+    keptTexts.push_back(call.p);
+    script->insert(call.p);
+    return true;
+}
+
+// vloop(count, NAME, arguments): the vector function NAME over count numbers
+// becomes a call of vf_NAME_run(arrays, count, 0, ints).
+bool vectorLoopCall(Script *script)
+{
+    if (vectorNames.size() == 0)
+        return false;
+    SBuf args = {NULL, 0, 0};
+    int read = 0, depth = 0, ncomma = 0;
+    int comma[12];
+    char c;
+    do
+    {
+        c = script->nextChar();
+        read++;
+    } while (c == ' ' || c == '\t' || c == '\n' || c == '\r');
+    bool ok = c == '(';
+    while (ok)
+    {
+        c = script->nextChar();
+        read++;
+        if (c == EOF_TEXT || args.len > 400)
+            ok = false;
+        else if (c == ')' && depth == 0)
+            break;
+        else
+        {
+            if (c == '(' || c == '[')
+                depth++;
+            if (c == ')' || c == ']')
+                depth--;
+            if (c == ',' && depth == 0 && ncomma < 11)
+                comma[ncomma++] = args.len;
+            bputn(&args, &c, 1);
+        }
+    }
+    // the second argument: a vector function's name?
+    int which = -1;
+    if (ok && ncomma >= 1)
+    {
+        const char *from = args.p + comma[0] + 1;
+        int len = (ncomma >= 2 ? comma[1] : args.len) - comma[0] - 1;
+        while (len > 0 && (*from == ' ' || *from == '\t' || *from == '\n' || *from == '\r'))
+        {
+            from++;
+            len--;
+        }
+        while (len > 0 && (from[len - 1] == ' ' || from[len - 1] == '\t' || from[len - 1] == '\n' || from[len - 1] == '\r'))
+            len--;
+        for (int i = 0; i < vectorNames.size(); i++)
+            if ((int)strlen(vectorNames[i]) == len && memcmp(vectorNames[i], from, len) == 0)
+                which = i;
+    }
+    if (which < 0)
+    {
+        for (int i = 0; i < read; i++)
+            script->previousChar();
+        if (args.p != NULL)
+            free(args.p);
+        return false;
+    }
+    // argument k of the function is between commas k + 1 and k + 2
+    const char *kinds = vectorKinds[which] != NULL ? vectorKinds[which] : "";
+    int given = ncomma - 1, wanted = (int)strlen(kinds);
+    comma[ncomma] = args.len;
+    SBuf call = {NULL, 0, 0};
+    bprintf(&call, " vf_%s_run(", vectorNames[which]);
+    for (int pass = 0; pass < 2; pass++)
+    {
+        for (int k = 0; k < given; k++)
+        {
+            // as many as the function has: the arrays, then the ints; if
+            // not, as they come, and the compiler says what the function takes
+            bool array = given == wanted ? kinds[k] == 'v' : true;
+            if (array != (pass == 0))
+                continue;
+            if (pass == 1)
+                bput(&call, ", ");
+            bputn(&call, args.p + comma[k + 1] + 1, comma[k + 2] - comma[k + 1] - 1);
+            if (pass == 0)
+                bput(&call, ", ");
+        }
+        if (pass == 0)
+        {
+            bputn(&call, args.p, comma[0]);
+            bput(&call, ", 0");
+        }
+    }
     bput(&call, ")");
     free(args.p);
     keptTexts.push_back(call.p);
@@ -3101,8 +4226,16 @@ static void forgetShaders()
     for (int i = 0; i < shaderNames.size(); i++)
         free(shaderNames[i]);
     shaderNames.clear();
+    for (int i = 0; i < vectorNames.size(); i++)
+        free(vectorNames[i]);
+    vectorNames.clear();
+    for (int i = 0; i < vectorKinds.size(); i++)
+        free(vectorKinds[i]);
+    vectorKinds.clear();
     helperWritten = false;
     copy888Written = false;
+    vfAlignWritten = false;
+    vfReduceWritten[0] = vfReduceWritten[1] = vfReduceWritten[2] = false;
     lastError[0] = 0;
 }
 

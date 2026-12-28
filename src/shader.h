@@ -13,7 +13,16 @@
 //   1  replaced
 //   2  an error in the shader: *error is the token to give the parser
 //      (TokenShaderError, at the place of the error)
-int shaderDefinition(Script *script, int line, Token *error);
+// vector true: the word was `vector`, and what follows may be a vector
+// function (`vector void name(vint16 a, vint16 b, int k) { ... }`, or
+// `vector int`): each vint16 parameter is 8 numbers of an s_int array. It
+// is called as it is declared, name(x, y, k), for 8 numbers.
+int shaderDefinition(Script *script, int line, Token *error, bool vector = false);
+
+// The tokenizer has just read `vloop`. When the call's second argument is a
+// vector function, vloop(count, name, x, y, k) is replaced by a call of the
+// function that runs it over count numbers: true. False: nothing was read.
+bool vectorLoopCall(Script *script);
 
 // The tokenizer has just read `shade` (rows false) or `shadeRows` (rows
 // true). When the call's last argument is a shader, the call is replaced

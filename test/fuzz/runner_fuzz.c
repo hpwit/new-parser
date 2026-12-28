@@ -14,7 +14,7 @@ static void callVoid(void *entry)
     __asm__ volatile("callx8 a8\n\t" : : "r"(r8) : "memory", "a10");
 }
 
-static uint8_t dataRegion[DATA_SIZE];
+static uint8_t dataRegion[DATA_SIZE] __attribute__((aligned(16))); // as the loader gives it (asm_execute.cpp)
 
 // Must match the definitions fuzz.py writes into the C reference.
 static void host_emit(int v)

@@ -1,15 +1,31 @@
-// Three functions written with the ESP32-S3's vector instructions (PIE) in
-// a script, 8 numbers at a time: a sum that stops at the ends, a product,
-// the largest of an array. Each is next to the same loop in plain script:
-// the results are compared and both are timed.
+// Three computations on arrays of 1024 numbers with the ESP32-S3's vector
+// instructions (PIE), 8 numbers at a time, in a script: a sum that stops at
+// the ends, a product, the largest of an array. Each is written three ways,
+// compared and timed:
+//   - a vector function: vint16 objects, as in a shader; the compiler
+//     writes the PIE instructions
+//   - the same in assembly, by hand (an __ASM__ function)
+//   - a plain loop, one number at a time
+//
+// A vector function works on 8 numbers, what a vector register holds: each
+// of its vint16 parameters is 8 numbers of an s_int array, and giving one a
+// value writes them. It is called as it is declared, addSat(a, b, d), for 8
+// numbers; vloop(1024, addSat, a, b, d) runs it over 1024, the loop inside
+// the vector code.
 //
 // For an ESP32-S3 (the other chips do not have these instructions).
 //
-// What it printed on an ESP32-S3 (the times change from board to board):
+// What the script printed on an ESP32-S3 (the times change from board to
+// board):
 //
-//   sum of two arrays of 1024, saturated: 0 differences; PIE 5 us, plain script 111 us
-//   an array of 1024 times 77 / 256: 0 differences; PIE 5 us, plain script 39 us
-//   the largest of 1024: PIE 31287, plain script 31287; PIE 4 us, plain script 30 us
+//   sum of two arrays of 1024, saturated: 0 differences
+//      plain script 100 us, vector function 5 us, assembly 6 us
+//      8 numbers a call, in a loop of the script: 0 differences, 80 us
+//   an array of 1024 times 77 / 256: 0 differences
+//      plain script 39 us, vector function 5 us, assembly 5 us
+//   the largest of 1024: plain script 31287, vector function 31287, assembly 31287
+//      plain script 30 us, vector function 5 us, assembly 4 us
+//   1001 numbers from the middle of the arrays: 0 differences
 
 #include "script_executable.h"
 #include "binding.h"
@@ -23,24 +39,40 @@ uint32_t scriptMicros()
 char script[] = R"EOF(
 #define N 1024
 
-s_int rawA[N + 8];
-s_int rawB[N + 8];
-s_int rawD[N + 8];
+s_int a[N];
+s_int b[N];
+s_int d[N];
 s_int plain[N];
 
-// how many bytes after p the next multiple of 16 is
-__ASM__ int toSixteen(s_int *p)
+// ------------------------------------------------- 1. vector functions
+// 8 numbers of sum = 8 of x + 8 of y, stopping at 32767 and -32768 instead
+// of wrapping round
+vector void addSat(vint16 x, vint16 y, vint16 sum)
 {
-"entry a1,32"
-"neg a3,a2"
-"movi a4,15"
-"and a2,a3,a4"
-"retw.n"
+   sum = x + y;
 }
 
-// d[i] = a[i] + b[i], stopping at 32767 and -32768 instead of wrapping
-// round; n a multiple of 8
-__ASM__ void addSat(s_int *d, s_int *a, s_int *b, int n)
+// out = x * k / 256: the product keeps its 32 bits before the shift
+vector void scale(vint16 x, vint16 out, int k)
+{
+   out = x * k >> 8;
+}
+
+// the largest of x: a static vint16 keeps its value from 8 numbers to the
+// next; hmax() gives the largest of its 8 at the end
+vector int largest(vint16 x)
+{
+   static vint16 best = -32768;
+   best = vmax(best, x);
+   return hmax(best);
+}
+
+// ------------------------------------------------------- 2. assembly
+// A PIE register (q0 to q7) holds 8 numbers of 16 bits.
+// "ee.vld.128.ip q0,a3,16" reads 8 of them at the address in a3 and moves
+// a3 on by 16 bytes. The address must be a multiple of 16: a script's
+// arrays start on one. n is a multiple of 8.
+__ASM__ void addSatAsm(s_int *sum, s_int *x, s_int *y, int n)
 {
 "entry a1,32"
 "srli a5,a5,3"
@@ -54,8 +86,7 @@ __ASM__ void addSat(s_int *d, s_int *a, s_int *b, int n)
 "retw.n"
 }
 
-// d[i] = a[i] * k / 256 (k from -32768 to 32767); n a multiple of 8
-__ASM__ void scale(s_int *d, s_int *a, int k, int n)
+__ASM__ void scaleAsm(s_int *out, s_int *x, int k, int n)
 {
 "entry a1,32"
 "s32i a4,a1,0"
@@ -72,11 +103,10 @@ __ASM__ void scale(s_int *d, s_int *a, int k, int n)
 "retw.n"
 }
 
-// the largest of a[0] to a[n - 1]; n a multiple of 8, 16 at least. The 8
-// candidates left at the end are written to the stack and compared one by
-// one: the stack is not always on a multiple of 16, so the address is
-// rounded up first (the 48 bytes asked for by entry leave the room).
-__ASM__ int largest(s_int *a, int n)
+// The 8 candidates left at the end are written to the stack and compared
+// one by one: the stack is not always on a multiple of 16, so the address
+// is rounded up first (the 48 bytes asked for by entry leave the room).
+__ASM__ int largestAsm(s_int *x, int n)
 {
 "entry a1,48"
 "srli a3,a3,3"
@@ -102,12 +132,12 @@ __ASM__ int largest(s_int *a, int n)
 "retw.n"
 }
 
-// the same three in plain script
-void addPlain(s_int *d, s_int *a, s_int *b, int n)
+// ---------------------------------------------------- 3. plain script
+void addPlain(s_int *sum, s_int *x, s_int *y, int n)
 {
    for (int i = 0; i < n; i++)
    {
-      int v = a[i] + b[i];
+      int v = x[i] + y[i];
       if (v > 32767)
       {
          v = 32767;
@@ -116,26 +146,26 @@ void addPlain(s_int *d, s_int *a, s_int *b, int n)
       {
          v = -32768;
       }
-      d[i] = v;
+      sum[i] = v;
    }
 }
 
-void scalePlain(s_int *d, s_int *a, int k, int n)
+void scalePlain(s_int *out, s_int *x, int k, int n)
 {
    for (int i = 0; i < n; i++)
    {
-      d[i] = (a[i] * k) >> 8;
+      out[i] = (x[i] * k) >> 8;
    }
 }
 
-int largestPlain(s_int *a, int n)
+int largestPlain(s_int *x, int n)
 {
-   int m = a[0];
+   int m = x[0];
    for (int i = 1; i < n; i++)
    {
-      if (a[i] > m)
+      if (x[i] > m)
       {
-         m = a[i];
+         m = x[i];
       }
    }
    return m;
@@ -149,13 +179,13 @@ int any(int n)
    return ((seed >> 16) & 32767) % n;
 }
 
-// how many of the n values of d and e are not the same
-int different(s_int *d, s_int *e, int n)
+// how many of the n values of p and q are not the same
+int different(s_int *p, s_int *q, int n)
 {
    int count = 0;
    for (int i = 0; i < n; i++)
    {
-      if (d[i] != e[i])
+      if (p[i] != q[i])
       {
          count++;
       }
@@ -165,58 +195,97 @@ int different(s_int *d, s_int *e, int n)
 
 int main()
 {
-   int oa = toSixteen(rawA) / 2;
-   int ob = toSixteen(rawB) / 2;
-   int od = toSixteen(rawD) / 2;
    for (int i = 0; i < N; i++)
    {
-      rawA[oa + i] = any(32000) - any(32000);
-      rawB[ob + i] = any(32000) - any(32000);
+      a[i] = any(32000) - any(32000);
+      b[i] = any(32000) - any(32000);
    }
 
+   // the sum
    uint32_t t0 = micros();
    for (int r = 0; r < 100; r++)
    {
-      addSat(&rawD[od], &rawA[oa], &rawB[ob], N);
+      addPlain(plain, a, b, N);
    }
    uint32_t t1 = micros();
    for (int r = 0; r < 100; r++)
    {
-      addPlain(plain, &rawA[oa], &rawB[ob], N);
+      vloop(N, addSat, a, b, d);
    }
    uint32_t t2 = micros();
-   printfln("sum of two arrays of %d, saturated: %d differences; PIE %d us, plain script %d us",
-            N, different(&rawD[od], plain, N), (t1 - t0) / 100, (t2 - t1) / 100);
+   int wrong = different(d, plain, N);
+   for (int r = 0; r < 100; r++)
+   {
+      addSatAsm(d, a, b, N);
+   }
+   uint32_t t3 = micros();
+   wrong = wrong + different(d, plain, N);
+   printfln("sum of two arrays of %d, saturated: %d differences", N, wrong);
+   printfln("   plain script %d us, vector function %d us, assembly %d us", (t1 - t0) / 100, (t2 - t1) / 100, (t3 - t2) / 100);
 
+   // the same with the function called as it is declared, 8 numbers a
+   // call, in a loop of the script
    t0 = micros();
    for (int r = 0; r < 100; r++)
    {
-      scale(&rawD[od], &rawA[oa], 77, N);
+      for (int i = 0; i < N; i = i + 8)
+      {
+         addSat(&a[i], &b[i], &d[i]);
+      }
+   }
+   t1 = micros();
+   printfln("   8 numbers a call, in a loop of the script: %d differences, %d us", different(d, plain, N), (t1 - t0) / 100);
+
+   // the product
+   t0 = micros();
+   for (int r = 0; r < 100; r++)
+   {
+      scalePlain(plain, a, 77, N);
    }
    t1 = micros();
    for (int r = 0; r < 100; r++)
    {
-      scalePlain(plain, &rawA[oa], 77, N);
+      vloop(N, scale, a, d, 77);
    }
    t2 = micros();
-   printfln("an array of %d times 77 / 256: %d differences; PIE %d us, plain script %d us",
-            N, different(&rawD[od], plain, N), (t1 - t0) / 100, (t2 - t1) / 100);
+   wrong = different(d, plain, N);
+   for (int r = 0; r < 100; r++)
+   {
+      scaleAsm(d, a, 77, N);
+   }
+   t3 = micros();
+   wrong = wrong + different(d, plain, N);
+   printfln("an array of %d times 77 / 256: %d differences", N, wrong);
+   printfln("   plain script %d us, vector function %d us, assembly %d us", (t1 - t0) / 100, (t2 - t1) / 100, (t3 - t2) / 100);
 
+   // the largest
    int m1 = 0;
    int m2 = 0;
+   int m3 = 0;
    t0 = micros();
    for (int r = 0; r < 100; r++)
    {
-      m1 = largest(&rawA[oa], N);
+      m1 = largestPlain(a, N);
    }
    t1 = micros();
    for (int r = 0; r < 100; r++)
    {
-      m2 = largestPlain(&rawA[oa], N);
+      m2 = vloop(N, largest, a);
    }
    t2 = micros();
-   printfln("the largest of %d: PIE %d, plain script %d; PIE %d us, plain script %d us",
-            N, m1, m2, (t1 - t0) / 100, (t2 - t1) / 100);
+   for (int r = 0; r < 100; r++)
+   {
+      m3 = largestAsm(a, N);
+   }
+   t3 = micros();
+   printfln("the largest of %d: plain script %d, vector function %d, assembly %d", N, m1, m2, m3);
+   printfln("   plain script %d us, vector function %d us, assembly %d us", (t1 - t0) / 100, (t2 - t1) / 100, (t3 - t2) / 100);
+
+   // a count that is not a multiple of 8, in the middle of an array: the
+   // vector function still gives the right numbers (through a copy, slower)
+   addPlain(plain, &a[3], &b[5], 1001);
+   vloop(1001, addSat, &a[3], &b[5], d);
+   printfln("1001 numbers from the middle of the arrays: %d differences", different(d, plain, 1001));
    return 0;
 }
 )EOF";

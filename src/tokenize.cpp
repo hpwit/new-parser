@@ -1625,10 +1625,11 @@ int tokenizer(Script *script, bool update, bool increae_line,
                     // a shader function, or a call of shade() with one: what
                     // shader.cpp writes in their place is read next
                     int wordLength = (int)(endchar - vchar) + 1;
-                    if (wordLength == 6 && strncmp(vchar, "shader", 6) == 0)
+                    bool vectorWord = wordLength == 6 && strncmp(vchar, "vector", 6) == 0;
+                    if (vectorWord || (wordLength == 6 && strncmp(vchar, "shader", 6) == 0))
                     {
                         Token shaderError;
-                        int found = shaderDefinition(script, _token_line, &shaderError);
+                        int found = shaderDefinition(script, _token_line, &shaderError, vectorWord);
                         if (found == 1)
                             continue;
                         if (found == 2)
@@ -1642,6 +1643,11 @@ int tokenizer(Script *script, bool update, bool increae_line,
                              (wordLength == 9 && strncmp(vchar, "shadeRows", 9) == 0))
                     {
                         if (shaderCall(script, wordLength == 9))
+                            continue;
+                    }
+                    else if (wordLength == 5 && strncmp(vchar, "vloop", 5) == 0)
+                    {
+                        if (vectorLoopCall(script))
                             continue;
                     }
 

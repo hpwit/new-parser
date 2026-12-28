@@ -13,7 +13,7 @@ static void callVoid(void *entry)
 /* Real backing storage for this script's data region -- see
    gen_arr_index.cpp's own runner for why every type-0 slot (not just
    Balls[]'s own) needs patching into it. */
-static uint8_t dataRegion[DATA_SIZE];
+static uint8_t dataRegion[DATA_SIZE] __attribute__((aligned(16))); // as the loader gives it (asm_execute.cpp)
 
 /* Real, genuinely-on-target implementations for this script's two
    external calls -- rand()/printfln() -- so patching their jump-table

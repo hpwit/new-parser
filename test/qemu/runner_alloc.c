@@ -11,7 +11,7 @@ static void callVoid(void *entry)
 }
 
 /* Real backing storage for this script's data region. */
-static uint8_t dataRegion[DATA_SIZE];
+static uint8_t dataRegion[DATA_SIZE] __attribute__((aligned(16))); // as the loader gives it (asm_execute.cpp)
 
 /* Real, genuinely-on-target implementations -- this is the whole point
    of the "bind alloc()/free() as ordinary externals" answer: a

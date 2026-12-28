@@ -17,6 +17,7 @@
 
 #define ALIGN_INSTR 4
 #define ALIGN_DATA 4
+#define ALIGN_VECTOR 16
 
 static asm_error_message_struct asm_Error;
 static uint8_t *tmp_exec = NULL;
@@ -139,11 +140,16 @@ static void addInstr(result_parse_line operande, parsedLines *asm_parsed)
         // The *preceding* label (already pushed, since labels take the `if`
         // branch above) records where this reservation's value lives in the
         // separate data region, via its bincode field.
+        // An array of 16 bytes or more starts on a multiple of 16 (the
+        // globals' block does too, asm_execute.cpp): where the ESP32-S3's
+        // vector loads and stores need it.
         int add_size = 0;
-        int op = (int)(_address_data % ALIGN_DATA);
+        int reserved = (int)(operande.op == opCodeType::data ? operande.bincode : operande.size);
+        int boundary = reserved >= ALIGN_VECTOR ? ALIGN_VECTOR : ALIGN_DATA;
+        int op = (int)(_address_data % boundary);
         if (op > 0)
         {
-            add_size = ALIGN_DATA - op;
+            add_size = boundary - op;
             _address_data += add_size;
         }
         asm_parsed->last()->bincode = _address_data;

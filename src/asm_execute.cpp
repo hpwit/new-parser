@@ -383,6 +383,28 @@ static asm_error_message_struct decodeBinaryHeader(uint8_t *exec, uint8_t *binar
     return error;
 }
 
+// The globals' block: zeroed, and on a multiple of 16 bytes. The compiler
+// places every array of 16 bytes or more on a multiple of 16 inside it
+// (asm_parser.cpp): the ESP32-S3's vector loads and stores need that, so a
+// vector function works on a script's arrays as they are. It comes from the
+// same heap as before (calloc), 16 bytes larger; the byte before the block
+// says how far it is from what calloc gave.
+static uint8_t *allocScriptData(size_t size)
+{
+    uint8_t *raw = (uint8_t *)calloc(1, size + 16);
+    if (raw == NULL)
+        return NULL;
+    uint8_t *data = (uint8_t *)(((uintptr_t)raw + 16) & ~(uintptr_t)15);
+    data[-1] = (uint8_t)(data - raw);
+    return data;
+}
+
+static void freeScriptData(uint8_t *data)
+{
+    if (data != NULL)
+        free(data - data[-1]);
+}
+
 #if ASM_EXEC_ON_TARGET && CONFIG_IDF_TARGET_ESP32S3
 #include "soc/soc.h"
 #define ASM_SRAM_BLOCK 0x10000
@@ -426,18 +448,18 @@ static uint8_t *dataAwayFromCode(uint8_t *data, size_t dataSize, const void *cod
             held[count++] = data;
         held[count++] = heap_caps_malloc(pad, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         pad *= 2;
-        data = (uint8_t *)calloc(1, dataSize);
+        data = allocScriptData(dataSize);
         if (data == NULL)
             break;
     }
     if (data == NULL || sharesSramBlock(code, codeSize, data, dataSize))
     {
         if (data != first)
-            free(data);
+            freeScriptData(data);
         data = first;
     }
     else if (data != first)
-        free(first);
+        freeScriptData(first);
     for (int i = 0; i < count; i++)
         free(held[i]);
     return data;
@@ -455,7 +477,7 @@ static bool allocScriptMemory(const Binary *bin, executable *exe, uint32_t **cod
     // in C, not with whatever the heap held (initializers are copied in
     // over this by decodeBinaryHeader()). Scripts read such globals
     // routinely -- counters, accumulators, "has this run yet" flags.
-    uint8_t *binary_data = (uint8_t *)calloc(1, bin->data_size > 0 ? bin->data_size : 4);
+    uint8_t *binary_data = allocScriptData(bin->data_size > 0 ? bin->data_size : 4);
 
     // Neither allocation's result used to be checked before being handed
     // to decodeBinaryHeader()/memcpy() below -- harmless on host, where
@@ -505,7 +527,7 @@ static bool allocScriptMemory(const Binary *bin, executable *exe, uint32_t **cod
         if (exec != NULL)
             freeExecutableCodeIn(exec, *where);
         if (binary_data != NULL)
-            free(binary_data);
+            freeScriptData(binary_data);
         return false;
     }
 #if ASM_EXEC_ON_TARGET && CONFIG_IDF_TARGET_ESP32S3
@@ -553,14 +575,14 @@ executable createExecutableFromBinary(Binary *bin)
         exe.error.error = 1;
         exe.error.error_message = (char *)"No global start function found";
         freeExecutableCodeIn(exec, where);
-        free(binary_data);
+        freeScriptData(binary_data);
         return exe;
     }
     if (error.error == 1)
     {
         exe.error = error;
         freeExecutableCodeIn(exec, where);
-        free(binary_data);
+        freeScriptData(binary_data);
         return exe;
     }
 
@@ -632,7 +654,7 @@ executable loadExecutableFromStream(ScriptReadFunction read, void *ctx)
         free(literals);
         free(relocations);
         freeExecutableCodeIn(exec, where);
-        free(binary_data);
+        freeScriptData(binary_data);
         return exe;
     }
 
@@ -650,7 +672,7 @@ executable loadExecutableFromStream(ScriptReadFunction read, void *ctx)
             exe.error.error_message = (char *)"No global start function found";
         }
         freeExecutableCodeIn(exec, where);
-        free(binary_data);
+        freeScriptData(binary_data);
         return exe;
     }
 
@@ -1015,7 +1037,7 @@ void freeExecutable(executable *ex)
     }
     if (ex->data != NULL)
     {
-        free(ex->data);
+        freeScriptData((uint8_t *)ex->data);
         ex->data = NULL;
     }
     for (int i = 0; i < ex->functions.size(); i++)

@@ -1791,6 +1791,125 @@ static void runShaderTest()
     }
 }
 
+// Vector functions (shader.cpp): a script with some compiles, called as
+// they are declared (8 numbers) and through vloop(); their errors say what
+// is wrong, at their line; `vector` and `vloop` stay ordinary names
+// elsewhere; what is written holds the loop in PIE instructions and the
+// functions the script calls.
+static void runVectorFunctionTest()
+{
+    const char *name = "vector functions: compile, errors at their own line, vector as an ordinary name";
+    printf("RUNNING: %s\n", name);
+    fflush(stdout);
+    bool ok = true;
+    const char *head =
+        "#define N 64\n"                                     // 1
+        "s_int a[N];\n"                                      // 2
+        "s_int b[N];\n"                                      // 3
+        "int k;\n";                                          // 4
+    const char *tail =
+        "void main()\n"
+        "{\n"
+        "   test(a, b, 3);\n"             // as it is declared: 8 numbers
+        "   vloop(N, test, a, b, 3);\n"   // N numbers, the loop in the vector code
+        "}\n";
+    struct
+    {
+        const char *body, *after, *message;
+        int line;
+    } cases[] = {
+        // good ones: ints once per call, two arrays written, a complex product, lanes exchanged, values kept
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   int twice = m * 2 + k;\n   vint16 t = cmulc(complex(m, twice), swap(x, 4), 15);\n"
+         "   x = sel(lanes(-1, -1, 0, 0, -1, -1, 0, 0), x + t, y - (t >> 1));\n   y = swap(y, 2) + swap(t, 1) + cmul(x, y, 8);\n}\n",
+         "", NULL, 0},
+        {"vector int test(vint16 x, vint16 y, int m)\n{\n   static vint16 high = -32768;\n   static vint16 sum = 0;\n   high = vmax(high, x * m >> 2);\n"
+         "   sum = sum + (y >> 4);\n   return hmax(high) + hsum(sum) - m;\n}\n",
+         "", NULL, 0},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   vint16 t = x + ;\n   y = t;\n}\n", "", "Shader: a value is expected here", 7},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   vint16 t = x + m;\n}\n", "", "Shader: the function changes nothing", 8},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = swap(x, 3);\n}\n", "", "Shader: swap(v, n): n is 1, 2 or 4", 7},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = cmul(x, y, m);\n}\n", "", "Shader: the product is shifted by a constant", 7},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = x;\n   return 3;\n}\n", "", "Shader: a `vector void` function returns nothing", 8},
+        {"vector int test(vint16 x, vint16 y, int m)\n{\n   y = x;\n}\n", "", "Shader: a `vector int` function must end with", 8},
+        {"vector int test(vint16 x, vint16 y, int m)\n{\n   y = x;\n   return hmax(y);\n}\n", "", "Shader: hmax(v): v is a static vint16", 8},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = hsum(x);\n}\n", "", "Shader: hsum() gives one int", 7},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   for (int i = 0; i < 3; i++)\n   {\n      y = x;\n   }\n}\n", "", "Shader: no loop in a vector function", 7},
+        {"vector void test(vint16 x, vint16 y, float m)\n{\n   y = x;\n}\n", "", "Shader: a vector function's parameters are", 5},
+        {"vector void test(int x, int y, int m)\n{\n   m = x;\n}\n", "", "Shader: a vector function needs a vint16 parameter", 5},
+        {"vector float test(vint16 x, vint16 y, int m)\n{\n   y = x;\n}\n", "", "Shader: a vector function is", 5},
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = lut(a, x);\n}\n", "", "Shader: lut() is for shaders", 7},
+        {"vector void test(int c, int d, int e, int f, int g, int h, vint16 x)\n{\n   x = c;\n}\n", "", "Shader: the vint16 parameters are among the first 6", 5},
+        // in the function's plain statements: the compiler's own error, at the statement's line
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   int t = m * 2;\n\n   int u = nowhere + t;\n   y = x + u;\n}\n", "", "Impossible to find variable declaration", 9},
+        // after the function: the line is the script's, whatever was written in the function's place
+        {"vector void test(vint16 x, vint16 y, int m)\n{\n   y = x + m;\n}\n", "void later()\n{\n   int q = nowhere + 1;\n}\n", "Impossible to find variable declaration", 16},
+    };
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++)
+    {
+        std::string script = std::string(head) + cases[c].body + tail + cases[c].after;
+        for (int round = 0; round < 2; round++)
+        {
+            uint32_t size = 0;
+            uint8_t *bin = parseScriptToBinary(script.c_str(), &size);
+            const CompileError &e = lastCompileError();
+            if (cases[c].message == NULL)
+            {
+                if (bin == NULL || size == 0)
+                {
+                    printf("       case %u does not compile: %s (line %d)\n", c, e.message, e.line);
+                    ok = false;
+                }
+            }
+            else if (bin != NULL || !e.failed || strncmp(e.message, cases[c].message, strlen(cases[c].message)) != 0 ||
+                     e.line != cases[c].line || strchr(e.sourceLine, SHADER_LINE_MARK) != NULL)
+            {
+                printf("       case %u: \"%s\" at line %d (\"%s\"), expected \"%s\" at line %d\n", c,
+                       e.failed ? e.message : "compiled", e.line, e.sourceLine, cases[c].message, cases[c].line);
+                ok = false;
+            }
+            free(bin);
+        }
+    }
+    // the word elsewhere
+    const char *names =
+        "int vector;\n"
+        "int swap(int p, int q)\n{\n   return q - p;\n}\n"
+        "int vloop(int p, int q, int r)\n{\n   return p + q + r;\n}\n"
+        "void main()\n{\n   vector = 4;\n   int lanes = vector + 1;\n   vector = swap(lanes, vector);\n   vector = vloop(8, lanes, vector);\n}\n";
+    uint32_t size = 0;
+    uint8_t *bin = parseScriptToBinary(names, &size);
+    if (bin == NULL)
+    {
+        printf("       vector, swap, lanes and vloop as ordinary names: %s (line %d)\n", lastCompileError().message, lastCompileError().line);
+        ok = false;
+    }
+    free(bin);
+    // what is written in a vector function's place, on request
+    shaderKeepGenerated(true);
+    std::string good = std::string(head) + "vector void test(vint16 x, vint16 y, int m)\n{\n   y = x * m >> 3;\n}\n" + tail;
+    bin = parseScriptToBinary(good.c_str(), &size);
+    const char *written = shaderGenerated();
+    if (bin == NULL || written == NULL || strstr(written, "ee.vmul.s16") == NULL || strstr(written, "vf_test_px") == NULL ||
+        strstr(written, "void test(s_int *x, s_int *y, int m)") == NULL ||
+        strstr(written, "void vf_test_run(s_int *x, s_int *y, int vf_n, int vf_keep, int m)") == NULL || strchr(written, SHADER_LINE_MARK) != NULL)
+    {
+        printf("       the text written for a vector function: %s\n", written == NULL ? "none" : "not as expected");
+        ok = false;
+    }
+    free(bin);
+    shaderKeepGenerated(false);
+    if (ok)
+    {
+        passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
 // A script that divides floats gets the ___div routine (117 bytes); the
 // script compiled after it does not, unless it divides too: the flag that
 // asks for it stayed set from one compile to the next.
@@ -5828,6 +5947,7 @@ int main()
     runDeepExpressionTest();
     runNamesAndStructLimitTest();
     runShaderTest();
+    runVectorFunctionTest();
     runDivisionRoutineTest();
     runVectorBuiltinsTest();
     runSwitchErrorsTest();
