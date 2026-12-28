@@ -1076,7 +1076,7 @@ Example: [SafeMode](examples/SafeMode).
 
 ## The ESP32-S3's vector instructions
 
-The ESP32-S3 has instructions that work on 8 numbers of 16 bits at once (its vector unit, called PIE). A script uses them in three ways, on that chip only.
+The ESP32-S3 has instructions that work on 8 numbers of 16 bits at once (its vector unit, called PIE). A script uses them in two ways, on that chip only: a vector function for arrays of numbers, a shader for pictures. The compiler writes the instructions.
 
 **A vector function**, for arrays of numbers. It is written like any function, with the word `vector` before it; the compiler writes the vector instructions. It works on 8 numbers, what a vector register holds: each `vint16` parameter is 8 numbers of an `s_int` array, and giving one a value writes them. An `int` parameter is a plain int. For numbers with a point there is `vffloat`, further down.
 
@@ -1114,7 +1114,7 @@ vloop(1024, scale, x, total, 77);
 int m = vloop(1024, largest, x);
 ```
 
-Called as it is declared, the function computes 8 numbers. `vloop(count, name, ...)` runs it over `count` numbers, with the loop inside the vector code: that is the fast way. A loop of your own around 8-number calls gives the same numbers but pays a call for every 8 (on an ESP32-S3, 1024 numbers: 80 µs that way, 5 µs with `vloop`, 100 µs as a plain loop).
+Called as it is declared, the function computes 8 numbers. `vloop(count, name, ...)` runs it over `count` numbers, with the loop inside the vector code: that is the fast way. A loop of your own around 8-number calls gives the same numbers but pays a call for every 8 (on an ESP32-S3, 1024 numbers: about 50 µs that way, 5 µs with `vloop`, 100 µs as a plain loop).
 
 | In a vector function | |
 |---|---|
@@ -1179,36 +1179,15 @@ shade(picture, 64, 24, rings);             // every pixel of a picture of 64 x 2
 
 [ShaderArt](examples/ShaderArt) prints that picture as characters on the Serial Monitor, no screen needed. The [shaders guide](docs/shaders.md) goes from one colour to a plasma in eight steps.
 
-**A function in assembly** (`__ASM__` before it, one instruction a line), when you want to choose the instructions yourself: the vector instructions are those whose names start with `ee.`, and their registers are `q0` to `q7`.
-
-```c
-// sum[i] = a[i] + b[i]; n a multiple of 8
-__ASM__ void addSatAsm(s_int *sum, s_int *a, s_int *b, int n)
-{
-"entry a1,32"
-"srli a5,a5,3"
-"addsat_loop:"
-"ee.vld.128.ip q0,a3,16"
-"ee.vld.128.ip q1,a4,16"
-"ee.vadds.s16 q2,q0,q1"
-"ee.vst.128.ip q2,a2,16"
-"addi a5,a5,-1"
-"bnez a5,addsat_loop"
-"retw.n"
-}
-```
-
 | Example | What it shows | Measured on an ESP32-S3 |
 |---|---|---|
 | [PieSpeed](examples/PieSpeed) | how much faster: seven computations on 1024 numbers (sum, product, brightness, blend, distance, largest, count), each as a plain loop and as a vector function, in a table | 4 to 41 times faster (5 to 8 µs against 29 to 297 µs), the same results |
 | [PieFfloat](examples/PieFfloat) | numbers with a point, 8 at a time (`vffloat`): a curve, a fade and the highest of an array, each against a plain loop on `ffloat` | 6 to 9 µs against 31 to 112 µs; the results differ by under 0.01, the precision of 16 bits |
-| [PieVectors](examples/PieVectors) | a sum that stops at the ends, a product and the largest of an array of 1024 numbers, each as a vector function, in assembly and as a plain loop | vector functions 5 µs each, assembly 4 to 5 µs, plain script 30 to 110 µs; the same results |
-| [PieFFT](examples/PieFFT) | a Fourier transform (FFT) of 256 numbers of 16 bits, 4 complex numbers at a time, with vector functions (`cmulc`, `complex`, `swap`, `lanes`), in assembly and in plain script | vector functions 59 µs, assembly 18 µs, plain script about 1 ms; the same 512 values |
+| [PieVectors](examples/PieVectors) | the first one to read: a sum that stops at the ends, a product and the largest of an array of 1024 numbers, each as a vector function and as a plain loop; the function called for 8 numbers, and through `vloop` | vector functions 5 to 6 µs each, plain script 36 to 111 µs; the same results |
+| [PieFFT](examples/PieFFT) | a Fourier transform (FFT) of 256 numbers of 16 bits, 4 complex numbers at a time, with vector functions (`cmulc`, `complex`, `swap`, `lanes`), and in plain script | vector functions 59 µs, plain script about 1 ms; the same 512 values |
 | [ShaderArt](examples/ShaderArt) | a shader with `vint16`, its picture printed as characters, and the same picture one pixel at a time | 3.1 ms for 256 x 96 pixels; plain script 5.0 ms, the same pixels |
 
-In the Fourier transform the script starts 65 `vloop`s, one for each group of each stage; the assembly keeps all its loops inside one function, which is where its 18 µs come from.
-
-The chip also has instructions made for the Fourier transform (`ee.cmul.s16`, `ee.fft.r2bf.s16`, `ee.bitrev` and ten more): the script assembler knows them all. The whole list of vector instructions, and the rules of assembly in a script, are in [docs/details.md](docs/details.md#vector-instructions-in-assembly).
+These instructions can also be written by hand, in an assembly function of the script (`__ASM__`), those the chip has for the Fourier transform included: [docs/details.md](docs/details.md#vector-instructions-in-assembly) has the list and the rules.
 
 ## The network, applications with buttons, shaders
 
@@ -1308,7 +1287,7 @@ All are in `examples/`, one folder each, ready to open in the Arduino IDE. In le
 | [AssemblyFunctions](examples/AssemblyFunctions), [AssemblyGPIO](examples/AssemblyGPIO) | functions written in assembly inside a script |
 | [PieSpeed](examples/PieSpeed) | the ESP32-S3's vector instructions against plain loops: seven computations, timed in a table |
 | [PieFfloat](examples/PieFfloat) | `vffloat`: numbers with a point, 8 at a time, against plain `ffloat` loops |
-| [PieVectors](examples/PieVectors), [PieFFT](examples/PieFFT) | the ESP32-S3's vector instructions, as vector functions (`vint16` objects) and in assembly: sums, products and the largest of an array 8 numbers at a time; a Fourier transform |
+| [PieVectors](examples/PieVectors), [PieFFT](examples/PieFFT) | the ESP32-S3's vector instructions in vector functions (`vint16` objects): sums, products and the largest of an array 8 numbers at a time; a Fourier transform |
 | [LanguageBasics](examples/LanguageBasics), [PrintFibonacciAssembly](examples/PrintFibonacciAssembly), [PrintBinaryHex](examples/PrintBinaryHex) | what the compiler makes of a script |
 
 ## Reference: the language

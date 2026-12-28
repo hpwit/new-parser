@@ -1,10 +1,9 @@
 // A Fourier transform (FFT) of 256 numbers in a script, with the ESP32-S3's
 // vector instructions (PIE): 4 complex numbers at a time, their products by
-// the instruction the chip has for it. It is written three ways, compared
-// and timed:
+// the instruction the chip has for it. It is written twice, compared and
+// timed:
 //   - with vector functions: vint16 objects, as in a shader; the compiler
 //     writes the PIE instructions
-//   - the same in assembly, by hand (an __ASM__ function)
 //   - in plain script, one number at a time
 // The signal is two notes added together: the transform finds them back.
 //
@@ -13,8 +12,8 @@
 // What the script printed on an ESP32-S3 (the times change from board to
 // board):
 //
-//   FFT of 256 numbers: 0 values differ between the vector functions and plain script, 0 between assembly and plain script
-//   plain script 1033 us, vector functions 60 us, assembly 19 us
+//   FFT of 256 numbers: 0 values differ between the vector functions and plain script
+//   plain script 937 us, vector functions 59 us
 //   10 turns: strength 5996
 //   37 turns: strength 2998
 
@@ -36,7 +35,6 @@ char script[] = R"EOF(
 #define N 256
 
 s_int data[2 * N];           // N complex numbers: re, im, re, im...
-s_int byHand[2 * N];
 s_int slow[2 * N];
 s_int signal[2 * N];
 s_int other[2 * N];
@@ -44,7 +42,7 @@ s_int w[N];                  // the turns of the stages: N / 2 (cos, sin), times
 s_int wTwo[2 * N];           // those of the last two stages, as their 8 numbers read them
 s_int wOne[2 * N];
 
-// ------------------------------------------------- 1. vector functions
+// ---------------------------------------------------- vector functions
 // A stage takes the numbers two by two, lo and hi, a half apart, and
 // leaves lo / 2 + turn * hi and lo / 2 - turn * hi. A vint16 is 4 complex
 // numbers here; cmulc(a, b, 16) is their product (a's conjugate times b)
@@ -99,93 +97,6 @@ void fftVector(s_int *d)
    vloop(2 * N, butterflyOne, d, wOne);
 }
 
-// ------------------------------------------------------- 2. assembly
-// data: n complex numbers, w: n / 2 (cos, sin) in bit-reversed order; n a
-// power of two, 8 at least.
-__ASM__ void fftPie(s_int *data, s_int *w, int n)
-{
-"entry a1,32"
-"movi a8,1"
-"slli a8,a8,15"
-"addi a8,a8,-1"
-"s32i a8,a1,0"
-"mov a9,a1"
-"ee.vldbc.16.ip q6,a9,0"
-"ssai 16"
-"srli a5,a4,1"
-"movi a6,1"
-"fft_stage:"
-"bltui a5,4,fft_last"
-"mov a8,a2"
-"mov a9,a3"
-"mov a10,a6"
-"slli a12,a5,2"
-"fft_group:"
-"ee.vldbc.32.ip q5,a9,4"
-"add a11,a8,a12"
-"srli a13,a5,2"
-"fft_inner:"
-"ee.vld.128.ip q0,a11,0"
-"ee.vld.128.ip q2,a8,0"
-"ee.cmul.s16 q1,q5,q0,2"
-"ee.cmul.s16 q1,q5,q0,3"
-"ee.vmul.s16 q2,q2,q6"
-"ee.vsubs.s16 q3,q2,q1"
-"ee.vadds.s16 q4,q2,q1"
-"ee.vst.128.ip q3,a11,16"
-"ee.vst.128.ip q4,a8,16"
-"addi a13,a13,-1"
-"bnez a13,fft_inner"
-"add a8,a8,a12"
-"addi a10,a10,-1"
-"bnez a10,fft_group"
-"srli a5,a5,1"
-"slli a6,a6,1"
-"j fft_stage"
-"fft_last:"
-"mov a8,a2"
-"mov a9,a3"
-"srli a10,a4,3"
-"fft_two:"
-"ee.vld.128.ip q0,a8,16"
-"ee.vld.128.ip q1,a8,-16"
-"ee.vldbc.32.ip q2,a9,4"
-"ee.vldbc.32.ip q3,a9,4"
-"ee.vunzip.32 q0,q1"
-"ee.vunzip.32 q0,q1"
-"ee.vzip.32 q2,q3"
-"ee.cmul.s16 q4,q2,q1,2"
-"ee.cmul.s16 q4,q2,q1,3"
-"ee.vmul.s16 q0,q0,q6"
-"ee.vsubs.s16 q1,q0,q4"
-"ee.vadds.s16 q0,q0,q4"
-"ee.vzip.32 q0,q1"
-"ee.vzip.32 q0,q1"
-"ee.vst.128.ip q0,a8,16"
-"ee.vst.128.ip q1,a8,16"
-"addi a10,a10,-1"
-"bnez a10,fft_two"
-"mov a8,a2"
-"mov a9,a3"
-"srli a10,a4,3"
-"fft_one:"
-"ee.vld.128.ip q0,a8,16"
-"ee.vld.128.ip q1,a8,-16"
-"ee.vld.128.ip q2,a9,16"
-"ee.vunzip.32 q0,q1"
-"ee.cmul.s16 q4,q2,q1,2"
-"ee.cmul.s16 q4,q2,q1,3"
-"ee.vmul.s16 q0,q0,q6"
-"ee.vsubs.s16 q1,q0,q4"
-"ee.vadds.s16 q0,q0,q4"
-"ee.vzip.32 q0,q1"
-"ee.vst.128.ip q0,a8,16"
-"ee.vst.128.ip q1,a8,16"
-"addi a10,a10,-1"
-"bnez a10,fft_one"
-"retw.n"
-}
-
 // The (cos, sin) the stages need, times 32767: n / 2 of them, each at the
 // place its number has with its bits in the other order (the order the
 // stages read them in). Then the same for the last two stages of the vector
@@ -229,7 +140,7 @@ void makeTable(int n)
    }
 }
 
-// ---------------------------------------------------- 3. plain script
+// -------------------------------------------------------- plain script
 int limited(int v)
 {
    if (v > 32767)
@@ -358,24 +269,13 @@ int main()
    {
       for (int i = 0; i < 2 * N; i++)
       {
-         byHand[i] = signal[i];
-      }
-      fftPie(byHand, w, N);
-   }
-   uint32_t t3 = micros();
-   for (int r = 0; r < 20; r++)
-   {
-      for (int i = 0; i < 2 * N; i++)
-      {
          other[i] = signal[i];        // (the time of the copies alone, taken off each)
       }
    }
-   uint32_t copies = micros() - t3;
+   uint32_t copies = micros() - t2;
 
-   printfln("FFT of %d numbers: %d values differ between the vector functions and plain script, %d between assembly and plain script",
-            N, different(data, slow, 2 * N), different(byHand, slow, 2 * N));
-   printfln("plain script %d us, vector functions %d us, assembly %d us",
-            (t1 - t0 - copies) / 20, (t2 - t1 - copies) / 20, (t3 - t2 - copies) / 20);
+   printfln("FFT of %d numbers: %d values differ between the vector functions and plain script", N, different(data, slow, 2 * N));
+   printfln("plain script %d us, vector functions %d us", (t1 - t0 - copies) / 20, (t2 - t1 - copies) / 20);
 
    // the notes found: the strength for k turns, k up to half of N
    for (int k = 0; k < N / 2; k++)

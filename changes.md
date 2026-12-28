@@ -4,6 +4,10 @@ What changed, newest first. The [README](README.md) is the guide to writing scri
 
 ## Unreleased
 
+### The vector examples are written with vector functions only
+
+[PieVectors](examples/PieVectors) and [PieFFT](examples/PieFFT) no longer carry the same computations as assembly functions: each is a vector function next to a plain loop. On an ESP32-S3: sums, products and the largest of 1024 numbers in 5 to 6 µs against 36 to 111 µs; the Fourier transform of 256 numbers in 59 µs against about 1 ms. The assembly versions stay as tests (`test/qemu_s3/programs/pie_asm.sc`, `fft_pie.sc`), and the README's section on the vector instructions shows vector functions and shaders; assembly is in [docs/details.md](docs/details.md#vector-instructions-in-assembly).
+
 ### vffloat: numbers with a point in the vector instructions; a speed table
 
 - **`vffloat`**: 8 numbers with a point in a vector function, written like floats (`result = v * v * 0.5 - v * 0.25 + 2;`); the compiler does the scaling. 16 bits each, 256 for 1: -128 to 127.996 in steps of 1/256. A `vffloat` parameter is 8 numbers of an `s_int` array holding 256 times each value; an `ffloat` parameter or variable is the script's own, put in the 8 numbers when it meets them; whole numbers are converted; `vector ffloat name(...)` returns one. The reference: [docs/details.md](docs/details.md#numbers-with-a-point-vffloat).

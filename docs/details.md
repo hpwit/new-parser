@@ -2071,7 +2071,7 @@ The statements are for 8 numbers: there is no `if`, loop or division on a `vint1
 | `name(x, y, k)` | as it is declared, an array (or `&x[i]`) for each `vint16`: 8 numbers |
 | `vloop(count, name, x, y, k)` | `count` numbers, 8 at a time, the loop inside the vector code. It gives what a `vector int` returns: `int m = vloop(1024, largest, x);` |
 
-A loop of the script around 8-number calls gives the same numbers as a `vloop`, but pays a call for every 8: on an ESP32-S3, a sum of 1024 numbers takes 80 µs that way, 5 µs with `vloop` (100 µs as a plain loop).
+A loop of the script around 8-number calls gives the same numbers as a `vloop`, but pays a call for every 8: on an ESP32-S3, a sum of 1024 numbers takes about 50 µs that way, 5 µs with `vloop` (100 µs as a plain loop).
 
 ```c
 // the largest and the smallest of an array, and how far apart they are
@@ -2162,7 +2162,7 @@ vector void butterfly(vint16 lo, vint16 hi, int wr, int wi)
 }
 ```
 
-The loops over the stages and the groups are plain script, which runs `vloop(2 * half, butterfly, &d[at], &d[at + 2 * half], w[2 * g], w[2 * g + 1]);` for each group. In the last two stages the two halves are in the same 8 numbers: `swap(v, 4)` (then `swap(v, 2)`) puts each number in front of the other, and `sel()` with a `lanes()` mask keeps the sum in one half and the difference in the other. On an ESP32-S3: 59 µs, against about 1 ms in plain script and 18 µs for the same transform in one assembly function (the script starts 65 `vloop`s; the assembly keeps all its loops inside); the three give the same 512 values.
+The loops over the stages and the groups are plain script, which runs `vloop(2 * half, butterfly, &d[at], &d[at + 2 * half], w[2 * g], w[2 * g + 1]);` for each group. In the last two stages the two halves are in the same 8 numbers: `swap(v, 4)` (then `swap(v, 2)`) puts each number in front of the other, and `sel()` with a `lanes()` mask keeps the sum in one half and the difference in the other. On an ESP32-S3: 59 µs, against about 1 ms in plain script, for the same 512 values. (The same transform as one assembly function, all its loops inside, takes 18 µs: the script starts 65 `vloop`s here. It is `test/qemu_s3/programs/fft_pie.sc`.)
 
 ### What the compiler writes
 
@@ -2205,7 +2205,7 @@ __ASM__ void vadds16(s_int *d, s_int *a, s_int *b, int n)
 - Arithmetic, for `.s8`, `.s16` and `.s32` lanes: `ee.vadds`, `ee.vsubs` (saturating: they clamp where `+` in a script wraps), `ee.vmin`, `ee.vmax`, `ee.vcmp.eq`/`.lt`/`.gt` (all ones where true). `ee.vmul.s8`/`.s16`/`.u8`/`.u16` multiply and shift right by SAR (`ssai 8` first).
 - Bits and lanes: `ee.andq`, `ee.orq`, `ee.xorq`, `ee.notq`, `ee.zero.q`, `ee.movi.32.a`/`ee.movi.32.q` (one 32-bit lane to or from an `a` register), `ee.vsl.32`/`ee.vsr.32`, `ee.src.q`, `ee.vzip`/`ee.vunzip` (`.8`, `.16`, `.32`).
 - Addresses for the 128-bit loads and stores must be multiples of 16. A script's global arrays of 16 bytes or more start on one (so does every 8th `s_int` of such an array, every 16th byte); for any other address, round it up in assembly first (`addi a2,a2,15`, `movi a3,-16`, `and a2,a2,a3`).
-- The stack is not always on a multiple of 16 either: to store a register there, ask `entry` for 16 bytes more than needed and round the address up (`addi a5,a1,15`, `movi a6,-16`, `and a5,a5,a6`, then `ee.vst.128.ip q0,a5,0`). A store at `a1` itself can land 8 bytes under it, on what the caller keeps there. [PieVectors](../examples/PieVectors)'s `largest()` does it.
+- The stack is not always on a multiple of 16 either: to store a register there, ask `entry` for 16 bytes more than needed and round the address up (`addi a5,a1,15`, `movi a6,-16`, `and a5,a5,a6`, then `ee.vst.128.ip q0,a5,0`). A store at `a1` itself can land 8 bytes under it, on what the caller keeps there. `largest()` of `test/qemu_s3/programs/pie_asm.sc` does it.
 - **The Fourier transform's instructions**, 13 of them, some of 4 bytes (those that compute and load or store at once):
 
   | | |
@@ -2219,7 +2219,7 @@ __ASM__ void vadds16(s_int *d, s_int *a, s_int *b, int n)
   | `ee.fft.vst.r32.decp qv,as,sar` | a store with its 32-bit numbers in the other order, the address moving back |
   | `ee.bitrev qa,as` | the bits of an index in the other order, for the transform's last pass |
 
-  Their operands were checked against GNU as like the others'. `ee.cmul.s16` is the one Espressif's own transform uses (esp-dsp's `dsps_fft2r_sc16_aes3`), and the one [PieFFT](../examples/PieFFT) is written with: it gives the same 512 values as the same transform in plain script, in 18 µs for 256 numbers on an ESP32-S3 (plain script: about 1 ms), and the same values as a C version of its arithmetic on QEMU's ESP32-S3 (`test/qemu_s3/programs/fft_pie`). The others were not run here: what is written above about them is what Espressif's QEMU does.
+  Their operands were checked against GNU as like the others'. `ee.cmul.s16` is the one Espressif's own transform uses (esp-dsp's `dsps_fft2r_sc16_aes3`), and the one the assembly transform of `test/qemu_s3/programs/fft_pie.sc` is written with ([PieFFT](../examples/PieFFT) has the same transform as vector functions): on a board it gives the same 512 values as the same transform in plain script, in 18 µs for 256 numbers on an ESP32-S3 (plain script: about 1 ms), and the same values as a C version of its arithmetic on QEMU's ESP32-S3 (`test/qemu_s3/programs/fft_pie`). The others were not run here: what is written above about them is what Espressif's QEMU does.
 - Compiling a script with `ee.` instructions for another chip is an error: `ee.vadds.s16 needs an ESP32-S3 (PIE instructions)`.
 
 ---
@@ -2840,8 +2840,8 @@ The compiler adds about 165KB of flash and 8.6KB of RAM to a sketch; the loader 
 | `AssemblyGPIO` | A pin switched from assembly, the BOOT button read, `rgb565(r, g, b)`. |
 | `PieSpeed` | How much faster the ESP32-S3's vector instructions are: seven computations on 1024 numbers, each as a plain loop and as a [vector function](#vector-functions-arrays-8-numbers-at-a-time), timed in a table: 4 to 41 times faster, the same results. ESP32-S3 only. |
 | `PieFfloat` | [`vffloat`](#numbers-with-a-point-vffloat): numbers with a point, 8 at a time, against plain loops on `ffloat` arrays: 6 to 9 µs against 31 to 112 µs. ESP32-S3 only. |
-| `PieVectors` | A saturated sum, a product and the largest of an array of 1024 numbers with the ESP32-S3's PIE instructions, each as a [vector function](#vector-functions-arrays-8-numbers-at-a-time), as an `__ASM__` function and in plain script, compared and timed: 5 µs, 4 to 5 µs, 30 to 110 µs. ESP32-S3 only. |
-| `PieFFT` | A Fourier transform of 256 numbers of 16 bits in PIE instructions, with [vector functions](#vector-functions-arrays-8-numbers-at-a-time), in assembly (`ee.cmul.s16`) and in plain script: 59 µs, 18 µs, about 1 ms, the same values. ESP32-S3 only. |
+| `PieVectors` | A saturated sum, a product and the largest of an array of 1024 numbers with the ESP32-S3's PIE instructions, each as a [vector function](#vector-functions-arrays-8-numbers-at-a-time) and in plain script, compared and timed: 5 to 6 µs against 36 to 111 µs. ESP32-S3 only. |
+| `PieFFT` | A Fourier transform of 256 numbers of 16 bits in PIE instructions, with [vector functions](#vector-functions-arrays-8-numbers-at-a-time) and in plain script: 59 µs against about 1 ms, the same values. ESP32-S3 only. |
 | `ShaderArt` | A [shader](#shaders-a-function-for-every-pixel) that needs no screen: its picture printed as characters, and compared with plain script. ESP32-S3 only. |
 | `SwitchCase` | `switch`/`case`/`default`: a state machine, shared cases, fall-through. |
 | `StringFunctions` | `char *` in and out of functions, `%s`. |
