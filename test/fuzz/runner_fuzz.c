@@ -3,6 +3,7 @@
 // the host functions the generated programs may call, runs main(), and
 // prints everything the program emitted, one "EMIT <value>" line each,
 // then "DONE". A crash or a hang shows up as a missing DONE.
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -30,6 +31,29 @@ static int host_ext2(int a, int b)
     return a - 2 * b;
 }
 
+// The built-in printfln(), whose values all come as 32-bit words (a float as
+// its bits): one EMIT line a value, a %f in thousandths.
+static void host_printfln(const char *format, ...)
+{
+    va_list words;
+    va_start(words, format);
+    for (const char *p = format; *p; p++)
+    {
+        if (*p != '%')
+            continue;
+        uint32_t word = va_arg(words, uint32_t);
+        if (*++p == 'f')
+        {
+            float f;
+            memcpy(&f, &word, 4);
+            printf("EMIT %d\n", (int)(f * 1000 + (f < 0 ? -0.5f : 0.5f)));
+        }
+        else
+            printf("EMIT %d\n", (int)word);
+    }
+    va_end(words);
+}
+
 int main()
 {
     for (int i = 0; i < NUM_RELOC_SLOTS; i++)
@@ -51,6 +75,8 @@ int main()
             c = (uint32_t)(uintptr_t)host_ext1;
         else if (!strcmp(ext_name[i], "ext2"))
             c = (uint32_t)(uintptr_t)host_ext2;
+        else if (!strncmp(ext_name[i], "printfln", 8))
+            c = (uint32_t)(uintptr_t)host_printfln;
         else
         {
             printf("UNSUPPORTED external function %s\n", ext_name[i]);

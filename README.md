@@ -811,7 +811,7 @@ Most of C works as you expect. These are the differences that bite:
 
 | | |
 |---|---|
-| `^` is the power | `x^2` is x squared, `x^3` its cube. There is no xor. The power is a whole number written in the script: with a variable (`x ^ y`) nothing is computed, see [Known limits](#known-limits). It has the priority of `*` and is read from the left: `2 * x^2` is `(2 * x)^2`. Write `2 * (x^2)` |
+| `^` is the power | `x^2` is x squared, `x^3` its cube. There is no xor. The power is a whole number, written or computed (`x ^ n`; between ints a negative one gives 0). It has the priority of `*` and is read from the left: `2 * x^2` is `(2 * x)^2`. Write `2 * (x^2)` |
 | `++`, `--`, `+=`, `-=`... stand alone | `count++;` and `total += 3;` are lines of their own. `j = i++;` and `a = b = c;` are not possible |
 | a conversion needs parentheses | `(int)(x)`, `(float)(a + b)`; not `(int)x` |
 | `/` between whole numbers | gives a number with a point when the result goes into a `float`: `float f = 7 / 2;` is 3.5. `int q = 7 / 2;` is 3 |
@@ -1381,8 +1381,7 @@ Every call with all its parameters is in the [API reference of docs/details.md](
 
 ## Known limits
 
-- **The power of `^` is a number written in the script.** `x^3` works; `x ^ y` with a variable does not: nothing is computed and the result is `x`, without a message.
-- **To print an `ffloat`, put it in a `float` variable first**: `float f = x; printfln("%f", f);`. Converted in the call itself, `printfln("%f", (float)(x))`, it prints 0.
+- **The power of `^` is a whole number.** `x ^ 3` and `x ^ n` work; `x ^ 0.5` does not compile (the message says so): put the power in an `int`.
 - A function cannot return a structure (give it a pointer to fill), and there are no arrays of pointers to structures.
 - `import` does not work: link a function of the sketch instead.
 - There is no built-in `hsv()` nor led driver: link your library's, as in [Leds: CRGB](#leds-crgb).

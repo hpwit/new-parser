@@ -62,6 +62,7 @@ expressionTooDeep,
 tooManyStructs,
 crgbCompare,
 taskFunction,
+powerNotWhole,
 };
 struct error_message_struct
 {

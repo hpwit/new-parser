@@ -1150,7 +1150,7 @@ What you need to know:
 - the type you assign to decides how the expression is computed: `ffloat r = 7 / 2;` is 3.5, `int k = m * 2;` converts `m` to an int first;
 - dividing by zero gives the largest value with the result's sign; it doesn't crash;
 - results outside ±32768 wrap around like an int. Watch squares and powers: [BouncingBallsFfloat](../examples/BouncingBallsFfloat) computes `(distance / r²)²` instead of `distance² / r⁴`;
-- `printfln("%f", x)` reads a `float`: put the value in a `float` variable first, `float f = x; printfln("%f", f);`. (A conversion written in the call itself, `printfln("%f", (float)(x))`, printed 0 on Espressif's QEMU ESP32 on 2026-12-28: not corrected.)
+- `printfln("%f", x)` prints it: in the `...` of a printf-like function an `ffloat` goes as the `float` it stands for. For `%d`, write `(int)(x)`.
 
 > [!TIP]
 > The esp32 has a hardware FPU, so `float` is already fast. `ffloat` wins where there are many conversions, divisions and integer mixing: the Mandelbrot runs 31% faster in `ffloat` (see [Performance](#performance)).
@@ -1625,7 +1625,7 @@ It is `""` after a load that worked. The bound functions and variables are not s
   }
   ```
   A string is read character by character with `s[i]`.
-- `^` for power (`x^2` is x squared, not a xor). The power is a whole number written in the script (with a variable nothing is computed: the result is x). It has the priority of `*`, read from the left: `2 * x^3` is `(2 * x)^3`, so write `2 * (x^3)`
+- `^` for power (`x^2` is x squared, not a xor). The power is a whole number, written in the script or computed by it (`x ^ n`: a routine added to the script, by squarings; a negative power is `1 / x^-n`, so 0 between ints, except for 1 and -1); a power with a fraction does not compile. It has the priority of `*`, read from the left: `2 * x^3` is `(2 * x)^3`, so write `2 * (x^3)`
 - `>>` and `<<` (`>>` keeps the sign of an `int`, as in C)
 - bitwise `&`, `|` (the words `and` and `or` too) and `~`. `&` and `|` bind like `*`, not as in C: `a + b & 4` is `a + (b & 4)`, and `<<` and `>>` like `+`: `1 << a + 1` is `(1 << a) + 1`. Put parentheses around them when mixing
 - `&&`, `||`, 0 or 1 whatever their operands. They have the same priority, read from left to right: put parentheses when mixing them

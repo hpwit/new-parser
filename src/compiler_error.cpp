@@ -61,7 +61,8 @@ const char *error_messages[]=
     "Expression too deep for the registers: put part of it in a variable first",
     "Too many structures: 256 at most, the host's included",
     "Two CRGB can't be compared yet: compare their members (a.red == b.red && a.green == b.green && a.blue == b.blue)",
-    "A task or a callback is a function of the script: void f(int), defined before the call"
+    "A task or a callback is a function of the script: void f(int), defined before the call",
+    "The power of ^ must be a whole number: put it in an int first (x ^ (int)(y))"
 
 };
 char error_detail[240] = "";

@@ -582,7 +582,7 @@ bool Parser::Match(tokenType tt, int index)
     return _tks->Match(tt, index);
 }
 
-extern bool addfloatdivision, addffloatdivision; // visitnode.cpp
+extern bool addfloatdivision, addffloatdivision, addintpower, addfloatpower, addffloatpower; // visitnode.cpp
 void (*parserPhaseHook)(const char *phase) = NULL;
 // the script being read, for the compile progress
 static Script *progressScript = NULL;
@@ -612,6 +612,7 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     // appendFfloatDivision(), which put these back when they get there)
     addfloatdivision = false;
     addffloatdivision = false;
+    addintpower = addfloatpower = addffloatpower = false;
 
     // `_handle_` -- the address of the executable running the script,
     // filled in by asm_execute.cpp's fillHandleWord() on every entry --
@@ -701,6 +702,7 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     optimizeSpeed(&content);
     removeBlankLines(&content);
     appendFfloatDivision(&content); // hand-written: after the optimizer
+    appendPowers(&content);
     compileProgressRange(PROGRESS_OPTIMIZE2, PROGRESS_OPTIMIZE3, "optimizing");
     PARSER_LOG("preserve across calls")
     preserveAcrossCalls(&content);

@@ -221,6 +221,8 @@ void _visittypeNode(NodeToken *nd) {}
 //     trunc.s/float.s with their scale.
 // ---------------------------------------------------------------------
 bool addffloatdivision = false;
+// The powers x ^ n with n computed by the script: the routines below.
+bool addintpower = false, addfloatpower = false, addffloatpower = false;
 
 // a2 / a3 as Q16.16, truncated toward zero; division by zero gives the
 // largest value of the result's sign. The integer part comes from quou;
@@ -260,6 +262,75 @@ static const char *_ffdiv[] = {
     "___ffdiv_ret:",
     "retw.n"};
 static const int _ffdiv_size = sizeof(_ffdiv) / sizeof(_ffdiv[0]);
+
+// a2 ^ a3 by squarings, for ints (wrapping around as their
+// multiplications do). A negative power is 1 / x ^ -n between ints: 0,
+// except for 1 and -1.
+static const char *_intpow[] = {
+    "@___pow(num|num):", "entry a1,32",
+    "mov a4,a2", "movi a2,1",
+    "bgez a3,___pow_loop",
+    "neg a3,a3", "abs a5,a4", "addi a5,a5,-1", "beqz a5,___pow_loop",
+    "movi a2,0", "j ___pow_ret",
+    "___pow_loop:",
+    "beqz a3,___pow_ret",
+    "extui a5,a3,0,1", "beqz a5,___pow_square",
+    "mull a2,a2,a4",
+    "___pow_square:",
+    "mull a4,a4,a4", "srli a3,a3,1", "j ___pow_loop",
+    "___pow_ret:",
+    "retw.n", NULL};
+
+// The same for a float: its bits in a2, the result's in a2.
+static const char *_floatpow[] = {
+    "@___powf(num|num):", "entry a1,32",
+    "wfr f4,a2", "movi a5,1", "float.s f3,a5,0", "abs a4,a3",
+    "___powf_loop:",
+    "beqz a4,___powf_done",
+    "extui a5,a4,0,1", "beqz a5,___powf_square",
+    "mul.s f3,f3,f4",
+    "___powf_square:",
+    "mul.s f4,f4,f4", "srli a4,a4,1", "j ___powf_loop",
+    "___powf_done:",
+    "bgez a3,___powf_ret",
+    "movi a5,1", "float.s f1,a5,0", "mov.s f2,f3", "call8 @___div(d|d)", "mov.s f3,f0",
+    "___powf_ret:",
+    "rfr a2,f3", "retw.n", NULL};
+
+// The same for an ffloat.
+static const char *_ffpow[] = {
+    "@___ffpow(num|num):", "entry a1,32",
+    "mov a4,a2", "movi a2,1", "slli a2,a2,16", "abs a5,a3",
+    "___ffpow_loop:",
+    "beqz a5,___ffpow_done",
+    "extui a6,a5,0,1", "beqz a6,___ffpow_square",
+    "mulsh a7,a2,a4", "mull a2,a2,a4", "ssai 16", "src a2,a7,a2",
+    "___ffpow_square:",
+    "mulsh a7,a4,a4", "mull a4,a4,a4", "ssai 16", "src a4,a7,a4",
+    "srli a5,a5,1", "j ___ffpow_loop",
+    "___ffpow_done:",
+    "bgez a3,___ffpow_ret",
+    "movi a10,1", "slli a10,a10,16", "mov a11,a2", "call8 @___ffdiv(num|num)", "mov a2,a10",
+    "___ffpow_ret:",
+    "retw.n", NULL};
+
+static void appendRoutine(Text *text, bool *wanted, const char *const *lines)
+{
+    if (!*wanted)
+        return;
+    text->end();
+    for (; *lines != NULL; lines++)
+        text->addAfter(*lines);
+    *wanted = false;
+}
+
+// The powers' routines, as appendFfloatDivision().
+void appendPowers(Text *text)
+{
+    appendRoutine(text, &addintpower, _intpow);
+    appendRoutine(text, &addfloatpower, _floatpow);
+    appendRoutine(text, &addffloatpower, _ffpow);
+}
 
 // Appends ___ffdiv to `text` if the script divides ffloats. Called by
 // Parser::parse() once the optimizer has run: the routine is hand-written,
@@ -448,8 +519,8 @@ static bool containsValueOfType(NodeToken *nd, varTypeEnum t)
     }
     // Unsigned: not a value's indexes nor a call's arguments (`w[k] >> 2` is
     // not unsigned because k is); a cast has the type written, and a shift
-    // its left operand's. (For the fixed point, a cast or an index keeps
-    // the computation in ffloat, as it always has.)
+    // its left operand's. (For the fixed point, an index keeps the
+    // computation in ffloat, as it always has.)
     if (t == __uint32_t__)
     {
         if (isValueNode(nd))
@@ -457,6 +528,12 @@ static bool containsValueOfType(NodeToken *nd, varTypeEnum t)
         if (nd->_nodetype == changeTypeNode && strlen(nd->getText()) > 0 && nd->type == TokenKeywordVarType)
             return nd->getVarType() == t;
     }
+    // An ffloat under a cast is one no longer: `printfln("%f", (float)(x))`
+    // and `printfln("%d", (int)(x))` turned the value cast back into an
+    // ffloat, and printed its bits.
+    if (t == __ffloat__ && nd->_nodetype == changeTypeNode && strlen(nd->getText()) > 0 &&
+        nd->type == TokenKeywordVarType)
+        return nd->getVarType() == t;
     bool shift = t == __uint32_t__ && nd->_nodetype == binOpNode && (nd->type == TokenShiftLeft || nd->type == TokenShiftRight);
     for (int i = 0; i < (shift ? 1 : nd->children_size()); i++)
         if (containsValueOfType(nd->getChildPtr(i), t))
@@ -799,6 +876,7 @@ static bool isIntegerExpr(NodeToken *nd)
     case TokenStar:
     case TokenSlash:
     case TokenModulo:
+    case TokenPower:
     case TokenKeywordAnd:
     case TokenKeywordOr:
     case TokenShiftLeft:
@@ -841,16 +919,54 @@ static void highestRegisterLocal(NodeToken *nd, int *top)
 // error carries a token of its own, with the line but not its text.
 static Token lineToken;
 
-static void registersTooFew()
+static void statementError(int error)
 {
     if (Error.error != 0)
         return;
-    Error.error = expressionTooDeep;
+    Error.error = error;
     lineToken = Token();
     lineToken.line = statementLine;
     lineToken.lineref = NULL;
     lineToken.pos = 0;
     Error.token = statementLine != 0 ? &lineToken : NULL;
+}
+
+static void registersTooFew()
+{
+    statementError(expressionTooDeep);
+}
+
+// The right side of `x ^ n` when it is a number written in the script: its
+// value in n (`x ^ 2.0` is x ^ 2).
+static bool writtenPower(NodeToken *nd, int &n)
+{
+    if (nd->_nodetype == changeTypeNode && strlen(nd->getText()) == 0 && nd->children_size() == 1)
+        return writtenPower(nd->getChildPtr(0), n);
+    if (nd->_nodetype != numberNode || nd->children_size() > 0)
+        return false;
+    double v = strtod(nd->getText(), NULL);
+    n = (int)v;
+    return v == (double)n;
+}
+
+// Whether that side, computed by the script, is a whole number.
+static bool isWholePower(NodeToken *nd)
+{
+    int n;
+    if (isTruth(nd) || writtenPower(nd, n))
+        return true;
+    bool cast = nd->_nodetype == changeTypeNode && strlen(nd->getText()) > 0 && nd->type == TokenKeywordVarType;
+    if (cast || isValueNode(nd))
+    {
+        varType *vt = nd->getVarTypeObj();
+        return vt == NULL || (vt->_varType != __float__ && vt->_varType != __ffloat__);
+    }
+    if (nd->_nodetype == numberNode)
+        return false;
+    for (int i = 0; i < nd->children_size(); i++)
+        if (!isWholePower(nd->getChildPtr(i)))
+            return false;
+    return true;
 }
 
 void _visitbinOpNode(NodeToken *nd)
@@ -912,9 +1028,14 @@ void _visitbinOpNode(NodeToken *nd)
     //  register_numl.displaystack();
     register_numl.duplicate();
     // register_numr.duplicate();
-    if (nd->type != TokenPower)
+    int written;
+    bool computedPower = nd->type == TokenPower && !writtenPower(nd->getChildPtr(1), written);
+    if (computedPower && !isWholePower(nd->getChildPtr(1)))
+        statementError(powerNotWhole);
+    if (nd->type != TokenPower || computedPower)
     {
         // if (nd->getChildPtr(2)->visitNode != NULL)
+        intRightOperand = intRightOperand || computedPower;
         if (intRightOperand)
             globalType.push(__int__);
         nd->getChildPtr(1)->visitNode();
@@ -1167,8 +1288,8 @@ void _visitoperatorNode(NodeToken *nd)
     bool addSub = (nd->type == TokenAddition || nd->type == TokenSubstraction) && nd->children_size() >= 2;
     bool ptrLeft = addSub && pointerArithStep(nd->getChildPtr(0)) > 0;
     bool ptrRight = addSub && pointerArithStep(nd->getChildPtr(1)) > 0;
-    // (a power's right operand is a number read at compile time, never in a
-    // register: there is nothing to convert. Its conversion was written all
+    // (a power's right operand is a number read at compile time, or an int
+    // whatever x is: there is nothing to convert. Its conversion was written all
     // the same, on the register of x itself, and the power's code then
     // blanked "the line before": that one when x was a float already, but
     // the conversion of x when x was a whole number in a float expression,
@@ -1594,10 +1715,29 @@ void _visitoperatorNode(NodeToken *nd)
         // multiplications got an x that had lost its value (3^3 gave 81,
         // 2^10 gave 41472, the same in ffloat).
         int __num = 0;
-        if (nd->getChildPtr(1)->_nodetype == numberNode)
+        if (!writtenPower(nd->getChildPtr(1), __num))
         {
-
-            sscanf(nd->getChildPtr(1)->getText(), "%d", &__num);
+            // n is in the right operand's register, an int: a routine
+            // (appendPowers()) computes it. x used to be left as it was.
+            const int x = register_numl.get(), n = register_numr.get();
+            bool fixed = globalType.get() == __ffloat__;
+            // (n may be in a10, and x in a9 when n is not)
+            if (x != 9)
+                bufferText->addAfter(string_format(mov, 9, n));
+            bufferText->addAfter(string_format(ff ? "rfr a%d,f%d" : "mov a%d,a%d", 10, x));
+            bufferText->addAfter(string_format(mov, 11, x != 9 ? 9 : n));
+            bufferText->addAfter(fixed ? "call8 @___ffpow(num|num)" : ff ? "call8 @___powf(num|num)"
+                                                                         : "call8 @___pow(num|num)");
+            bufferText->addAfter(string_format(ff ? "wfr f%d,a%d" : "mov a%d,a%d", x, 10));
+            if (fixed)
+                addffloatpower = addffloatdivision = true;
+            else if (ff)
+                addfloatpower = addfloatdivision = true;
+            else
+                addintpower = true;
+        }
+        else
+        {
             const int x = register_numl.get();
             int under = x - 1;
             if (globalType.get() == __ffloat__)
@@ -2479,6 +2619,12 @@ void _visitprogramNode(NodeToken *nd)
     }
     if (addffloatdivision)
         header.addAfter(" .global @___ffdiv(num|num)"); // its code: appendFfloatDivision()
+    if (addintpower) // (their code: appendPowers())
+        header.addAfter(" .global @___pow(num|num)");
+    if (addfloatpower)
+        header.addAfter(" .global @___powf(num|num)");
+    if (addffloatpower)
+        header.addAfter(" .global @___ffpow(num|num)");
     if (addfloatdivision)
     {
         header.addAfter(" .global @___div(d|d)");
@@ -4078,6 +4224,14 @@ int stek = ((nd->parent->stack_pos) / 8 + 1) * 8 + _FRAME_RESERVED;
                         bufferText->addAfter(string_format(asmInstr, reg_num, 1, start));
                     }
                     // reg_num++;
+                }
+                else if (nd->getChildPtr(i)->isPointer)
+                {
+                    // An address is a whole word, whatever it points to: read
+                    // with the load of its type, an `s_int *` or a `uint8_t *`
+                    // after the sixth argument lost its upper bytes.
+                    bufferText->addAfter(string_format(l32i, 15, 1, stek + (i - 6) * 4));
+                    bufferText->addAfter(string_format(s32i, 15, 1, start));
                 }
                 else
                 {
@@ -5904,6 +6058,12 @@ static int largestNestedCall(NodeToken *nd)
     if (nd == NULL)
         return 0;
     int best = 0;
+    // a power computed by the script is a call to a routine, which writes
+    // any of the argument registers
+    int written;
+    if (nd->_nodetype == binOpNode && nd->type == TokenPower && nd->children_size() == 2 &&
+        !writtenPower(nd->getChildPtr(1), written))
+        best = 6;
     if ((nd->_nodetype == callFunctionNode || nd->_nodetype == extCallFunctionNode) && nd->children_size() > 2)
         best = nd->getChildPtr(2)->children_size();
     for (int i = 0; i < nd->children_size(); i++)
@@ -5941,6 +6101,23 @@ static bool nestedCallOverwrites(NodeToken *args)
         if (j + 1 < args->children_size() && largestNestedCall(args->getChildPtr(j)) > j + 1)
             return true;
     return false;
+}
+
+// An ffloat among the values of a printf-like function's `...`: passed as
+// the float it stands for (its bits, as a float there), which %f prints.
+static bool isFfloatVararg(NodeToken *func, NodeToken *args, int i)
+{
+    NodeToken *params = func->getChildPtr(1), *arg = args->getChildPtr(i);
+    if (i < params->children_size())
+    {
+        varType *p = params->getChildPtr(i)->getVarTypeObj();
+        if (p == NULL || p->_varType != __Args__)
+            return false;
+    }
+    if (arg->isPointer || isTruth(arg)) // (`x > 1.0` is 0 or 1)
+        return false;
+    varType *a = arg->getVarTypeObj();
+    return (a != NULL && a->_varType == __ffloat__) || isFfloatExpression(arg);
 }
 
 void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
@@ -5982,8 +6159,7 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
     // 8; `ix(895 + g1, 1)` deep inside an index passed g1 for the 1.
     //
     // So, for the first four arguments (the rest go through the stack as
-    // before), unless one is a CRGB, or a vararg (printfln's Args) that is
-    // a float or a CRGB:
+    // before), unless one is a CRGB:
     //  - a trivial argument (number, plain variable) that has a
     //    non-trivial one to its left is deferred: once everything else
     //    is in place, it is loaded directly into its own register, which
@@ -6019,14 +6195,17 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
         else if (ptObj->_varType == __Args__)
         {
             // Varargs (printfln) are plain 32-bit values in their
-            // registers, except floats and CRGBs, which take other paths
-            // below. Without the ordering, `printfln("%d %d", f(1), x)`
+            // registers, a float as its bits, except CRGBs, which take
+            // another path below. Without the ordering, `printfln("%d %d", f(1), x)`
             // loaded x into a12 before calling f, whose own a4 is our a12
             // (a loop counter in f printed 3 for x).
             for (int j = k; j < nargs; j++)
             {
                 varType *a = nd->getChildPtr(2)->getChildPtr(j)->getVarTypeObj();
-                if (a == NULL || a->_varType == __float__ || a->_varType == __CRGB__ || a->_varType == __CRGBW__)
+                // (a float used to end the ordering too: in
+                // `printfln("%f %d %f", x / y, k, r)` with ffloats x and y, the
+                // division's routine wrote over r, already in its register)
+                if (a == NULL || a->_varType == __CRGB__ || a->_varType == __CRGBW__)
                     orderedArgs = false;
             }
         }
@@ -6034,7 +6213,8 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
     bool trivialArg[6];
     int nonTrivial = 0;
     for (int k = 0; k < 6; k++)
-        trivialArg[k] = k < nargs && k < 4 && isTrivialArgument(nd->getChildPtr(2)->getChildPtr(k));
+        trivialArg[k] = k < nargs && k < 4 && isTrivialArgument(nd->getChildPtr(2)->getChildPtr(k)) &&
+                        !isFfloatVararg(func, nd->getChildPtr(2), k);
     for (int k = 0; k < nargs && k < 4; k++)
         if (!trivialArg[k])
             nonTrivial++;
@@ -6203,7 +6383,14 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
                 nd->getChildPtr(2)->getChildPtr(i)->visitNode();
                 register_numl.pop();
             }
-            if (nd->getChildPtr(2)->getChildPtr(i)->getVarTypeObj() != NULL and convert)
+            if (isFfloatVararg(func, nd->getChildPtr(2), i) &&
+                nd->getChildPtr(2)->getChildPtr(i)->getVarTypeObj() != NULL &&
+                nd->getChildPtr(2)->getChildPtr(i)->getVarTypeObj()->_varType == __ffloat__)
+            {
+                translateType(__float__, __ffloat__, register_numl.get());
+                bufferText->addAfter(string_format("rfr a%d,f%d", register_numl.get(), register_numl.get()));
+            }
+            else if (nd->getChildPtr(2)->getChildPtr(i)->getVarTypeObj() != NULL and convert)
                 translateType(globalType.get(), nd->getChildPtr(2)->getChildPtr(i)->getVarTypeObj()->_varType, register_numl.get());
             varTypeEnum _vartype;
             NodeToken *l;

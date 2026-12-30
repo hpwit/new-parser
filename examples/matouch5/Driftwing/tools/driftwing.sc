@@ -636,7 +636,7 @@ void makeDither()
    {
       int x = i & 3;
       int y = i >> 2;
-      int e = x ^ y;
+      int e = (x | y) - (x & y); // x xor y (^ is the power)
       int v = ((e & 1) << 3) | ((y & 1) << 2) | (e & 2) | ((y >> 1) & 1);
       dith[i] = v * 16 + 8;
    }
