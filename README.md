@@ -43,6 +43,7 @@ This page teaches how to use it, step by step. How the compiler works inside, ho
 - [Tasks started by the script](#tasks-started-by-the-script)
 - [Several scripts, managed by name](#several-scripts-managed-by-name)
 - [Keeping a compiled script](#keeping-a-compiled-script)
+- [Macros, #if and sizeof](#macros-if-and-sizeof)
 - [Finding a write outside an array](#finding-a-write-outside-an-array)
 - [The ESP32-S3's vector instructions](#the-esp32-s3s-vector-instructions)
 - [The network, applications with buttons, shaders](#the-network-applications-with-buttons-shaders)
@@ -793,7 +794,7 @@ What to take from it:
 
 | In the script | |
 |---|---|
-| `#define SIZE 5`, `const int LIMIT = 12;`, `enum Mood { ... };` | three ways to name a number |
+| `#define SIZE 5`, `const int LIMIT = 12;`, `enum Mood { ... };` | three ways to name a number (`#define` does [more](#macros-if-and-sizeof)) |
 | `int squares[SIZE];` | an array. `float prices[] = {1.5, 2.25, 4.0};` takes its size from its values |
 | `char *names[] = {"red", "green", "blue"};` | texts are `char *`, here an array of three |
 | `struct Counter { ... void next() { ... } };` | a structure groups values, and can have functions of its own that use them |
@@ -1049,6 +1050,87 @@ if (!exec.isExeExists())
 ```
 
 The links are found again by their names when it is loaded: link the same names first. Examples: [SaveScriptBinary](examples/SaveScriptBinary), [LoadScriptBinary](examples/LoadScriptBinary).
+
+## Macros, #if and sizeof
+
+They work as in C. A macro is a text that takes the place of its call before the script is compiled: it costs nothing when the script runs.
+
+**Small calculations**, one macro using others:
+
+```c
+#define MIN(a, b)        ((a) < (b) ? (a) : (b))
+#define MAX(a, b)        ((a) > (b) ? (a) : (b))
+#define CLAMP(x, lo, hi) MIN(MAX(x, lo), hi)
+```
+
+**Shortcuts and loops of your own.** `sizeof` is a size in bytes, so `COUNT(a)` is the number of elements of an array:
+
+```c
+#define W 32
+#define H 24
+#define PIXEL(x, y)      screen[(y) * W + (x)]
+#define REPEAT(i, n)     for (int i = 0; i < (n); i++)
+#define EACH_PIXEL(x, y) REPEAT(y, H) REPEAT(x, W)
+#define COUNT(a)         (sizeof(a) / sizeof(a[0]))
+
+uint16_t screen[W * H];
+int values[] = {4, 8, 15, 16, 23, 42};
+
+void main()
+{
+   EACH_PIXEL(i, j)
+      PIXEL(i, j) = i + j;
+   int sum = 0;
+   REPEAT(k, COUNT(values))
+      sum += values[k];
+}
+```
+
+**On several lines**, with a `\` at the end of each but the last:
+
+```c
+#define SWAP(type, a, b) \
+   {                     \
+      type kept = a;     \
+      a = b;             \
+      b = kept;          \
+   }
+```
+
+**Texts, any number of arguments, new names**: `#v` is the argument as a text, `...` takes all that remain, `##` makes one word of two:
+
+```c
+#define LOG(...) printfln(__VA_ARGS__)
+#define SHOW(v)  printfln("%s = %d", #v, v)     // SHOW(a + 1); prints: a + 1 = 13
+
+#define COUNTER(name)                  \
+   int name##_count = 0;               \
+   void name##_add(int n)              \
+   {                                   \
+      name##_count = name##_count + n; \
+   }
+COUNTER(coins)                                  // makes coins_count and coins_add()
+```
+
+**Parts of a script left out**, here the checks of a script that is finished:
+
+```c
+#define DEBUG 1
+
+#if DEBUG
+#define CHECK(test) if (!(test)) printfln("wrong: %s", #test)
+#else
+#define CHECK(test)
+#endif
+```
+
+Three things to watch:
+
+- **Put parentheses** around each parameter and around the whole: with `#define DOUBLE(x) x * 2`, `DOUBLE(a + 1)` is `a + 1 * 2`.
+- **An argument used twice is computed twice**: `MAX(f(1), 2)` can call `f` two times.
+- `^` is the power in a macro too.
+
+They work in shaders and vector functions as well. A mistake is shown where the macro is called. The rules in full: [the # lines](docs/details.md#define-if-and-the-other--lines), [sizeof](docs/details.md#sizeof).
 
 ## Finding a write outside an array
 

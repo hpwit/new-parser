@@ -14,6 +14,7 @@ More of the C one already has compiles as it is.
 - **A `#define` given again** replaces the first, as in C (the first stayed). An unknown `#` line is an error that says so.
 - **Two faults on wrong scripts**: a text (`"...`) or a `#define` that the end of the script cuts made the compiler read past the script; an unknown name in an array's index inside a call could show its error from memory already freed.
 - The reference: [docs/details.md](docs/details.md#define-if-and-the-other--lines). All of it is in `src/preprocessor.cpp`, called by the tokenizer as it reads: no second copy of the script in memory. The 219 example and test scripts that compile here give the same code, byte for byte.
+- On an ESP32-S3 board, through XtOs32: the macros of the README and a shader that uses some run; GT 32 (63 KB of code) compiles to the same code in the same time (20.4 s, 21.8 s before).
 - Tests: `preprocessor` and `sizeof_values` in `test/fuzz/regressions`, the same text compiled as C, on both processors; the errors and their places in the test on the computer; and thousands of damaged scripts with the memory checked.
 
 ### RISC-V: the ESP32-S31
