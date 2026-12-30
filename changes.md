@@ -11,6 +11,7 @@ The compiler also makes RISC-V machine code, on the chips with a floating point 
 - **Vector functions and shaders too**: the S31's own vector instructions stand for the S3's, one for one (`src/asm_pie_riscv.h`, written by `tools/pie/gen_pie_riscv.py` from Espressif's assembler). The vector and shader test programs give the same numbers as in C, on the chip.
 - **Speed**, the S31 at 320 MHz against the S3 at 240, the same scripts on two boards of 800 x 480: `fib(40)` in 14.0 s against 19.2, a picture of the ball shader (400 x 240) in 16.4 ms against 19.6, a Fourier transform of 256 numbers in 43 µs.
 - **A function's early return costs nothing**: `if (n < 2) return n;` at the start of a function that calls others saves no register (`fib(40)`: 21.5 s before that).
+- **Code in the PSRAM**: with `setScriptCodeMemory(SCRIPT_CODE_AUTO)` a script too large for the internal memory runs from the PSRAM there too (a 3D game of 80 KB of code: 26 pictures a second).
 - **Tests**: `test/fuzz/fuzz.py --riscv` runs the saved programs and random ones as RISC-V code on QEMU: the 91 saved ones and 600 random ones give the same numbers as in C. The Xtensa code of the 219 example and test scripts that compile here is unchanged, byte for byte.
 - **Not done**: the loops the compiler vectorizes by itself stay plain on the S31. The memory protection must be off there (`CONFIG_ESP_SYSTEM_MEMPROT=n`): the code is written in the memory it runs from. The RISC-V chips without a floating point unit (C3, C6, H2) are refused when the library is built.
 

@@ -130,7 +130,7 @@ void freeExecutable(executable *ex);
 //   SCRIPT_CODE_IRAM   executable internal RAM (MALLOC_CAP_EXEC, or the
 //                      block setExecutableAllocator() hands out): the
 //                      default, the fastest
-//   SCRIPT_CODE_PSRAM  PSRAM, on an ESP32-S3 with PSRAM: written through
+//   SCRIPT_CODE_PSRAM  PSRAM, on an ESP32-S3 or -S31 with PSRAM: written through
 //                      its data address and run through the instruction
 //                      bus's view of the same memory (0x42000000 + what
 //                      0x3C000000 + n holds), as ESP-IDF's ELF loader runs

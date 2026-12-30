@@ -41,6 +41,11 @@
 #include "soc/soc.h"
 #define ASM_EXEC_PSRAM 1
 #define ASM_PSRAM_CODE_OFFSET (SOC_IROM_LOW - SOC_DROM_LOW)
+#elif CONFIG_IDF_TARGET_ESP32S31 && CONFIG_SPIRAM
+// The ESP32-S31 runs code from the PSRAM at the address it has as data.
+#include "esp_memory_utils.h"
+#define ASM_EXEC_PSRAM 1
+#define ASM_PSRAM_CODE_OFFSET 0
 #endif
 #else
 #define ASM_EXEC_ON_TARGET 0
@@ -105,12 +110,14 @@ ScriptCodeMemory scriptCodeMemory()
 static void *allocPsramCode(size_t size)
 {
     void *code = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#ifndef __riscv
     // Only PSRAM mapped in the data window has an instruction alias.
     if (code != NULL && ((uintptr_t)code < SOC_DROM_LOW || (uintptr_t)code + size > SOC_DROM_HIGH))
     {
         heap_caps_free(code);
         return NULL;
     }
+#endif
     return code;
 }
 #endif
@@ -176,7 +183,7 @@ static void freeExecutableCodeIn(void *code, ScriptCodeMemory where)
 // QEMU, which doesn't model the caches, never shows.
 static uint32_t *finishCode(uint32_t *code, uint32_t size, ScriptCodeMemory where)
 {
-#if ASM_EXEC_PSRAM
+#if ASM_EXEC_PSRAM && !defined(__riscv)
     if (where == SCRIPT_CODE_PSRAM)
     {
         // As ESP-IDF's ELF loader: the data cache written back, then the
@@ -1046,6 +1053,9 @@ void runExecutable(executable *ex)
 ScriptCodeMemory executableCodeMemory(const executable *ex)
 {
     // Run from somewhere else than where it was written: PSRAM.
+#if ASM_EXEC_PSRAM && defined(__riscv)
+    return ex->start_program != NULL && esp_ptr_external_ram(ex->start_program) ? SCRIPT_CODE_PSRAM : SCRIPT_CODE_IRAM;
+#endif
     return ex->code_data != NULL && ex->code_data != ex->start_program ? SCRIPT_CODE_PSRAM : SCRIPT_CODE_IRAM;
 }
 
