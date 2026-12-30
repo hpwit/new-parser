@@ -4,6 +4,16 @@ What changed, newest first. The [README](README.md) is the guide to writing scri
 
 ## Unreleased
 
+### RISC-V: the ESP32-S31
+
+The compiler also makes RISC-V machine code, on the chips with a floating point unit. It runs on the ESP32-S31 (two cores at 320 MHz), with ESP-IDF v6.1; the ESP32-P4 has the same instructions but was not tried. The language, the optimizer, the errors and the functions of the sketch are the same: the last step, which encoded Xtensa instructions, now has a second version that turns them into RISC-V ones, function by function (`src/asm_riscv.cpp`).
+
+- **Vector functions and shaders too**: the S31's own vector instructions stand for the S3's, one for one (`src/asm_pie_riscv.h`, written by `tools/pie/gen_pie_riscv.py` from Espressif's assembler). The vector and shader test programs give the same numbers as in C, on the chip.
+- **Speed**, the S31 at 320 MHz against the S3 at 240, the same scripts on two boards of 800 x 480: `fib(40)` in 14.0 s against 19.2, a picture of the ball shader (400 x 240) in 16.4 ms against 19.6, a Fourier transform of 256 numbers in 43 µs.
+- **A function's early return costs nothing**: `if (n < 2) return n;` at the start of a function that calls others saves no register (`fib(40)`: 21.5 s before that).
+- **Tests**: `test/fuzz/fuzz.py --riscv` runs the saved programs and random ones as RISC-V code on QEMU: the 91 saved ones and 600 random ones give the same numbers as in C. The Xtensa code of the 219 example and test scripts that compile here is unchanged, byte for byte.
+- **Not done**: the loops the compiler vectorizes by itself stay plain on the S31. The memory protection must be off there (`CONFIG_ESP_SYSTEM_MEMPROT=n`): the code is written in the memory it runs from. The RISC-V chips without a floating point unit (C3, C6, H2) are refused when the library is built.
+
 ### `x ^ n` with a variable, pointers after the sixth argument, ffloats in printfln()
 
 - **`x ^ n` with n computed by the script** gives the power; nothing was computed and the result was `x`, without a message. Ints, floats and `ffloat`s, by squarings, in a short routine added only to the scripts that need it. A negative power is `1 / x^-n` (between ints: 0, except for 1 and -1). A power with a fraction (`x ^ 0.5`, which gave 1, or `x ^ y` with a `float` y) no longer compiles: the message says to put it in an int. `x ^ 2` and the other written powers compile to the same code. The sketch Driftwing had an `x ^ y` meant as an exclusive or: it is written `(x | y) - (x & y)` now.

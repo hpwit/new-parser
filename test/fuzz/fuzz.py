@@ -415,7 +415,17 @@ def render(prog, c):
 # Running
 # ---------------------------------------------------------------------------
 
+# --riscv: the RISC-V back end (src/asm_riscv.cpp), on QEMU's "virt" machine
+# (riscv/): RISCV_GCC, and qemu-system-riscv32 in the PATH or QEMU_RISCV.
+RISCV = "--riscv" in sys.argv
+
+
 def tool_paths():
+    if RISCV:
+        gcc = os.environ.get("RISCV_GCC")
+        if not gcc:
+            sys.exit("set RISCV_GCC to riscv32-esp-elf-gcc")
+        return gcc, os.environ.get("QEMU_RISCV", "qemu-system-riscv32")
     gcc = os.environ.get("XTENSA_GCC")
     qemu = os.environ.get("QEMU")
     if not gcc or not qemu:
@@ -426,13 +436,13 @@ def tool_paths():
 def build_compiler():
     """Builds compile_script against the current compiler sources."""
     os.makedirs(BUILD, exist_ok=True)
-    exe = os.path.join(BUILD, "compile_script")
+    exe = os.path.join(BUILD, "compile_script_riscv" if RISCV else "compile_script")
     srcs = [os.path.join(SRC, f) for f in sorted(os.listdir(SRC)) if f.endswith(".cpp")]
     newest = max(os.path.getmtime(f) for f in srcs + [os.path.join(HERE, "compile_script.cpp")]
                  + [os.path.join(SRC, f) for f in os.listdir(SRC) if f.endswith(".h")])
     if not os.path.exists(exe) or os.path.getmtime(exe) < newest:
         print("building compile_script ...", flush=True)
-        subprocess.run(["c++", "-std=c++17", "-O1", "-w", "-I" + SRC, "-o", exe,
+        subprocess.run(["c++", "-std=c++17", "-O1", "-w"] + (["-DASM_TARGET_RISCV=1"] if RISCV else []) + ["-I" + SRC, "-o", exe,
                         os.path.join(HERE, "compile_script.cpp")] + srcs, check=True)
     return exe
 
@@ -468,7 +478,11 @@ def run_program(script_src, c_src, compiler, gcc, qemu, timeout=20):
         os.makedirs(os.path.join(work, "inc"))
         open(os.path.join(work, "inc", "script_bytes.h"), "w").write(header + "\n")
         elf = os.path.join(work, "runner.elf")
-        r = subprocess.run([gcc, "-mlongcalls", "-specs=sim.elf.specs", "-O0", "-fwrapv", "-w",
+        machine = os.path.join(HERE, "riscv")
+        options = (["-march=rv32imafc_zicsr_zifencei_zba_zbb", "-mabi=ilp32f", "-nostartfiles",
+                    "-T", os.path.join(machine, "virt.ld"), os.path.join(machine, "start.S"), os.path.join(machine, "system.c")]
+                   if RISCV else ["-mlongcalls", "-specs=sim.elf.specs"])
+        r = subprocess.run([gcc] + options + ["-O0", "-fwrapv", "-w",
                             "-I" + os.path.join(work, "inc"), "-o", elf, os.path.join(HERE, "runner_fuzz.c")],
                            capture_output=True, text=True)
         if r.returncode != 0:
@@ -478,7 +492,9 @@ def run_program(script_src, c_src, compiler, gcc, qemu, timeout=20):
         # the timeout every time, which only a crash or a hang still does.
         log = os.path.join(work, "qemu.log")
         with open(log, "w") as logf:
-            q = subprocess.Popen([qemu, "-machine", "esp32", "-nographic", "-kernel", elf],
+            q = subprocess.Popen([qemu] + (["-machine", "virt", "-cpu", "rv32,zba=true,zbb=true", "-m", "128M", "-bios", "none",
+                                            "-display", "none", "-monitor", "none", "-serial", "stdio"]
+                                           if RISCV else ["-machine", "esp32", "-nographic"]) + ["-kernel", elf],
                                  stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             deadline = time.time() + timeout
             while time.time() < deadline and q.poll() is None:
@@ -734,6 +750,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--reduce", metavar="FAILURE", help="reduce a saved failure (its .json or .sc path)")
     ap.add_argument("--print", type=int, metavar="SEED", help="print the script for SEED and exit")
+    ap.add_argument("--riscv", action="store_true", help="the RISC-V back end, on an emulated RV32")
     ap.add_argument("--regressions", action="store_true", help="run the saved regression programs")
     ap.add_argument("--add-regression", nargs=3, metavar=("NAME", "FAILURE", "DESCRIPTION"),
                     help="save a reduced failure as regressions/NAME.json")

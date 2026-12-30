@@ -1,4 +1,5 @@
 #include "nodetoken.h"
+#include "asm_riscv.h"
 #include "vectorize.h"
 #include "parser_define.h"
 #include "binding.h"
@@ -6627,6 +6628,25 @@ void _visitCallFunctionTemplate(NodeToken *nd, int regbase, bool isExtCall)
     if (isExtCall)
     {
         bufferText->addAfter(string_format("callExt a8,@_%s", nd->getText()));
+#if ASM_TARGET_RISCV
+        {
+            // C passes floats in registers of their own there
+            uint32_t floats = 0;
+            NodeToken *parameters = func->getChildPtr(1);
+            for (int i = 0; i < parameters->children_size() && i < 31; i++)
+            {
+                varType *type = parameters->getChildPtr(i)->getVarTypeObj();
+                if (type != NULL && type->_varType == __float__ && !parameters->getChildPtr(i)->isPointer)
+                    floats |= 1u << i;
+            }
+            varType *result = func->getChildPtr(0)->getVarTypeObj();
+            if (result != NULL && result->_varType == __float__ && !func->getChildPtr(0)->isPointer)
+                floats |= 1u << 31;
+            char *label = string_format("@_%s", nd->getText());
+            riscvExternalFloats(label, floats);
+            free(label);
+        }
+#endif
     }
     else
     {

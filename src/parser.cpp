@@ -1,5 +1,6 @@
 
 #include "parser.h"
+#include "asm_riscv.h"
 #include "vectorize.h"
 #include "shader.h"
 #include "compile_progress.h"
@@ -613,6 +614,9 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     addfloatdivision = false;
     addffloatdivision = false;
     addintpower = addfloatpower = addffloatpower = false;
+#if ASM_TARGET_RISCV
+    riscvExternalFloatsReset();
+#endif
 
     // `_handle_` -- the address of the executable running the script,
     // filled in by asm_execute.cpp's fillHandleWord() on every entry --

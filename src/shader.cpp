@@ -73,7 +73,7 @@
 #endif
 #if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 #include "sdkconfig.h"
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32S31
 #define SHADER_AVAILABLE 1
 #else
 #define SHADER_AVAILABLE 0 // PIE instructions would be illegal there

@@ -5,6 +5,7 @@
 #include "parser.h"
 #include "compile_progress.h"
 #include "asm_pie.h"
+#include "asm_riscv.h"
 #include "name_index.h"
 #include "split_result.h"
 #if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
@@ -2085,6 +2086,104 @@ static asm_error_message_struct parseASMRelaxed(Text *_footer, Text *_header, Te
     return err;
 }
 
+#if ASM_TARGET_RISCV
+// ---------------------------------------------------------------------
+// The RISC-V chips. The header (the table of addresses the code starts
+// with, the globals' first values, the functions' names) is assembled as on
+// Xtensa; the functions are translated to machine code (asm_riscv.cpp) and
+// come after the table, their labels as lines of the assembler's list, so
+// that the binary's own header is written by the same code.
+// ---------------------------------------------------------------------
+static int riscvSlot(const char *label, bool call)
+{
+    int index = findLabel((char *)label, &_asm_parsed);
+    if (index < 0)
+        return -1;
+    // (what the loader puts there: createBinaryHeader() goes by this)
+    if (call)
+        getInstrAtPos(index)->op = opCodeType::external_call;
+    else if (strncmp(label, "@_ext_", 6) == 0)
+        getInstrAtPos(index)->op = opCodeType::external_var_label;
+    return (int)getInstrAtPos(index)->address;
+}
+
+static void riscvFunction(const char *label, uint32_t address)
+{
+    result_parse_line line;
+    line.op = opCodeType::label;
+    line.address = address;
+    line.addText(string_format("%s", label)); // (the pool keeps it)
+    _asm_parsed.push_back(line);
+}
+
+static asm_error_message_struct parseRiscv(Text *_footer, Text *_header, Text *_content)
+{
+    // the header alone first: its table's size, and what the globals start with
+    int slots = 0;
+    tmp_exec = NULL;
+    _address_instr = _address_data = _tmp_data_address = 0;
+    _data_size = tmp_data_size = 0;
+    for (int i = 0; i < _header->size(); i++)
+    {
+        char *line = _header->getText(i);
+        if (strncmp(line, ".bytes", 6) != 0)
+            continue;
+        slots++;
+        char *rest = trim(line + 6);
+        if (strchr(rest, ' ') != NULL)
+            tmp_data_size += (uint32_t)((strtol(rest, NULL, 10) / 4) * 4 + 4);
+    }
+    const uint32_t table = (uint32_t)slots * 4;
+    asm_error_message_struct error = {NULL, 0};
+    // (the assembler writes the table's words, zeros, and each value it stages)
+    uint8_t *head = (uint8_t *)calloc(1, table + 16 + tmp_data_size + 8);
+    tmp_exec = head;
+    tmp_binary_data = head + table + 16;
+    labelCacheReset();
+    assembleTotal = _header->size() + _content->size() + _footer->size();
+    compileProgress(PROGRESS_ASM_LINES, "assembling");
+    _asm_parsed.reserve(_header->size() + 64);
+    assembleBuffer(_header, 0, &_asm_parsed, &error);
+    _data_size = _address_data;
+
+    vect<uint32_t> code;
+    const RiscvLabels labels = {riscvSlot, riscvFunction};
+    char *problem = NULL;
+    if (!error.error)
+    {
+        problem = riscvTranslate(_content, code, table, labels);
+        if (problem == NULL)
+            problem = riscvTranslate(_footer, code, table, labels);
+        char *late = riscvLinkCalls(code, table);
+        if (problem == NULL)
+            problem = late;
+    }
+    compileProgress(PROGRESS_ASM_LINES_END, "assembling");
+    if (problem != NULL)
+    {
+        error.error = 1;
+        error.error_message = problem;
+    }
+    if (error.error)
+    {
+        free(head);
+        tmp_exec = NULL;
+        labelCacheReset();
+        return error;
+    }
+    _instr_size = table + (uint32_t)code.size() * 4;
+    _instr_size = (_instr_size / 8) * 8 + 8;
+    tmp_instr_size = _instr_size + (tmp_data_size / 4) * 4 + 4;
+    tmp_exec = (uint8_t *)calloc(1, tmp_instr_size);
+    if (code.size() > 0)
+        memcpy(tmp_exec + table, code.getptr(0), (size_t)code.size() * 4);
+    memcpy(tmp_exec + _instr_size, tmp_binary_data, tmp_data_size);
+    tmp_binary_data = tmp_exec + _instr_size;
+    free(head);
+    return error;
+}
+#endif
+
 Binary createBinary(Text *_footer, Text *_header, Text *_content, bool display)
 {
     Binary bin;
@@ -2093,7 +2192,11 @@ Binary createBinary(Text *_footer, Text *_header, Text *_content, bool display)
     bin.error.error = 0;
     _asm_parsed.clear();
 
+#if ASM_TARGET_RISCV
+    asm_error_message_struct err = parseRiscv(_footer, _header, _content);
+#else
     asm_error_message_struct err = parseASMRelaxed(_footer, _header, _content, &_asm_parsed);
+#endif
 
     _header->clear();
     _content->clear();
@@ -2101,7 +2204,11 @@ Binary createBinary(Text *_footer, Text *_header, Text *_content, bool display)
 
     if (err.error == 0)
     {
+#if ASM_TARGET_RISCV
+        asm_error_message_struct error = {NULL, 0}; // (its jumps are done)
+#else
         asm_error_message_struct error = calculateJump(tmp_exec, &_asm_parsed);
+#endif
         if (error.error == 1)
         {
             bin.error = error;
@@ -2125,6 +2232,7 @@ Binary createBinary(Text *_footer, Text *_header, Text *_content, bool display)
         }
 
         uint8_t *rr = createBinaryHeader(&_asm_parsed);
+        labelCacheReset();
 
         bin.binary_data = tmp_exec;
         bin.function_data = rr;

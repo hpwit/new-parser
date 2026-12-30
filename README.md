@@ -14,7 +14,7 @@ void main()
 }
 ```
 
-Works on the ESP32, the ESP32-S2 and the ESP32-S3, as an Arduino library.
+Works on the ESP32, the ESP32-S2 and the ESP32-S3, as an Arduino library; and on the ESP32-S31, a RISC-V chip, in an ESP-IDF project ([what to know about it](docs/details.md#risc-v-the-esp32-s31)).
 
 This page teaches how to use it, step by step. How the compiler works inside, how fast it is and how it is tested is in [docs/details.md](docs/details.md).
 

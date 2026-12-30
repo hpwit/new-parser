@@ -24,6 +24,10 @@ not matter.
 `XTENSA_GCC` and `QEMU` set as for `../qemu/run.sh`, plus a host C and
 C++ compiler and Python 3.
 
+With `--riscv` the programs are compiled to RISC-V code and run on QEMU's
+`virt` machine (`riscv/`): that wants `RISCV_GCC`, the path of
+`riscv32-esp-elf-gcc`, and `qemu-system-riscv32`.
+
 ## Commands
 
 ```sh

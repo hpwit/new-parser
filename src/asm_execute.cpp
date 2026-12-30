@@ -1,5 +1,6 @@
 #include "script_net.h"
 #include "asm_execute.h"
+#include "asm_riscv.h"
 #include "binding.h"
 #include "string_functions.h"
 #include "binary_hex.h"
@@ -25,7 +26,11 @@
 // calls, potentially loop/branch-prediction state keyed off the old
 // content that used to live at this same heap address) aren't
 // automatically kept coherent with plain stores the way x86 is.
+#if defined(__XTENSA__) || defined(__xtensa__)
 #include "xtensa/hal.h"
+#else
+#include "esp_cache.h" // (the RISC-V chips)
+#endif
 #define ASM_EXEC_ON_TARGET 1
 #include "sdkconfig.h"
 #include "esp_idf_version.h"
@@ -187,7 +192,15 @@ static uint32_t *finishCode(uint32_t *code, uint32_t size, ScriptCodeMemory wher
 #else
     (void)where;
 #endif
-#if ASM_EXEC_ON_TARGET
+#if ASM_EXEC_ON_TARGET && defined(__riscv)
+    // what was written goes out of the data cache, what the instruction
+    // cache had of that place goes
+    const uintptr_t line = 128;
+    uintptr_t begin = (uintptr_t)code & ~(line - 1), end = ((uintptr_t)code + size + line - 1) & ~(line - 1);
+    esp_cache_msync((void *)begin, end - begin, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+    esp_cache_msync((void *)begin, end - begin, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST);
+    __asm__ volatile("fence.i" : : : "memory");
+#elif ASM_EXEC_ON_TARGET
     xthal_dcache_region_writeback(code, size);
     xthal_icache_region_invalidate(code, size);
 #endif
@@ -793,8 +806,27 @@ void printExecutableHex(executable *ex)
 // also where the script's `return expr;` leaves its value (see
 // visitnode.cpp). A no-op returning 0 when not actually built for
 // Xtensa, since these register names aren't valid on any other target.
-static int32_t callXtensaDirect(void *entry, const int32_t *args, int nargs)  
+static int32_t callXtensaDirect(executable *ex, void *entry, const int32_t *args, int nargs)
 {
+#ifdef __riscv
+    // (asm_riscv.h: the arguments where C has them; s11, the table of
+    // addresses the code starts with)
+    register int32_t r10 __asm__("a0") = nargs > 0 ? args[0] : 0;
+    register int32_t r11 __asm__("a1") = nargs > 1 ? args[1] : 0;
+    register int32_t r12 __asm__("a2") = nargs > 2 ? args[2] : 0;
+    register int32_t r13 __asm__("a3") = nargs > 3 ? args[3] : 0;
+    register int32_t r14 __asm__("a4") = nargs > 4 ? args[4] : 0;
+    register int32_t r15 __asm__("a5") = nargs > 5 ? args[5] : 0;
+    register void *target __asm__("t1") = entry;
+    register uint8_t *table __asm__("s11") = (uint8_t *)ex->start_program + 2048;
+    __asm__ volatile("jalr ra, t1, 0"
+                     : "+r"(r10), "+r"(r11), "+r"(r12), "+r"(r13), "+r"(r14), "+r"(r15), "+r"(target)
+                     : "r"(table)
+                     : "memory", "ra", "t0", "t2", "a6", "a7", "t3", "t4", "t5", "t6", "ft0", "ft1", "ft2", "ft3", "ft4",
+                       "ft5", "ft6", "ft7", "fa0", "fa1", "fa2", "fa3", "fa4", "fa5", "fa6", "fa7", "ft8", "ft9", "ft10", "ft11");
+    return r10;
+#endif
+    (void)ex;
    // printf("callXtensaDirect: calling entry=%p\n", entry);
     
 #ifdef __xtensa__
@@ -900,7 +932,7 @@ static bool enterScript(executable *ex, void *entry, const int32_t *args, int na
     if (setjmp(unwind) == 0)
     {
         *slot = &unwind;
-        value = callXtensaDirect(entry, args, nargs);
+        value = callXtensaDirect(ex, entry, args, nargs);
         completed = true;
     }
     *slot = outer;

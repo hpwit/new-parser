@@ -174,6 +174,7 @@ For the speed of the code itself, see [Performance](#performance).
   * [Vector functions: arrays, 8 numbers at a time](#vector-functions-arrays-8-numbers-at-a-time)
   * [Vector instructions in assembly](#vector-instructions-in-assembly)
 - [Running scripts in the background](#running-scripts-in-the-background)
+  * [RISC-V: the ESP32-S31](#risc-v-the-esp32-s31)
   * [Parameters for a task](#parameters-for-a-task)
   * [Tasks started by the script](#tasks-started-by-the-script)
   * [The script scheduler](#the-script-scheduler)
@@ -2264,6 +2265,17 @@ Each returns `false` when it doesn't apply (pausing a paused script...). Calling
 
 > [!WARNING]
 > A script running as a task must give the CPU back from time to time, by calling a host function that waits (a bound `delay()`...). Otherwise the watchdog resets the board after 5 seconds. You also can't choose where `kill()` stops the task: if that matters, give the script a host function to call in its loop that checks a flag.
+
+## RISC-V: the ESP32-S31
+
+On the ESP32-S31 the scripts become RISC-V machine code. Nothing changes in how they are written. What differs:
+
+- **The build**: ESP-IDF v6.1 or later (`idf.py --preview set-target esp32s31`), the `src` folder as a component, with `CONFIG_ESP_SYSTEM_MEMPROT=n`: the code is written in the memory it runs from.
+- **`__ASM__` functions** are written in Xtensa assembly there too: they are translated with the rest. An instruction the compiler never writes itself may be refused, with its name in the message.
+- **Vector functions and shaders** use the S31's vector unit. The instructions of [vector instructions in assembly](#vector-instructions-in-assembly) are translated one for one, with the S3's rounding and overflow. The loops the compiler vectorizes by itself are plain ones on this chip.
+- **A compiled script saved on one kind of chip** is for that kind only. Loading it on the other is not checked: it would crash.
+
+How it works: the text of Xtensa instructions, after the optimizer, is translated function by function (`src/asm_riscv.cpp`; its header says which register holds what). Floats go to C functions in the floating point registers, as RISC-V's calling rules want: write `external` declarations with the parameters' true types. The tests are `test/fuzz/fuzz.py --riscv`.
 
 ## Parameters for a task
 
