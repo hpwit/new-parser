@@ -162,7 +162,8 @@ For the speed of the code itself, see [Performance](#performance).
 - [A USB keyboard driving a script](#a-usb-keyboard-driving-a-script)
 - [Saving executables](#saving-executables)
 - [What you can do with the language](#what-you-can-do-with-the-language)
-  * [Use of define](#use-of-define)
+  * [#define, #if and the other # lines](#define-if-and-the-other--lines)
+  * [sizeof](#sizeof)
   * [Assembly functions: `__ASM__`](#assembly-functions-__asm__)
 - [ESP32-S3: vector code](#esp32-s3-vector-code)
   * [Loops the compiler vectorizes](#loops-the-compiler-vectorizes)
@@ -1422,6 +1423,8 @@ Remember `bindStruct(key_event_definition);` before compiling.
 | *Too many structures: 256 at most, the host's included* | A structure's index is kept in a byte: merge some, or keep the host's to those the script uses. |
 | *Expression too deep for the registers: put part of it in a variable first* | Each level nested on the right (`a - (b * (c + ...))`) takes a register: up to 13 levels fit (9 in a store to an array element, `t[k] = ...`). Compute the innermost part into a local first. |
 
+The mistakes in a `#` line or a macro start with *In a # line or a macro:* and say which (an `#if` without its `#endif`, a wrong number of arguments...).
+
 A function can't return a structure yet: return a field, or write into a structure passed by pointer.
 
 The arguments of a call are computed from the last to the first. C leaves the order open, and a C compiler on a computer often goes the other way: with two calls that change something as arguments, `f(rand(), rand())`, the script and the same code compiled as C can get different values. Compute them into variables first when the order matters.
@@ -1631,10 +1634,10 @@ It is `""` after a load that worked. The bound functions and variables are not s
 - bitwise `&`, `|` (the words `and` and `or` too) and `~`. `&` and `|` bind like `*`, not as in C: `a + b & 4` is `a + (b & 4)`, and `<<` and `>>` like `+`: `1 << a + 1` is `(1 << a) + 1`. Put parentheses around them when mixing
 - `&&`, `||`, 0 or 1 whatever their operands. They have the same priority, read from left to right: put parentheses when mixing them
 - type conversion `(float)(expr)`, `(int)(expr)` (the parentheses around `expr` are needed). The conversion float <-> int is automatic, and in an expression whose result is a `float`, `/` between ints divides as floats, unlike C: `float f = 57 / 13;` is 4.38. `%` between ints stays the integer remainder.
-- `#define`: see below
+- `#define`, `#if`...: [below](#define-if-and-the-other--lines); `sizeof`: [below](#sizeof)
 - built in: `printf`, `printfln`, and `alloc(size)`, `free(p)`, `writeInt(p, offset, value)`, `readInt(p, offset)` for memory blocks (see [MemoryAllocator](../examples/MemoryAllocator))
 
-## Use of define
+## #define, #if and the other # lines
 
 As in C. **Unlike v1, the `#` is needed:**
 
@@ -1647,7 +1650,73 @@ if (i < TOKEN)    // compiled as if (i < 25)
 }
 ```
 
-There are no macros with parameters yet.
+**Macros with parameters.** The text of the macro takes the place of the call, with the arguments in it. Put parentheses around each parameter and around the whole, as in C:
+
+```c
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define EACH(i, n) for (int i = 0; i < (n); i++)
+#define LOG(...) printfln(__VA_ARGS__)
+#define SWAP(type, a, b) \
+   {                     \
+      type kept = a;     \
+      a = b;             \
+      b = kept;          \
+   }
+
+EACH(k, 10)
+   LOG("%d: %d", k, MAX(k * k, 20));
+SWAP(int, x, y)
+```
+
+- A `\` at the end of a line goes on with the next one. A macro can use others, and itself as an argument (`MAX(a, MAX(b, c))`).
+- `#x` is the argument as a text, `a##b` makes one word of two, `...` takes the arguments that remain (`__VA_ARGS__`).
+- A macro costs nothing when the script runs, but an argument used twice is computed twice: `MAX(f(1), 2)` can call `f` twice.
+- The `(` comes right after the name in the `#define`: `#define A (x)` is a value.
+- `abs` and `fabs` are built in: a macro of these names is not used.
+
+**Leaving lines out.** `#ifdef NAME`, `#ifndef NAME`, `#if`, `#elif`, `#else`, `#endif`. The lines left out are not read at all (they can hold anything), and the line numbers of the errors stay right.
+
+```c
+#define DEBUG 1
+#define BOARD 7
+
+#if BOARD == 5 || BOARD == 7
+#define WIDTH 800
+#elif defined(SMALL)
+#define WIDTH 320
+#else
+#error choose a board
+#endif
+
+#ifdef DEBUG
+   printfln("x is %d", x);
+#endif
+```
+
+The condition is made of whole numbers, names given by `#define` (another name counts 0), `defined(NAME)`, `!`, `~`, `* / %`, `+ -`, `<< >>`, comparisons, `&`, `|`, `&&`, `||` and parentheses, **with C's priorities** (in the rest of a script `&&` and `||` have the same one). There is no `^` there, and a `const` or `enum` name is not known: these lines are read before the script is.
+
+`#undef NAME` forgets a name; a `#define` given again replaces the first; `#error text` stops the compile with this text; `#pragma` and `#warning` are ignored. `#include` is an error: a script is one text (the program that gives it can put the files together before, as XtOs32 does). All this works in shaders and vector functions too.
+
+## sizeof
+
+`sizeof(...)` is a size in bytes, known when the script is compiled: an `int` that can be used wherever a number can, an array's size or a `case` included.
+
+```c
+struct point { uint8_t kind; int x, y; };
+int values[] = {4, 8, 15, 16, 23, 42};
+s_int grid[20][30];
+
+sizeof(int)                           // 4
+sizeof(point)                         // 12: the layout is C's
+sizeof(point *)                       // 4
+sizeof(values) / sizeof(values[0])    // 6, the number of elements
+sizeof(grid)                          // 1200
+sizeof(grid[0])                       // 60, one line
+uint8_t copy[sizeof(values)];
+#define COUNT(a) (sizeof(a) / sizeof(a[0]))
+```
+
+It takes a type (`int`, `char *`, `s_int[8]`, a structure, an `enum`) or a variable, an element, a member, `*p`; not a computation (`sizeof(a + b)`). An array that is a parameter is a pointer there, 4 bytes, as in C. An array the sketch gave without its size has none: *sizeof takes a type or a variable whose size is known*.
 
 ## Assembly functions: `__ASM__`
 

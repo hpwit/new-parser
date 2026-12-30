@@ -4,6 +4,18 @@ What changed, newest first. The [README](README.md) is the guide to writing scri
 
 ## Unreleased
 
+### Macros with parameters, #if and #ifdef, sizeof
+
+More of the C one already has compiles as it is.
+
+- **Macros with parameters**: `#define MAX(a, b) ((a) > (b) ? (a) : (b))`, on several lines with `\`, using one another, with `#x`, `a##b` and `...`. An error in a macro's text is shown at its call.
+- **`#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`, `#undef`, `#error`**. The lines left out are not read; the line numbers do not move. In shaders and vector functions too.
+- **`sizeof`** of a type, a variable, an array, an element, a member: a number, wherever a number can be (`int n = sizeof(a) / sizeof(a[0]);`, `uint8_t copy[sizeof(a)];`).
+- **A `#define` given again** replaces the first, as in C (the first stayed). An unknown `#` line is an error that says so.
+- **Two faults on wrong scripts**: a text (`"...`) or a `#define` that the end of the script cuts made the compiler read past the script; an unknown name in an array's index inside a call could show its error from memory already freed.
+- The reference: [docs/details.md](docs/details.md#define-if-and-the-other--lines). All of it is in `src/preprocessor.cpp`, called by the tokenizer as it reads: no second copy of the script in memory. The 219 example and test scripts that compile here give the same code, byte for byte.
+- Tests: `preprocessor` and `sizeof_values` in `test/fuzz/regressions`, the same text compiled as C, on both processors; the errors and their places in the test on the computer; and thousands of damaged scripts with the memory checked.
+
 ### RISC-V: the ESP32-S31
 
 The compiler also makes RISC-V machine code, on the chips with a floating point unit. It runs on the ESP32-S31 (two cores at 320 MHz), with ESP-IDF v6.1; the ESP32-P4 has the same instructions but was not tried. The language, the optimizer, the errors and the functions of the sketch are the same: the last step, which encoded Xtensa instructions, now has a second version that turns them into RISC-V ones, function by function (`src/asm_riscv.cpp`).

@@ -3,6 +3,7 @@
 #include "asm_riscv.h"
 #include "vectorize.h"
 #include "shader.h"
+#include "preprocessor.h"
 #include "compile_progress.h"
 #include "nodetoken.h"
 #include "compiler_error.h"
@@ -252,6 +253,198 @@ void Parser::rewriteConstants(tokenType before)
     *current() = with;
 }
 
+// ---- sizeof ----
+static bool isSizeof(Token *t)
+{
+    return t->getType() == TokenIdentifier && strcmp(t->getText(), "sizeof") == 0;
+}
+
+// The size in bytes of a type's token (a built-in type, a structure, an
+// enum); -1: the token is not one, or its structure is not finished.
+static int typeSize(Token *t)
+{
+    if (t->getType() == TokenKeywordVarType)
+        return t->_vartype == __void__ || t->_vartype == __none__ || t->_vartype == __Args__ ? -1 : _varTypes[t->_vartype]._varSize;
+    if (t->getType() == TokenUserDefinedVariable || t->getType() == TokenUserDefinedName)
+    {
+        int k = findStruct(t->getText());
+        return k < 0 ? -1 : _userDefinedTypes[k]._varSize;
+    }
+    if (t->getType() == TokenIdentifier)
+        for (int i = 0; i < enumNames.size(); i++)
+            if (strcmp(enumNames[i], t->getText()) == 0)
+                return 4;
+    return -1;
+}
+
+// sizeof(type), sizeof(variable) or sizeof variable in the tokens from *i
+// on: a type (`int`, `char *`, `s_int[8]`, `struct pt`), a variable, *p,
+// p->x, a[i], a.x, a number or a text. As in C the operand is not computed,
+// and an array counts all its elements. The number is an int. False: the
+// size is not known.
+bool Parser::sizeofValue(int *i, int64_t *v)
+{
+    int at = *i + 1;
+    const bool parenthesis = Match(TokenOpenParenthesis, at);
+    if (parenthesis)
+        at++;
+    int64_t size = -1;
+    if (Match(TokenKeywordStruct, at) || Match(TokenKeywordEnum, at))
+        at++; // `struct pt`
+    const int type = typeSize(peek(at));
+    if (type >= 0 || (Match(TokenKeywordVarType, at) && Match(TokenStar, at + 1)))
+    {
+        if (!parenthesis)
+            return false;
+        size = type;
+        at++;
+        for (; Match(TokenStar, at); at++)
+            size = 4;
+        if (Match(TokenOpenBracket, at))
+        {
+            do
+            {
+                int64_t n;
+                at++;
+                if (!constantValue(&at, &n) || n <= 0)
+                    return false;
+                size *= n;
+            } while (Match(TokenComma, at));
+            if (!Match(TokenCloseBracket, at))
+                return false;
+            at++;
+        }
+    }
+    else if (Match(TokenNumber, at))
+    {
+        size = 4;
+        at++;
+    }
+    else if (Match(TokenString, at))
+    {
+        // (its token has the quotes; the 0 at the end counts)
+        size = (int64_t)strlen(peek(at)->getText()) - 1;
+        at++;
+    }
+    else
+    {
+        const bool star = Match(TokenStar, at), address = Match(TokenUppersand, at);
+        if (star || address)
+            at++;
+        if (!Match(TokenIdentifier, at))
+            return false;
+        Token name = *peek(at); // a copy: not renamed in place
+        at++;
+        // `for (x in a)`, a an array of structures: x is one of them
+        bool element = false;
+        for (int k = forInAliases.size() - 1; k >= 0 && !element; k--)
+            if (strcmp(forInAliases[k].name, name.getText()) == 0)
+            {
+                name = forInAliases[k].tokens[0];
+                element = true;
+            }
+        if (!element)
+            renameLocalArrayUse(&name);
+        NodeToken *before = search_result;
+        findVariable(current_cntx, name.getText(), false);
+        NodeToken *found = search_result;
+        search_result = before;
+        if (found == NULL)
+        {
+            // const int N = 5;
+            if (star || address || findNamedConstant(name.getText()) < 0)
+                return false;
+            size = 4;
+        }
+        else
+        {
+            const bool member = found->type == TokenUserDefinedVariableMember; // a structure's function
+            varType *vt = found->type == TokenUserDefinedVariable ? _userDefinedTypes.getptr(found->_vartype)
+                                                                  : found->getVarTypeObj();
+            if (vt == NULL)
+                return false;
+            // the dimensions, "@2 30 40"; an array whose size is not known
+            // has only its "@1"
+            const char *t = found->getTargetText();
+            const bool array = !member && found->isPointer && t != NULL && t[0] == '@';
+            const bool pointer = !member && found->isPointer && !array;
+            int dims = 0;
+            int64_t sizes[8];
+            if (array)
+            {
+                char *c = (char *)t + 1;
+                const int given = (int)strtol(c, &c, 10);
+                while (dims < given && dims < 8 && c[0] == ' ' && isIn0_9((unsigned char)c[1]))
+                    sizes[dims++] = strtol(c + 1, &c, 10);
+                if (dims < given)
+                    dims = -1;
+            }
+            int used = element ? 1 : 0; // how many of them an index took
+            if (star)
+                used++;
+            if (Match(TokenOpenBracket, at))
+            {
+                used++;
+                int depth = 1;
+                for (at++; depth > 0; at++)
+                {
+                    if (Match(TokenEndOfFile, at) || Match(TokenSemicolon, at))
+                        return false;
+                    if (Match(TokenOpenBracket, at) || Match(TokenOpenParenthesis, at))
+                        depth++;
+                    else if (Match(TokenCloseBracket, at) || Match(TokenCloseParenthesis, at))
+                        depth--;
+                    else if (depth == 1 && Match(TokenComma, at))
+                        used++;
+                }
+            }
+            if (Match(TokenMember, at))
+            {
+                const int m = findMember(vt, peek(at + 1)->getText());
+                if (m < 0 || member)
+                    return false;
+                size = (vt->pointerMembers >> m) & 1 ? 4 : _varTypes[vt->types[m]]._varSize;
+                at += 2;
+            }
+            else if (address || (pointer && used == 0))
+                size = 4;
+            else if (pointer || (!array && used == 0))
+                size = used > 1 ? -1 : vt->_varSize;
+            else if (array)
+            {
+                size = vt->_varSize;
+                if (dims < 0 && used == 0)
+                    size = -1;
+                for (int d = used; d < dims; d++)
+                    size *= sizes[d];
+                if (used > (dims < 0 ? 1 : dims))
+                    size = -1;
+            }
+        }
+    }
+    if (size <= 0 || size > 0x7fffffff || (parenthesis && !Match(TokenCloseParenthesis, at)))
+        return false;
+    *i = parenthesis ? at + 1 : at;
+    *v = size;
+    return true;
+}
+
+// The current token is `sizeof`: it and its operand become a number. Left
+// as they are when the size is not known: parseFactor() says so.
+void Parser::rewriteSizeof()
+{
+    int n = 0;
+    int64_t v;
+    if (!sizeofValue(&n, &v))
+        return;
+    Token here = *current();
+    char *text = string_format("%d", (int)v);
+    for (int i = 1; i < n; i++)
+        _tks->remove(1);
+    *current() = madeToken(&here, TokenNumber, __int__, text);
+    free(text);
+}
+
 // A constant as a number's text. (A long is 32 bits on the chip.)
 static char *constantText(int64_t v)
 {
@@ -288,6 +481,8 @@ bool Parser::constantTerm(int *i, int64_t *v, int level)
         const char *text = NULL;
         if (Match(TokenNumber, *i) && t->_vartype == __int__)
             text = t->getText();
+        else if (isSizeof(t))
+            return sizeofValue(i, v);
         else if (Match(TokenIdentifier, *i))
         {
             int k = findNamedConstant(t->getText());
@@ -497,8 +692,10 @@ bool Parser::parseConstants()
             break;
         i++;
     }
-    for (; i >= 0; i--)
-        next();
+    // (_tks->next(): next() makes a sizeof(...) one token, and i counts them all)
+    for (; i > 0; i--)
+        _tks->next();
+    next();
     return true;
 }
 
@@ -540,8 +737,9 @@ void Parser::parseEnum()
         bool more = Match(TokenComma, i);
         if (!more && !Match(TokenCloseCurlyBracket, i))
             RETURN_ERROR(expectingcomma)
-        for (; i > 0; i--)
-            next();
+        for (; i > 1; i--)
+            _tks->next();
+        next();
         namedConstants.push_back(c);
         if (more)
             next();
@@ -554,6 +752,14 @@ void Parser::parseEnum()
 
 Token *Parser::next()
 {
+    // after an error the parser can still read a token or two, which moves
+    // the list the error's token is in: a copy is kept
+    static Token errorToken;
+    if (Error.error && Error.token != NULL && Error.token != &errorToken)
+    {
+        errorToken = *Error.token;
+        Error.token = &errorToken;
+    }
     tokenType before = current()->getType();
     _tks->next();
     rewriteForInAlias(_tks, before);
@@ -561,6 +767,8 @@ Token *Parser::next()
     if (localArrayNames.size() > 0 && Match(TokenIdentifier) && before != TokenMember &&
         before != TokenKeywordVarType && before != TokenUserDefinedVariable)
         renameLocalArrayUse(current());
+    if (before != TokenMember && isSizeof(current()) && _tks == &__allTokens)
+        rewriteSizeof();
     if (Match(TokenIdentifier) ? namedConstants.size() + enumNames.size() > 0
                                : Match(TokenKeywordConst) || Match(TokenKeywordEnum))
         rewriteConstants(before);
@@ -650,6 +858,20 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     _tks->tokenize(main_script, true, true, 1);
     _tokenizer_start_line = startLine;
     parseProgram();
+    {
+        // a mistake in a # line or a macro: the tokens after it mean little
+        static Token place;
+        Token at;
+        char why[sizeof(error_detail)];
+        if (preprocessorError(&at, why, sizeof(why)) &&
+            (!Error.error || Error.token == NULL || Error.token->line == 0 || Error.token->line >= at.line))
+        {
+            place = at;
+            strcpy(error_detail, why);
+            Error.error = preprocessorProblem;
+            Error.token = &place;
+        }
+    }
     if (!Error.error)
         shaderRelease(); // what was written for the shaders has been read
     // the script's text may not outlive this compile
@@ -1939,6 +2161,8 @@ void Parser::parseFactor()
         next();
     }
     rewriteProperty(false); // w.value of a widget
+    if (isSizeof(current())) // rewriteSizeof() has made a number of the others
+        RETURN_ERROR(sizeofUnknown)
     if (current()->getType() == TokenEndOfFile)
     {
 
@@ -5032,6 +5256,8 @@ void Parser::parseCreateArguments()
         return;
     }
 
+    if (nodeTokenList.back().getVarTypeObj() == NULL) // `int f(;`: no type
+        RETURN_ERROR(expectingASMorInt)
     signature = str_concat(_s_s_, signature, nodeTokenList.back().getVarTypeObj()->varName);
 
     if (nodeTokenList.back().isPointer)
@@ -5081,6 +5307,8 @@ void Parser::parseCreateArguments()
         {
             return;
         }
+        if (nodeTokenList.back().getVarTypeObj() == NULL)
+            RETURN_ERROR(expectingASMorInt)
         signature = str_concat(_s_s_s_, signature, "|", nodeTokenList.back().getVarTypeObj()->varName);
         if (nodeTokenList.back().isPointer)
             signature = str_concat(_s_s_, signature, _star_);
@@ -6181,6 +6409,7 @@ void Parser::clean()
    // printf("16\n");
    define_list.clear();
    definesCleared();
+   preprocessorNewScript();
     //printf("13\n");
     _for_depth_reg.clear();
    // printf("17\n");

@@ -1631,6 +1631,99 @@ static void runNamesAndStructLimitTest()
     }
 }
 
+// The # lines, the macros with parameters and sizeof (preprocessor.cpp,
+// Parser::sizeofValue()): what is wrong is said, at its place; the values
+// are in test/fuzz/regressions (preprocessor, sizeof_values).
+static void runPreprocessorTest()
+{
+    const char *name = "# lines, macros with parameters and sizeof: errors at their place, shaders as written by hand";
+    printf("RUNNING: %s\n", name);
+    fflush(stdout);
+
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        bool ok = true;
+        struct
+        {
+            const char *script;
+            const char *message; // a part of it; NULL: it compiles
+            int line;
+        } cases[] = {
+            {"#define SQ(x) ((x) * (x))\nvoid main()\n{\n   int a = SQ(3);\n}\n", NULL, 0},
+            {"#define SQ(x) ((x) * (x))\nvoid main()\n{\n   int a = SQ(1, 2);\n}\n", "SQ takes 1 argument, 2 given", 4},
+            {"#define SQ(x) ((x) * (x))\nvoid main()\n{\n   int a = SQ(1;\n}\n", "the ) of the macro SQ is missing", 4},
+            {"#define SQ(x) \\\n   ((x) * \\\n   (x))\nvoid main()\n{\n   int a = SQ(\n      2);\n   a = nope;\n}\n", "find variable", 8},
+            {"#define SQ(x) ((x) * (x))\nvoid main()\n{\n   int a = SQ(nope);\n}\n", "find variable", 4},
+            {"#define A B\n#define B A\nvoid main()\n{\n   int a = A;\n}\n", "find variable", 5},
+            {"#ifdef A\nnot a script {\n\"\n#endif\nvoid main()\n{\n   int a = nope;\n}\n", "find variable", 7},
+            // (the first use of a bound function reads its declaration, another text)
+            {"#define A\nvoid main()\n{\n#ifdef A\n   printfln(\"%d\", 1);\n#endif\n}\n", NULL, 0},
+            {"#define P(x) printfln(\"%d\", x)\nvoid main()\n{\n   P(1); P(nope);\n}\n", "find variable", 4},
+            {"#if 1\nvoid main()\n{\n}\n", "#endif of this #if is missing", 1},
+            {"void main()\n{\n}\n#endif\n", "#endif without its #if", 4},
+            {"#if 1\n#else\n#elif 1\n#endif\nvoid main()\n{\n}\n", "#elif after the #else", 3},
+            {"#if 1 / 0\n#endif\nvoid main()\n{\n}\n", "can't be computed", 1},
+            {"#ifndef BOARD\n#error give BOARD\n#endif\nvoid main()\n{\n}\n", "#error give BOARD", 2},
+            {"#include <stdio.h>\nvoid main()\n{\n}\n", "#include", 1},
+            {"void main()\n{\n}\n#define LAST 3", NULL, 0},
+            {"void main()\n{\n}\n#if 0\n}", "#endif of this #if is missing", 4},
+            {"int a[4];\nint b[sizeof(a) / 2];\nvoid main()\n{\n   b[7] = sizeof(b);\n}\n", NULL, 0},
+            {"void main()\n{\n   int a = 1;\n   a = sizeof(a + 1);\n}\n", "sizeof takes a type or a variable", 4},
+            {"void main()\n{\n   int a = sizeof(nope);\n}\n", "sizeof takes a type or a variable", 3},
+        };
+        for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++)
+        {
+            ScriptExecutable exe = parseScript(cases[i].script);
+            const CompileError &e = lastCompileError();
+            const bool compiled = exe.isExeExists();
+            if (compiled != (cases[i].message == NULL) ||
+                (!compiled && (strstr(e.message, cases[i].message) == NULL || e.line != cases[i].line)))
+            {
+                printf("       %s       gave: %s, line %d\n", cases[i].script, compiled ? "compiled" : e.message, compiled ? 0 : e.line);
+                ok = false;
+            }
+            exe.free();
+        }
+        // a shader with macros is the one written without them
+        const char *with = "external uint16_t display[1024];\n#define HALF(x) ((x) >> 1)\n#define FAST 1\n"
+                           "shader uint16_t plasma(vint16 x, int y)\n{\n#if FAST\n   vint16 r = HALF(x) + HALF(\n      y);\n"
+                           "#else\n   vint16 r = nothere(x);\n#endif\n   return rgb565(rgb(r, x, r));\n}\n"
+                           "void main()\n{\n   shade(display, 32, 32, plasma);\n}\n";
+        const char *without = "external uint16_t display[1024];\n"
+                              "shader uint16_t plasma(vint16 x, int y)\n{\n   vint16 r = ((x) >> 1) + ((y) >> 1);\n"
+                              "   return rgb565(rgb(r, x, r));\n}\n"
+                              "void main()\n{\n   shade(display, 32, 32, plasma);\n}\n";
+        uint32_t sizes[2] = {0, 0};
+        uint8_t *binaries[2] = {parseScriptToBinary(with, &sizes[0]), parseScriptToBinary(without, &sizes[1])};
+        if (binaries[0] == NULL || binaries[1] == NULL || sizes[0] != sizes[1] || memcmp(binaries[0], binaries[1], sizes[0]) != 0)
+        {
+            printf("       the shader with macros: %d bytes, without: %d\n", (int)sizes[0], (int)sizes[1]);
+            ok = false;
+        }
+        fflush(stdout);
+        _exit(ok ? 0 : 1);
+    }
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (WIFSIGNALED(status))
+    {
+        failed++;
+        printf("[CRASH] %s (signal %d)\n", name, WTERMSIG(status));
+    }
+    else if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    {
+        passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
 static void runDefineCommentTest()
 {
     const char *name = "#define with a // or /* */ comment after its value";
@@ -5956,6 +6049,7 @@ int main()
     runCharPointerArgumentsTest();
     runNamedBindingParametersTest();
     runDefineCommentTest();
+    runPreprocessorTest();
     runDeepExpressionTest();
     runNamesAndStructLimitTest();
     runShaderTest();

@@ -63,6 +63,8 @@ tooManyStructs,
 crgbCompare,
 taskFunction,
 powerNotWhole,
+preprocessorProblem,
+sizeofUnknown,
 };
 struct error_message_struct
 {

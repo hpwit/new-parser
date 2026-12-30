@@ -1,6 +1,7 @@
 #include <string.h>
 #include "tokenize.h"
 #include "shader.h"
+#include "preprocessor.h"
 #include "vect.h"
 #include "parser_define.h"
 #define EOF_TEXT 0
@@ -518,32 +519,25 @@ struct VarTypesCopy
     {
         return &(*it)[0];
     }
+    // At the end of the script: EOF_TEXT, however many times it is asked.
     char Script::nextChar()
     {
-
-        if ((*it)[position + 1] != 0)
+        while (true)
         {
-            position++;
-            return (*it)[position];
-        }
-        else
-        {
-            char **d = it;
-            d++;
-            if (d == script.end())
+            const bool atEnd = position >= 0 && (*it)[position] == 0;
+            if (!atEnd && (*it)[position + 1] != 0)
             {
-
                 position++;
-                return EOF_TEXT;
-            }
-            else
-            {
-
-                // it = next(it);
-                it++;
-                position = 0;
                 return (*it)[position];
             }
+            if (it + 1 == script.end())
+            {
+                if (!atEnd)
+                    position++;
+                return EOF_TEXT;
+            }
+            it++;
+            position = -1;
         }
     }
 
@@ -564,34 +558,18 @@ struct VarTypesCopy
 
     char Script::previousChar()
     {
-
-        if ((position - 1) >= 0)
+        while (position - 1 < 0)
         {
-            position--;
-            return (*it)[position];
-        }
-        else
-        {
-            if (it != script.begin())
+            if (it == script.begin())
             {
-
-                it--;
-                position = 0;
-                while ((*it)[position] != 0)
-                {
-                    position++;
-                }
-                position--;
-                return (*it)[position];
-            }
-            else
-            {
-                
                 position = -1;
-
-                return 0; // (*it)[0];
+                return 0;
             }
+            it--;
+            position = (int)strlen(*it); // (an empty text: the one before)
         }
+        position--;
+        return (*it)[position];
     }
 
     void Script::insert(char *toInsert)
@@ -764,6 +742,9 @@ struct VarTypesCopy
     }
     void Tokens::push(Token t)
     {
+        // out of a macro's text: where the macro is called
+        if (macroPosition() != 0 && !insecond)
+            t.pos = macroPosition();
         _tokens.push_back(t);
     }
     void Tokens::pop_back()
@@ -1027,16 +1008,38 @@ void definesCleared()
     memset(defineFirstChars, 0, sizeof(defineFirstChars));
 }
 
-static void defineAdded(const char *name)
+static bool mayBeDefine(const char *name)
+{
+    const unsigned char c = (unsigned char)name[0];
+    return (defineFirstChars[c >> 5] & (1u << (c & 31))) != 0;
+}
+
+void defineSet(const char *name, int length, const char *content, uint8_t params)
 {
     const unsigned char c = (unsigned char)name[0];
     defineFirstChars[c >> 5] |= 1u << (c & 31);
+    _define d;
+    d.name = all_text.addText((char *)name, (char *)name + length - 1);
+    d.content = all_text.addText(content);
+    d.params = params;
+    // given again: the last one counts
+    for (int i = 0; i < define_list.size(); i++)
+        if (strcmp(all_text.getText(define_list[i].name), all_text.getText(d.name)) == 0)
+        {
+            define_list[i] = d;
+            return;
+        }
+    define_list.push_back(d);
 }
+// the next word is not to be replaced
+static bool keepName = false;
+// the script itself: the declaration of a bound function or variable, met
+// at its first use, is a text read apart (insecond is true at its start only)
+static Script *scriptRead = NULL;
 
 char *getDefine(char *deb, char *end)
 {
-    const unsigned char c = (unsigned char)deb[0];
-    if ((defineFirstChars[c >> 5] & (1u << (c & 31))) == 0)
+    if (!mayBeDefine(deb))
         return NULL;
     const size_t length = (size_t)(end - deb) + 1;
     for (_define *it = define_list.begin();
@@ -1044,7 +1047,7 @@ char *getDefine(char *deb, char *end)
     {
         // the same text, of the same length
         const char *name = all_text.getText((*it).name);
-        if (name[0] == deb[0] && strncmp(name, deb, length) == 0 && name[length] == 0)
+        if (name[0] == deb[0] && strncmp(name, deb, length) == 0 && name[length] == 0 && (*it).params == 0)
             return all_text.getText((*it).content);
     }
     return NULL;
@@ -1143,7 +1146,6 @@ int tokenizer(Script *script, bool update, bool increae_line,
     // int pos = 0;
     char c;
     char c2;
-    _define newdef;
     // vchar.clear();
     char *vchar;
     char *endchar;
@@ -1166,6 +1168,9 @@ int tokenizer(Script *script, bool update, bool increae_line,
 
             define_list.clear();
             definesCleared();
+            preprocessorNewScript();
+            keepName = false;
+            scriptRead = script;
         }
         line_ref = script->firstCharPtr();
     }
@@ -1443,11 +1448,11 @@ int tokenizer(Script *script, bool update, bool increae_line,
             t.line = _token_line;
             t.pos = pos_in_line;
             t.lineref = line_ref;
-            // `define` is a keyword after a # only: elsewhere a name, as in
-            // C (`int define = 3;` was "Impossible to find token")
+            // `define` is a keyword after a # only (preprocessorLine() reads
+            // that): elsewhere a name, as in C (`int define = 3;` was
+            // "Impossible to find token")
             int keyword = isKeyword(vchar, endchar);
-            if (keyword > -1 && __keywordTypes[keyword] == TokenKeywordDefine && !_for_display &&
-                (_tks->size() == 0 || (_tks->back()).getType() != TokenDiese))
+            if (keyword > -1 && __keywordTypes[keyword] == TokenKeywordDefine && !_for_display)
                 keyword = -1;
             if (keyword > -1)
             {
@@ -1465,23 +1470,7 @@ int tokenizer(Script *script, bool update, bool increae_line,
                     t.type = (int)TokenExternal;
                     //  printf("ereeeeeeee\n");
                 }
-                if (t.getType() == TokenKeywordDefine)
-                {
-                    // printf("on est ici\n");
-                    if (!_for_display)
-                    {
-                        if ((_tks->back()).getType() == TokenDiese)
-                        {
-                            // printf("on est ici");
-                            _tks->pop_back();
-                        }
-                        else
-                        {
-                            t.type = TokenUnknown;
-                        }
-                    }
-                }
-                if ((t.getType() == TokenKeywordImport or t.getType() == TokenKeywordDefine) && !_for_display)
+                if (t.getType() == TokenKeywordImport && !_for_display)
                 {
 
                     nbReadToken--;
@@ -1550,70 +1539,7 @@ int tokenizer(Script *script, bool update, bool increae_line,
                             continue;
                         }
                     }*/
-                    if (prev.getType() == TokenKeywordDefine && !_for_display)
-                    {
-                        _tks->pop_back();
-                        all_text.pop();
-                        // nbReadToken--;
-
-                        newdef.name = all_text.addText(vchar, endchar);
-                        // newdef.content = "";
-
-                        c2 = script->nextChar();
-                        vchar = script->currentCharPtr();
-                        endchar = vchar - 1;
-                        // c2 = script->nextChar();
-                        while (c2 != '\n' and c2 != EOF_TEXT)
-                        {
-                            endchar++;
-                            // newdef.content = newdef.content + c2;
-                            c2 = script->nextChar();
-                           
-                        }
-                        // a comment after the value is not part of it, as in C:
-                        // "#define W 10 // cells" defines W as 10 (a /* */
-                        // that ends on this line too); then no trailing blanks
-                        {
-                            bool inString = false;
-                            for (char *q = vchar; q < endchar; q++)
-                            {
-                                if (*q == '"' && (q == vchar || q[-1] != '\\'))
-                                    inString = !inString;
-                                if (inString || *q != '/')
-                                    continue;
-                                if (q[1] == '/')
-                                {
-                                    endchar = q - 1;
-                                    break;
-                                }
-                                if (q[1] == '*')
-                                {
-                                    char *close = q + 2;
-                                    while (close < endchar && !(close[0] == '*' && close[1] == '/'))
-                                        close++;
-                                    if (close < endchar)
-                                    {
-                                        endchar = q - 1;
-                                        break;
-                                    }
-                                }
-                            }
-                            while (endchar >= vchar && (*endchar == ' ' || *endchar == '\t' || *endchar == '\r'))
-                                endchar--;
-                        }
-                        // printf("on push |%s|\n",newdef.content.c_str());
-                        newdef.content = all_text.addText(vchar, endchar);
-                        define_list.push_back(newdef);
-                        defineAdded(all_text.getText(newdef.name));
-                         line_ref = script->currentCharPtr()+1;
-                         pos_in_line=0;
-                        if (increae_line)
-                            _token_line++;
-                        // script->previousChar();
-                        continue;
-                    }
-
-                    else if (prev.getType() == TokenKeywordStruct && !_for_display)
+                    if (prev.getType() == TokenKeywordStruct && !_for_display)
                     {
                         userDefinedVarTypeNames.push_back(all_text.addText(vchar, endchar));
                         t.type = (int)TokenUserDefinedName;
@@ -1651,15 +1577,11 @@ int tokenizer(Script *script, bool update, bool increae_line,
                             continue;
                     }
 
-                    char *defined = getDefine(vchar, endchar);
-                    if (defined != NULL)
-                    {
-
-                        script->insert(defined);
-                        script->nextChar();
-                        // nbReadToken--;
+                    // (keepName: a macro's name inside its own text)
+                    if (keepName)
+                        keepName = false;
+                    else if (mayBeDefine(vchar) && macroUse(script, vchar, endchar, increae_line))
                         continue;
-                    }
                 }
             }
             pos_in_line = newpos - 1;
@@ -1778,6 +1700,21 @@ int tokenizer(Script *script, bool update, bool increae_line,
             if (increae_line)
                 _token_line = number;
             pos_in_line = 0;
+            continue;
+        }
+        if (c == MACRO_END_MARK)
+        {
+            macroEnd();
+            continue;
+        }
+        if (c == MACRO_KEEP_MARK)
+        {
+            keepName = true;
+            continue;
+        }
+        if (c == '#' && !_for_display)
+        {
+            preprocessorLine(script, increae_line);
             continue;
         }
         if (c == '#')
@@ -1900,6 +1837,13 @@ int tokenizer(Script *script, bool update, bool increae_line,
             // t.type = TokenCloseBracket;
             // t._vartype = NULL;
             c2 = script->nextChar();
+            if (c2 == MACRO_END_MARK)
+            {
+                // ROW(y)[x], the text of ROW(y) ending with a ]
+                macroEnd();
+                c2 = script->nextChar();
+                pos_in_line++;
+            }
             if (c2 == '[')
             {
                 t = Token(TokenComma, EOF_VARTYPE);
@@ -2159,14 +2103,23 @@ int tokenizer(Script *script, bool update, bool increae_line,
         }
         if (c == '"')
         {
-            vchar = script->currentCharPtr();
-            // Token t;
             t._vartype = EOF_VARTYPE;
             t.line = _token_line;
             t.pos = pos_in_line;
             t.lineref = line_ref;
-            vchar = script->currentCharPtr();
-            endchar = vchar;
+            // The text as it is written, its quotes included, copied as it
+            // is read: it can go from one piece of the script to the next
+            // (a quote left open in a macro), or never end.
+            int rawSize = 64, rawLength = 0;
+            char *raw = (char *)malloc(rawSize);
+            auto keep = [&](char k)
+            {
+                if (rawLength + 2 > rawSize)
+                    raw = (char *)realloc(raw, rawSize *= 2);
+                raw[rawLength++] = k;
+                raw[rawLength] = 0;
+            };
+            keep(c);
             c = script->nextChar();
             pos_in_line++;
             while (c != '"' && c != EOF_TEXT)
@@ -2175,19 +2128,19 @@ int tokenizer(Script *script, bool update, bool increae_line,
                 // not end the string
                 if (c == '\\')
                 {
-                    endchar++;
+                    keep(c);
                     c = script->nextChar();
                     pos_in_line++;
                     if (c == EOF_TEXT)
                         break;
                 }
-                endchar++;
+                keep(c);
                 c = script->nextChar();
                 pos_in_line++;
             }
-            // script->previousChar(); //on revient un caractere en arriere
-            // pos--;
-            endchar++;
+            keep('"');
+            vchar = raw;
+            endchar = raw + rawLength - 1;
             t.type = (int)TokenString;
             if (_for_display)
             {
@@ -2238,6 +2191,7 @@ int tokenizer(Script *script, bool update, bool increae_line,
                 decoded[di] = 0;
                 t.addText(decoded);
             }
+            free(raw);
             _tks->push(t);
             nbReadToken++;
             continue;
@@ -2519,6 +2473,8 @@ int tokenizer(Script *script, bool update, bool increae_line,
 
     if (script->currentChar() == EOF_TEXT)
     {
+        if (script == scriptRead && !_for_display)
+            preprocessorEnd();
         if (_tks->back().getType() != TokenEndOfFile)
         {
             t = Token(TokenEndOfFile, EOF_VARTYPE, _token_line);

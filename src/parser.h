@@ -58,6 +58,8 @@ public:
     __attribute__((noinline)) void rewriteConstants(tokenType before);
     bool constantTerm(int *i, int64_t *v, int level);
     bool constantValue(int *i, int64_t *v);
+    __attribute__((noinline)) bool sizeofValue(int *i, int64_t *v);
+    __attribute__((noinline)) void rewriteSizeof();
     void foldConstant();
     bool parseConstants();
     __attribute__((noinline)) void renameLocalArray();

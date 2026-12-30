@@ -62,7 +62,9 @@ const char *error_messages[]=
     "Too many structures: 256 at most, the host's included",
     "Two CRGB can't be compared yet: compare their members (a.red == b.red && a.green == b.green && a.blue == b.blue)",
     "A task or a callback is a function of the script: void f(int), defined before the call",
-    "The power of ^ must be a whole number: put it in an int first (x ^ (int)(y))"
+    "The power of ^ must be a whole number: put it in an int first (x ^ (int)(y))",
+    "In a # line or a macro",
+    "sizeof takes a type or a variable whose size is known"
 
 };
 char error_detail[240] = "";

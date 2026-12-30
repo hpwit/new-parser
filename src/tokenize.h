@@ -43,8 +43,12 @@ typedef struct
 {
     uint16_t name;
     uint16_t content;
-    // string hh;
+    // a macro with parameters: their number and 1, MACRO_VARIADIC when the
+    // last is `...`; its text has marks where they go (preprocessor.cpp).
+    // 0: a name for a text
+    uint8_t params;
 } _define;
+#define MACRO_VARIADIC 0x80
 
 
 
@@ -166,7 +170,9 @@ bool isIn0_9_x_b(unsigned char c);
 
 
 void displaytoken(Token *t);
+// the text a name stands for; NULL when there is none (or it has parameters)
 char *getDefine(char *deb, char *end);
+void defineSet(const char *name, int length, const char *content, uint8_t params);
 // (with every define_list.clear())
 void definesCleared();
 Token transNumber(char *str, char *end,Tokens *tks);

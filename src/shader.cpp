@@ -58,6 +58,7 @@
 // own, loaded once per call. The shortest of the lists is kept.
 #include "shader.h"
 #include "compiler_error.h"
+#include "preprocessor.h"
 #include "parser_enum.h"
 #include "vect.h"
 #include <math.h>
@@ -4261,6 +4262,21 @@ int shaderDefinition(Script *script, int line, Token *error, bool vector)
     snprintf(lastError, sizeof(lastError), vector ? "a vector function needs an ESP32-S3 (PIE instructions)" : "a shader needs an ESP32-S3 (PIE instructions)");
     return 2;
 #else
+    // its # lines and the macros in it
+    char *done = preprocessShader(text.p, line);
+    Token problem;
+    if (done != NULL)
+    {
+        keptTexts.push_back(done);
+        text.p = done;
+        error->lineref = done;
+    }
+    else if (preprocessorError(&problem, lastError, sizeof(lastError)))
+    {
+        *error = problem;
+        error->setType(TokenShaderError);
+        return 2;
+    }
     int lastLine = line;
     for (const char *c = text.p; *c != 0; c++)
         if (*c == '\n')

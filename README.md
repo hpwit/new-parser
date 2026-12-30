@@ -823,7 +823,6 @@ Most of C works as you expect. These are the differences that bite:
 | `\n` in a text | is a new line as terminals and the network want it (carriage return and line feed): never write `\r\n` |
 | an array declared in a function | is kept between calls, and shared by a function that calls itself |
 | a structure | holds numbers, `char` and `char *`; not an array nor another structure. A function cannot return one: give it a pointer to fill |
-| `#define` | names a value; no parameters |
 | these words cannot be names | `from`, `import`, `then`, `and`, `or`, `as`, `json`, `override`, `external`, `define`, `abs`, `fabs`, `enum`, `const`, `do`, `switch`, `case`, `default` |
 
 ## A new program in six questions
@@ -1316,6 +1315,10 @@ All are in `examples/`, one folder each, ready to open in the Arduino IDE. In le
 **Numbers and texts**: `0x1F`, `0b101`, `'a'`, `2.5`; in a text `\"`, `\\`, `\t`, `\n`.
 
 **Names for values**: `#define NAME value`, `const int N = 64;`, `enum State { IDLE, RUN = 10, JUMP };`.
+
+**Before compiling**, as in C: macros with parameters `#define MAX(a, b) ((a) > (b) ? (a) : (b))`, and `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`, `#undef`, `#error` ([more](docs/details.md#define-if-and-the-other--lines)).
+
+**Sizes**: `sizeof(type)`, `sizeof(variable)`, in bytes: `sizeof(a) / sizeof(a[0])` is the number of elements of an array.
 
 **Always there in a script**
 
