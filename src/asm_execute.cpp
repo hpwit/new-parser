@@ -456,8 +456,9 @@ static bool sharesSramBlock(const void *code, size_t codeSize, const void *data,
 static uint8_t *dataAwayFromCode(uint8_t *data, size_t dataSize, const void *code, size_t codeSize)
 {
     const int rounds = 10;
-    void *held[2 * rounds];
-    int count = 0;
+    void *held[rounds];       // the pads
+    uint8_t *tried[rounds];   // the places that would not do: allocScriptData()'s, freed as such
+    int count = 0, triedCount = 0;
     uint8_t *first = data;
     size_t pad = 128;
     for (int i = 0; i < rounds && sharesSramBlock(code, codeSize, data, dataSize); i++)
@@ -465,7 +466,7 @@ static uint8_t *dataAwayFromCode(uint8_t *data, size_t dataSize, const void *cod
         if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 2 * ASM_SRAM_BLOCK)
             break;
         if (data != first)
-            held[count++] = data;
+            tried[triedCount++] = data;
         held[count++] = heap_caps_malloc(pad, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         pad *= 2;
         data = allocScriptData(dataSize);
@@ -482,6 +483,11 @@ static uint8_t *dataAwayFromCode(uint8_t *data, size_t dataSize, const void *cod
         freeScriptData(first);
     for (int i = 0; i < count; i++)
         free(held[i]);
+    // (not free(): allocScriptData() gives an address 1 to 16 bytes into
+    // its block since the globals are aligned for the vector instructions,
+    // and the heap stopped the sketch on the first of these it was given)
+    for (int i = 0; i < triedCount; i++)
+        freeScriptData(tried[i]);
     return data;
 }
 #endif

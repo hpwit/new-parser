@@ -1,3 +1,4 @@
+#include <limits.h>
 #include "optimize.h"
 #include "compile_progress.h"
 #include "parser_define.h"
@@ -3341,23 +3342,130 @@ static bool frameSlotLoaded(const FrameLoads *loads, LineFlow *f, int off)
     return false;
 }
 
+// What each line of a function does to its frame, for frameSlotReadLater().
+enum
+{
+    FRAME_NONE,  // nothing (or a store of one or two bytes: it neither reads the slot nor replaces it)
+    FRAME_LOAD,  // `l.. x,a1,N`
+    FRAME_STORE, // `ssi x,a1,N`, `s32i x,a1,N`: the four bytes replaced
+    FRAME_OTHER  // the frame's address used some other way: from N on (`addi x,a1,N`), or anywhere (INT_MIN)
+};
+
+struct FrameLines
+{
+    uint8_t *kind = NULL, *seen = NULL;
+    int *off = NULL, *stack = NULL;
+    int n = 0;
+};
+
+static void freeFrameLines(FrameLines *fl)
+{
+    free(fl->kind);
+    free(fl->seen);
+    free(fl->off);
+    free(fl->stack);
+    *fl = FrameLines();
+}
+
+static bool frameLinesOf(LineFlow *f, FrameLines *fl)
+{
+    char buf[160];
+    char *op, *ops[4];
+    fl->n = f->n;
+    fl->kind = (uint8_t *)calloc(f->n > 0 ? f->n : 1, 1);
+    fl->seen = (uint8_t *)malloc(f->n > 0 ? f->n : 1);
+    fl->off = (int *)calloc(f->n > 0 ? f->n : 1, sizeof(int));
+    fl->stack = (int *)malloc(sizeof(int) * (f->n > 0 ? f->n : 1));
+    if (fl->kind == NULL || fl->seen == NULL || fl->off == NULL || fl->stack == NULL)
+    {
+        freeFrameLines(fl);
+        return false;
+    }
+    for (int i = 1; i < f->n; i++)
+    {
+        // (a call reads the frame only through an address the function
+        // took, which is a line of its own)
+        if (((f->use[i] | f->def[i]) & 2) == 0 || f->line[i][0] == 0 || isCallLine(f->line[i]) ||
+            strncmp(f->line[i], "retw", 4) == 0)
+            continue;
+        copyLine(buf, sizeof(buf), f->line[i]);
+        int m = splitInstruction(buf, &op, ops);
+        bool slot = m == 3 && strcmp(ops[1], "a1") == 0 && strcmp(ops[0], "a1") != 0;
+        if (slot && (strcmp(op, "lsi") == 0 || strcmp(op, "l32i") == 0 || strcmp(op, "l16ui") == 0 ||
+                     strcmp(op, "l16si") == 0 || strcmp(op, "l8ui") == 0))
+            fl->kind[i] = FRAME_LOAD;
+        else if (slot && (strcmp(op, "ssi") == 0 || strcmp(op, "s32i") == 0))
+            fl->kind[i] = FRAME_STORE;
+        else if (slot && (strcmp(op, "s16i") == 0 || strcmp(op, "s8i") == 0))
+            continue;
+        else
+            fl->kind[i] = FRAME_OTHER;
+        if (fl->kind[i] != FRAME_OTHER || (slot && strcmp(op, "addi") == 0))
+            fl->off[i] = atoi(ops[2]);
+        else
+            fl->off[i] = INT_MIN;
+    }
+    return true;
+}
+
+// Whether the four bytes at `off` of the frame, as the store at line
+// `from` leaves them, are read on some way from there before a store
+// replaces them. A line that takes the frame's address at or below the
+// slot counts as a read of it (an array over it); one above it does not.
+static bool frameSlotReadLater(LineFlow *f, FrameLines *fl, int from, int off)
+{
+    memset(fl->seen, 0, fl->n);
+    int top = 0;
+    int k = from;
+    for (;;)
+    {
+        if (f->falls[k] && k + 1 < f->n && !fl->seen[k + 1])
+        {
+            fl->seen[k + 1] = 1;
+            fl->stack[top++] = k + 1;
+        }
+        if (f->target[k] >= 0 && !fl->seen[f->target[k]])
+        {
+            fl->seen[f->target[k]] = 1;
+            fl->stack[top++] = f->target[k];
+        }
+        for (;;)
+        {
+            if (top == 0)
+                return false;
+            k = fl->stack[--top];
+            if (f->line[k][0] == 0) // (removed since)
+                break;
+            int kind = fl->kind[k];
+            if (kind == FRAME_LOAD && fl->off[k] > off - 4 && fl->off[k] < off + 4)
+                return true;
+            if (kind == FRAME_OTHER && fl->off[k] <= off + 3)
+                return true;
+            if (kind == FRAME_STORE && fl->off[k] == off)
+                continue; // replaced on this way: no further
+            break;
+        }
+    }
+}
+
 // Float registers kept across a call are stored right before it
 // (`ssi fN,a1,X`) and loaded right after (`lsi fN,a1,X`), by
 // promoteFrameSlots() and preserveAcrossCalls(), whether or not the value
 // is still needed. Removes a restore whose register is not read again
-// before being rewritten, and its save when no other line of the function
-// loads the slot: a float variable that lives in the frame is stored
-// before a call the same way (`float dt = ms * 0.001; int k = readKey();`)
-// and read much later, and its store went as a save without a restore.
-// A save and its restore are matched by their slot. Returns how many
-// lines it removed.
+// before being rewritten, and a save that no line reads before the slot
+// is stored again (the next call's save): a save and its restore are
+// matched by their slot. A float variable that lives in the frame is
+// stored before a call the same way (`float dt = ms * 0.001; int k =
+// readKey();`) and read much later: it went as a save without a restore
+// while only the lines right after the call were looked at. Returns how
+// many lines it removed.
 static int pruneCallSaves(Text *text, int start, LineFlow *f)
 {
     int removed = 0;
     char buf[160], buf2[160];
     char *op, *ops[4], *op2, *ops2[4];
-    FrameLoads loads;
-    bool loadsKnown = false;
+    FrameLines lines;
+    bool linesAsked = false, linesKnown = false;
     for (int c = 0; c < f->n; c++)
     {
         if (!isCallLine(f->line[c]))
@@ -3399,22 +3507,22 @@ static int pruneCallSaves(Text *text, int start, LineFlow *f)
                 f->line[match] = "";
                 removed++;
             }
-            // the save itself: only when the slot is one no line reads
-            // (and not a call's argument past the sixth, which the called
-            // function reads)
-            if (!loadsKnown)
+            // the save itself: only when nothing reads the slot before it
+            // is stored again (and not a call's argument past the sixth,
+            // which the called function reads)
+            if (!linesAsked)
             {
-                frameLoadsOf(f, &loads);
-                loadsKnown = true;
+                linesKnown = frameLinesOf(f, &lines);
+                linesAsked = true;
             }
-            if (atoi(ops[2]) < _START_2 || frameSlotLoaded(&loads, f, atoi(ops[2])))
+            if (atoi(ops[2]) < _START_2 || !linesKnown || frameSlotReadLater(f, &lines, sv, atoi(ops[2])))
                 continue;
             text->replaceText(start + sv, " ");
             f->line[sv] = "";
             removed++;
         }
     }
-    freeFrameLoads(&loads);
+    freeFrameLines(&lines);
     return removed;
 }
 
