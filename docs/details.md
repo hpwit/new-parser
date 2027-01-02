@@ -2509,7 +2509,7 @@ Up to 8 scripts (`#define SCRIPT_SCHEDULER_MAX` before including the header for 
 
 # The network: TCP, TLS, UDP, ping
 
-Scripts can use the network (esp32): connect to a server, serve clients (a telnet chat...), send and receive UDP, resolve names, ping. The sketch brings the network up (Wi-Fi...) and opts in with `registerNetworkBuiltins()` before compiling; the functions are not there otherwise, because every bound function's declaration takes memory during each compile.
+Scripts can use the network (esp32): connect to a server, serve clients (a telnet chat...), send and receive UDP, resolve names, ping. The sketch brings the network up (Wi-Fi...) and opts in with `registerNetworkBuiltins()` before compiling; the functions are not there otherwise, because every bound function's declaration takes memory during each compile. The network's code (lwIP's sockets, TLS, ping) is also 321KB of the application's flash, which only a sketch that calls `registerNetworkBuiltins()` carries: see [what a sketch carries](#what-a-sketch-carries).
 
 ```cpp
 #include <WiFi.h>
@@ -2861,7 +2861,23 @@ On an ESP32-S3 with PSRAM, where the compiler keeps its working memory, a large 
 |GT 32 (CitySandbox)|3900|185.1s|81.7s|
 |Wickwire|5200|331.9s|130.7s|
 
-The compiler adds about 165KB of flash and 8.6KB of RAM to a sketch; the loader alone (to run a saved binary) 10KB of flash and 1KB of RAM. A short script needs 30-40KB of heap to compile, and compiling gives back everything except the compiled script, so compiling again and again keeps the free heap flat.
+The compiler adds about 275KB of flash and 24KB of RAM to a sketch (170KB and 10KB in November 2026, before the vector functions, the shaders, the preprocessor and the applications with buttons; see [what a sketch carries](#what-a-sketch-carries)); the loader alone (to run a saved binary) was 10KB of flash and 1KB of RAM then. A short script needs 30-40KB of heap to compile, and compiling gives back everything except the compiled script, so compiling again and again keeps the free heap flat.
+
+## What a sketch carries
+
+The application of [RainbowCompare](../examples/RainbowCompare) (the compiler, one script, FastLED) built for an esp32 with the core 3.3.11, January 2027:
+
+|Application|Size|
+|:----|----:|
+|RainbowCompare|571KB|
+|the same with the network linked in|892KB|
+|of which the library's own code and constants|275KB|
+
+**The network is only in the sketches that ask for it.** It is lwIP's sockets (90KB), TLS (mbedTLS and esp-tls, 218KB) and ping, 321KB of the application in all. A sketch that calls `registerNetworkBuiltins()` carries them; one that does not links none of it. The library closes a script's sockets when `main()` returns, when the script is killed and when it is freed; it does so through two pointers, `scriptNetCloseAllHook` and `scriptNetFreeHook` (`script_net.h`), which are empty until a script asks for its first socket. (From 16 December 2026 to 2 January 2027 it called the two functions directly, and that alone linked the whole network into every sketch.) A host that stops scripts itself calls `scriptNetCloseAll()` and `scriptNetFree()` as before. The tasks a script starts (`startTask()`...) are 4KB and always there.
+
+**Size can cost speed.** On the esp32 a direct call reaches 512KB. When the application grows, the linker can place a library's function further than that from the sketch's code, and the call becomes a load of the address and an indirect call: 3 cycles more. With the network linked in, `hsv()` was 559KB away from FastLED's `hsv2rgb_rainbow()`, which is 12.5ns more per pixel: the rainbow, the Mandelbrot and the bouncing balls were 1 to 2.6% slower than the figures above, the script and the native code alike (rainbow: 7.23ms and 7.28ms a frame for 7.08ms and 7.12ms). A script's own code is not concerned, it runs from RAM and calls the host through full addresses: `fib(40)` and the Game of Life kept their times to the millisecond. If a sketch of yours is a little slower after it grew, this is the first thing to look at.
+
+Two checks keep it so: `test/qemu_full/run.sh` fails when a sketch that does not include `script_net.h` has TLS in its application, and [NetCleanup](../test/qemu_full/NetCleanup) checks on an emulated esp32, with a network of its own that only counts, that a script's sockets are closed in the three cases above.
 
 ---
 

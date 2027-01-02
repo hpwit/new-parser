@@ -98,4 +98,14 @@ void scriptNetCloseAll(executable *ex);
 // scriptNetCloseAll(), then frees the table: freeExecutable().
 void scriptNetFree(executable *ex);
 
+// How the library itself reaches the two functions above (when main()
+// returns, when a script is stopped or freed): through these, which are NULL
+// until a script asks for its first socket. A direct call would link this
+// file's default port, and with it lwIP's sockets, TLS and ping (about
+// 300 KB on an ESP32), into every sketch; this way only a sketch that calls
+// registerNetworkBuiltins() carries them. A host calls the functions
+// themselves.
+extern void (*scriptNetCloseAllHook)(executable *ex);
+extern void (*scriptNetFreeHook)(executable *ex);
+
 #endif

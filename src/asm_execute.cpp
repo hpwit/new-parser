@@ -952,7 +952,8 @@ static bool enterScript(executable *ex, void *entry, const int32_t *args, int na
     if (stopTasks)
     {
         scriptTasksStopAll(ex);
-        scriptNetCloseAll(ex);
+        if (scriptNetCloseAllHook != NULL)
+            scriptNetCloseAllHook(ex);
     }
 
     if (completed && result != NULL)
@@ -1071,11 +1072,18 @@ int scriptFunctionArgs(executable *ex, const char *name)
     return target != NULL ? target->args_num : -1;
 }
 
+// The network's two clean-ups, set by script_net.cpp when a script asks for
+// its first socket (script_net.h): NULL in a sketch without the network,
+// which then links none of it.
+void (*scriptNetCloseAllHook)(executable *ex) = NULL;
+void (*scriptNetFreeHook)(executable *ex) = NULL;
+
 void freeExecutable(executable *ex)
 {
     // the script's own tasks run its code: stopped before it goes
     scriptTasksFree(ex);
-    scriptNetFree(ex);
+    if (scriptNetFreeHook != NULL)
+        scriptNetFreeHook(ex);
     if (ex->start_program != NULL)
     {
         freeExecutableCodeIn(ex->code_data != NULL ? ex->code_data : ex->start_program,

@@ -112,7 +112,12 @@ static ScriptNet *netOf(executable *ex, bool create)
     if (hostLock)
         g_net->lockSlots();
     if (ex->net == NULL && create)
+    {
         ex->net = new (std::nothrow_t{}) ScriptNet();
+        // from now on the library has sockets to close (script_net.h)
+        scriptNetCloseAllHook = scriptNetCloseAll;
+        scriptNetFreeHook = scriptNetFree;
+    }
     ScriptNet *table = (ScriptNet *)ex->net;
     if (hostLock)
         g_net->unlockSlots();
