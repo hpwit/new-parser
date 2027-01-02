@@ -4,6 +4,16 @@ What changed, newest first. The [README](README.md) is the guide to writing scri
 
 ## Unreleased
 
+### A float stored before a call is no longer lost; loops and array elements cost less
+
+- **A float variable kept in the function's frame and stored right before a call without arguments was lost**: in `float dt = ms * 0.001; int k = readKey(); ... move(dt);` the optimizer took the store for a register saved across the call whose restore had gone, and removed it with the computation; `dt` was then whatever the frame held, 0 most of the time. It needs a function with more variables than registers, which is how a game's main loop found it (everything timed stood still). On both processors, in every version with the optimizer's call saves. A save is now removed only when no line of the function loads its slot.
+- **`a[i] = f(a[i])` works out the element's address once**, and a sum or a difference worked out twice in a straight run of lines is worked out once (`shareRepeatedValues()`).
+- **A `while` loop jumps once a turn, not twice**: its test is copied to the end of the loop, as a `for` already had it (`rotateWhileLoops()`), when the test is short.
+- **An index scaled after a loop** folds into one instruction where the function's liveness, not only the lines after, says the index is no longer needed.
+- **RISC-V: no loop counter of its own** (a hardware loop has none there: the compare and branch the loop already has is shorter), and **a function that returns its first parameter after a call** (`int f(int a, int b) { b = g(1); return a; }`) returned the call's result: found by the random programs.
+- **Speed**, instructions counted on the emulated ESP32-S3 (`test/bench`): matrix product of floats -27 %, quicksort -11 %, spectral -4 %, n-queens, text and idct -2.5 to -3.5 %, none of the 21 slower; against C++ `-O2` the mean goes from 1.42 to 1.38 times. On a board, the best of several runs, the same sums: pixel loops -11 % on the S3 and -19 % on the S31, a sort -6 % and -7 %, the matrix product -23 % and -22 %, a plain `while` -7 % and -27 %. A large script compiles in the same time (+2 %).
+- Tests: `float_store_before_call`, `returned_parameter_across_call` and `returned_parameter_across_loop_call` in `test/fuzz/regressions` (each fails with the compiler before); the 96 saved programs and 400 random ones give the same numbers as in C on both processors; `test/bench/baseline.json` is the new counts.
+
 ### Macros with parameters, #if and #ifdef, sizeof
 
 More of the C one already has compiles as it is.

@@ -1256,6 +1256,17 @@ void translateFunction(Text *text, int from, int to)
         }
     }
 
+    // `int f(int a, int b) { b = g(1); return a; }` names a2 nowhere and
+    // returns it all the same: kept through the calls as an argument read
+    // later is (retw reads it, neededAt() knows), and given back at the end
+    if (!now.leaf && !uses[2])
+    {
+        const char *name = text->getText(from);
+        const char *open = name != NULL ? strchr(name, '(') : NULL;
+        if (open != NULL && open[1] != ')')
+            uses[2] = true;
+    }
+
     // where each of its registers is
     now.savedCount = 0;
     now.savesRa = !now.leaf;

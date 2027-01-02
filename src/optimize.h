@@ -103,6 +103,9 @@ void allocateLoopRegisters(Text *text);
 // addx2/addx4/addx8 for the scale-then-add-base addressing chains the
 // codegen emits (see optimize.cpp): runs last, after the register passes.
 void foldAddressScales(Text *text);
+// The second of two identical sums in a straight run becomes a copy of
+// the first (`a[i] = f(a[i])`: one address, not two). See optimize.cpp.
+void shareRepeatedValues(Text *text);
 
 // slides an independent ALU line between a load and its next-line user,
 // hiding the one-cycle load-use stall (see optimize.cpp). Runs last.
@@ -112,6 +115,10 @@ void scheduleLoadUse(Text *text);
 // zero-overhead loops (`loop`): no limit reload, no taken branch per
 // iteration. Runs last. See optimize.cpp.
 void zeroOverheadLoops(Text *text);
+// A while loop left with its test at the head gets a copy of the test at
+// its end, in place of the jump back: one jump a turn, not two. See
+// optimize.cpp.
+void rotateWhileLoops(Text *text);
 // int8_t loads, at the end of the optimizer: see optimize.cpp
 void lowerSignedByteLoads(Text *text);
 #endif

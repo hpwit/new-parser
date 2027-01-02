@@ -1,0 +1,120 @@
+{
+ "funcs": [
+  {
+   "name": "f0",
+   "params": [
+    "p0",
+    "p1"
+   ],
+   "body": [],
+   "ret": [
+    "lit",
+    1
+   ],
+   "pure": true
+  },
+  {
+   "name": "f1",
+   "params": [],
+   "body": [],
+   "ret": [
+    "lit",
+    1
+   ],
+   "pure": false
+  },
+  {
+   "name": "f2",
+   "params": [
+    "p0",
+    "p1",
+    "p2"
+   ],
+   "body": [
+    {
+     "kind": "for",
+     "var": "i2",
+     "count": 1,
+     "body": [
+      {
+       "kind": "assign",
+       "target": [
+        "var",
+        "p2"
+       ],
+       "op": "=",
+       "expr": [
+        "call",
+        "ext1",
+        [
+         [
+          "lit",
+          1
+         ]
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "ret": [
+    "var",
+    "p0"
+   ],
+   "pure": true
+  }
+ ],
+ "main": [
+  {
+   "kind": "decl",
+   "name": "l6",
+   "expr": [
+    "call",
+    "dv",
+    [
+     [
+      "call",
+      "f2",
+      [
+       [
+        "lit",
+        1
+       ],
+       [
+        "lit",
+        1
+       ],
+       [
+        "lit",
+        1
+       ]
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "kind": "assign",
+   "target": [
+    "idx",
+    "N",
+    [
+     [
+      "lit",
+      1
+     ],
+     [
+      "lit",
+      1
+     ]
+    ]
+   ],
+   "op": "=",
+   "expr": [
+    "var",
+    "l6"
+   ]
+  }
+ ],
+ "description": "RISC-V: the same with the call in a loop (for ... p2 = ext1(1); return p0;)"
+}

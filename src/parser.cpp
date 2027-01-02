@@ -937,12 +937,18 @@ void Parser::parse(Script *main_script, Tokens *__tks, bool checkOnly)
     allocateLoopRegisters(&content);
     PARSER_LOG("fold address scales")
     foldAddressScales(&content);
+    shareRepeatedValues(&content);
     removeBlankLines(&content);
     lowerSignedByteLoads(&content);
     PARSER_LOG("schedule loads")
     scheduleLoadUse(&content);
+#if !ASM_TARGET_RISCV
+    // (no loop register on RISC-V: a hardware loop there is a counter and
+    // its own branch, more than the compare and branch the loop has)
     PARSER_LOG("zero-overhead loops")
     zeroOverheadLoops(&content);
+#endif
+    rotateWhileLoops(&content);
     removeBlankLines(&content);
     releaseFlowCache();
     appendAsmFunctions(&content); // hand-written: never optimized

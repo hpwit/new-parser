@@ -1,0 +1,108 @@
+{
+ "funcs": [
+  {
+   "name": "f0",
+   "params": [
+    "p0"
+   ],
+   "body": [],
+   "ret": [
+    "lit",
+    1
+   ],
+   "pure": true
+  },
+  {
+   "name": "f1",
+   "params": [
+    "p0",
+    "p1",
+    "p2"
+   ],
+   "body": [
+    {
+     "kind": "assign",
+     "target": [
+      "var",
+      "p1"
+     ],
+     "op": "=",
+     "expr": [
+      "call",
+      "f0",
+      [
+       [
+        "lit",
+        1
+       ]
+      ]
+     ]
+    }
+   ],
+   "ret": [
+    "var",
+    "p0"
+   ],
+   "pure": true
+  },
+  {
+   "name": "f2",
+   "params": [
+    "p0",
+    "p1",
+    "p2",
+    "p3",
+    "p4",
+    "p5"
+   ],
+   "body": [],
+   "ret": [
+    "lit",
+    1
+   ],
+   "pure": true
+  }
+ ],
+ "main": [
+  {
+   "kind": "for",
+   "var": "i2",
+   "count": 2,
+   "body": [
+    {
+     "kind": "assign",
+     "target": [
+      "idx",
+      "B",
+      [
+       [
+        "lit",
+        1
+       ]
+      ]
+     ],
+     "op": "=",
+     "expr": [
+      "call",
+      "f1",
+      [
+       [
+        "lit",
+        52094
+       ],
+       [
+        "lit",
+        1
+       ],
+       [
+        "lit",
+        1
+       ]
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "description": "RISC-V: a function that returns its first parameter without naming it, after a call (p1 = f0(1); return p0;), returned the call's result: a2 was neither kept through the call nor given back"
+}

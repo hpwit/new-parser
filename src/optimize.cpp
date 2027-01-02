@@ -3275,18 +3275,89 @@ static bool isRegisterCopy(const char *op, char **ops, int m)
            regBitOf(ops[0]) && regBitOf(ops[1]);
 }
 
+// The frame slots a function loads from (`l.. x,a1,N`), for the rules that
+// remove a store nothing reads. `ok` is false when the frame's address is
+// used some other way: nothing is known about its slots then.
+struct FrameLoads
+{
+    int *off = NULL, *line = NULL;
+    int n = 0;
+    bool ok = true;
+};
+
+static void frameLoadsOf(LineFlow *f, FrameLoads *out)
+{
+    char buf[160];
+    char *op, *ops[4];
+    int room = 0;
+    for (int i = 1; i < f->n && out->ok; i++)
+    {
+        if (((f->use[i] | f->def[i]) & 2) == 0 || f->line[i][0] == 0)
+            continue;
+        copyLine(buf, sizeof(buf), f->line[i]);
+        int m = splitInstruction(buf, &op, ops);
+        if (m != 3 || strcmp(ops[1], "a1") != 0 || strcmp(ops[0], "a1") == 0 || (op[0] != 'l' && op[0] != 's'))
+            out->ok = false;
+        else if (op[0] == 'l')
+        {
+            if (out->n == room)
+            {
+                room = room == 0 ? 64 : room * 2;
+                int *off = (int *)realloc(out->off, sizeof(int) * room);
+                int *line = off != NULL ? (int *)realloc(out->line, sizeof(int) * room) : NULL;
+                if (off != NULL)
+                    out->off = off;
+                if (line != NULL)
+                    out->line = line;
+                if (off == NULL || line == NULL)
+                {
+                    out->ok = false;
+                    break;
+                }
+            }
+            out->off[out->n] = atoi(ops[2]);
+            out->line[out->n++] = i;
+        }
+    }
+}
+
+static void freeFrameLoads(FrameLoads *loads)
+{
+    free(loads->off);
+    free(loads->line);
+    loads->off = loads->line = NULL;
+    loads->n = 0;
+}
+
+// Whether a line still there loads from the four bytes at `off` (true also
+// when nothing is known about the frame).
+static bool frameSlotLoaded(const FrameLoads *loads, LineFlow *f, int off)
+{
+    if (!loads->ok)
+        return true;
+    for (int k = 0; k < loads->n; k++)
+        if (loads->off[k] > off - 4 && loads->off[k] < off + 4 && f->line[loads->line[k]][0] != 0)
+            return true;
+    return false;
+}
+
 // Float registers kept across a call are stored right before it
 // (`ssi fN,a1,X`) and loaded right after (`lsi fN,a1,X`), by
 // promoteFrameSlots() and preserveAcrossCalls(), whether or not the value
 // is still needed. Removes a restore whose register is not read again
-// before being rewritten, with its save, and a save whose restore is
-// gone; a save and its restore are matched by their slot. Returns how
-// many lines it removed.
+// before being rewritten, and its save when no other line of the function
+// loads the slot: a float variable that lives in the frame is stored
+// before a call the same way (`float dt = ms * 0.001; int k = readKey();`)
+// and read much later, and its store went as a save without a restore.
+// A save and its restore are matched by their slot. Returns how many
+// lines it removed.
 static int pruneCallSaves(Text *text, int start, LineFlow *f)
 {
     int removed = 0;
     char buf[160], buf2[160];
     char *op, *ops[4], *op2, *ops2[4];
+    FrameLoads loads;
+    bool loadsKnown = false;
     for (int c = 0; c < f->n; c++)
     {
         if (!isCallLine(f->line[c]))
@@ -3328,11 +3399,22 @@ static int pruneCallSaves(Text *text, int start, LineFlow *f)
                 f->line[match] = "";
                 removed++;
             }
+            // the save itself: only when the slot is one no line reads
+            // (and not a call's argument past the sixth, which the called
+            // function reads)
+            if (!loadsKnown)
+            {
+                frameLoadsOf(f, &loads);
+                loadsKnown = true;
+            }
+            if (atoi(ops[2]) < _START_2 || frameSlotLoaded(&loads, f, atoi(ops[2])))
+                continue;
             text->replaceText(start + sv, " ");
             f->line[sv] = "";
             removed++;
         }
     }
+    freeFrameLoads(&loads);
     return removed;
 }
 
@@ -3583,25 +3665,9 @@ static int tidyFunction(Text *text, int start, int end)
     // Float saves (`ssi fN,a1,X`) to a slot nothing loads any more -- their
     // restores went just above -- go too, unless the frame's address is
     // used some other way.
-    bool frameOk = true;
-    int loaded[64], nloaded = 0;
-    for (int i = 1; i < f.n && frameOk; i++)
-    {
-        if (((f.use[i] | f.def[i]) & 2) == 0 || f.line[i][0] == 0)
-            continue;
-        copyLine(buf, sizeof(buf), f.line[i]);
-        int m = splitInstruction(buf, &op, ops);
-        if (m != 3 || strcmp(ops[1], "a1") != 0 || strcmp(ops[0], "a1") == 0 || (op[0] != 'l' && op[0] != 's'))
-            frameOk = false;
-        else if (op[0] == 'l')
-        {
-            if (nloaded == 64)
-                frameOk = false;
-            else
-                loaded[nloaded++] = atoi(ops[2]);
-        }
-    }
-    for (int i = 1; i < f.n && frameOk; i++)
+    FrameLoads loads;
+    frameLoadsOf(&f, &loads);
+    for (int i = 1; i < f.n && loads.ok; i++)
     {
         if (strncmp(f.line[i], "ssi ", 4) != 0)
             continue;
@@ -3612,15 +3678,13 @@ static int tidyFunction(Text *text, int start, int end)
         int off = atoi(ops[2]);
         if (off < _START_2)
             continue; // a call's argument past the sixth, read by the called function
-        bool read = false;
-        for (int k = 0; k < nloaded && !read; k++)
-            read = loaded[k] > off - 4 && loaded[k] < off + 4;
-        if (read)
+        if (frameSlotLoaded(&loads, &f, off))
             continue;
         text->replaceText(start + i, " ");
         f.line[i] = "";
         changes++;
     }
+    freeFrameLoads(&loads);
     // `bge a4,a14,skip; j label_4; skip:` -> `blt a4,a14,label_4` (the
     // assembler puts the jump back if the branch cannot reach).
     static const char *const inverse[][2] = {{"blt", "bge"}, {"bge", "blt"}, {"bltu", "bgeu"}, {"bgeu", "bltu"},
@@ -3828,6 +3892,144 @@ static int packTemporaries(Text *text, int start, int end)
     return renamed;
 }
 
+// ---- a loop's test at its end ----
+//
+// A while loop tests at its head and jumps back to it: two jumps taken a
+// turn where one does. The test is said again in place of the jump back,
+// its last branch turned round to go to the body:
+//
+//     label_6_while:                 label_6_while:
+//       blt a4,a14,label_6_end         blt a4,a14,label_6_end
+//       (the body)                   label_rot_0:
+//       j label_6_while        ->      (the body)
+//     label_6_end:                     bge a4,a14,label_rot_0
+//                                    label_6_end:
+//
+// The test is the straight run from the head to its last branch, every
+// branch of it going to a label that follows the jump back (so where the
+// copy's branches go is where falling out of it goes too): `a && b` is two
+// such branches, and a test of more than `maxTest` lines stays as it is
+// (each line of it is there twice afterwards). The head keeps its labels:
+// a `continue` still goes through the first copy. The assembler puts a
+// jump back if the new branch cannot reach. Returns the lines added.
+static int rotCount = 0;
+
+static const char *inverseBranch(const char *line, size_t opLen)
+{
+    static const char *const inverse[][2] = {
+        {"blt", "bge"},     {"bge", "blt"},   {"bltu", "bgeu"}, {"bgeu", "bltu"}, {"beq", "bne"},   {"bne", "beq"},
+        {"blti", "bgei"},   {"bgei", "blti"}, {"beqi", "bnei"}, {"bnei", "beqi"}, {"beqz", "bnez"}, {"bnez", "beqz"},
+        {"bltz", "bgez"},   {"bgez", "bltz"}, {"bltui", "bgeui"}, {"bgeui", "bltui"}, {"bt", "bf"}, {"bf", "bt"}};
+    for (size_t k = 0; k < sizeof(inverse) / sizeof(inverse[0]); k++)
+        if (strlen(inverse[k][0]) == opLen && strncmp(line, inverse[k][0], opLen) == 0)
+            return inverse[k][1];
+    return NULL;
+}
+
+static int rotateLoops(Text *text, int start, int end)
+{
+    const int maxTest = 8;
+    int added = 0;
+    for (int t = start; t < end; t++)
+    {
+        const char *lt = pastBlanks(*text->getChildAtPos(t));
+        if (lt[0] != 'j' || lt[1] != ' ')
+            continue;
+        char target[64];
+        trimmedLine(lt + 2, target, sizeof(target));
+        const size_t tl = strlen(target);
+        if (tl == 0)
+            continue;
+        // the loop's head, above
+        int h = -1;
+        for (int k = t - 1; k >= start && t - k < 400; k--)
+        {
+            const char *lk = pastBlanks(*text->getChildAtPos(k));
+            if (lk[0] == target[0] && strncmp(lk, target, tl) == 0 && lk[tl] == ':')
+            {
+                h = k;
+                break;
+            }
+        }
+        if (h < 0)
+            continue;
+        // the labels after the jump back: where the test leaves to
+        char leave[4][64];
+        int nleave = 0;
+        for (int k = t + 1; k < end; k++)
+        {
+            const char *lk = pastBlanks(*text->getChildAtPos(k));
+            if (lk[0] == 0)
+                continue;
+            const char *colon = strchr(lk, ':');
+            if (colon == NULL || nleave == 4 || (size_t)(colon - lk) >= sizeof(leave[0]) || lk[0] == '@')
+                break;
+            memcpy(leave[nleave], lk, colon - lk);
+            leave[nleave][colon - lk] = 0;
+            nleave++;
+        }
+        if (nleave == 0)
+            continue;
+        // the test: from the head's labels to the last branch that leaves
+        int test[maxTest], ntest = 0, nlast = 0;
+        for (int k = h + 1; k < t && ntest < maxTest; k++)
+        {
+            const char *lk = pastBlanks(*text->getChildAtPos(k));
+            if (lk[0] == 0)
+                continue;
+            if (strchr(lk, ':') != NULL)
+            {
+                if (ntest == 0)
+                    continue; // the head's other labels
+                break;
+            }
+            if (lk[0] == 'j' || isCallLine(lk) || strncmp(lk, "ret", 3) == 0 || strncmp(lk, "loop", 4) == 0 ||
+                strncmp(lk, "ee.", 3) == 0)
+                break;
+            test[ntest++] = k;
+            if (lk[0] != 'b')
+                continue;
+            const char *to = branchTarget(lk);
+            char name[64];
+            trimmedLine(to, name, sizeof(name));
+            bool leaves = false;
+            for (int e = 0; e < nleave && !leaves; e++)
+                leaves = strcmp(name, leave[e]) == 0;
+            if (!leaves || inverseBranch(lk, strcspn(lk, " ")) == NULL)
+                break;
+            nlast = ntest;
+        }
+        if (nlast == 0)
+            continue;
+        ntest = nlast;
+        // the copy, in place of the jump back
+        char *body = string_format("label_rot_%d", rotCount++);
+        char *copy[maxTest];
+        for (int k = 0; k < ntest; k++)
+        {
+            const char *lk = pastBlanks(*text->getChildAtPos(test[k]));
+            if (k < ntest - 1)
+                copy[k] = strdup(lk);
+            else
+            {
+                const size_t opLen = strcspn(lk, " ");
+                const char *comma = strrchr(lk, ',');
+                copy[k] = string_format("%s%.*s,%s", inverseBranch(lk, opLen), (int)(comma - lk - opLen), lk + opLen,
+                                        body);
+            }
+        }
+        text->replaceText(t, copy[0]);
+        for (int k = 1; k < ntest; k++)
+            text->addAfter(t + k - 1, copy[k]);
+        text->addAfter(test[ntest - 1], string_format("%s:", body));
+        free(body);
+        added += ntest;
+        end += ntest;
+        t += ntest;
+    }
+    return added;
+}
+
 void allocateLoopRegisters(Text *text)
 {
     char line[160];
@@ -3900,6 +4102,42 @@ void allocateLoopRegisters(Text *text)
             }
             end -= eraseBlankLines(text, i + 1, end);
         }
+    }
+}
+
+// rotateLoops() for every function, one at a time with the rest of the
+// program parked as allocateLoopRegisters() does: the lines it adds move
+// no line after the function. After zeroOverheadLoops(), which takes the
+// counted while loops as they are (nothing to jump back from is better
+// still) and leaves the others here.
+void rotateWhileLoops(Text *text)
+{
+    char line[160];
+    vect<char *> &lines = text->_texts;
+    lines.park(0);
+    text->version++; // see Text::version
+    while (lines.parked() > 0)
+    {
+        trimmedLine(lines.parkedFront(), line, sizeof(line));
+        lines.unpark(1);
+        if (!isFunctionLabel(line))
+            continue;
+        bool handWritten = strncmp(line, "@___", 4) == 0;
+        int i = text->size() - 1;
+        while (lines.parked() > 0)
+        {
+            const char *l = pastBlanks(lines.parkedFront());
+            if (l[0] == '@')
+            {
+                trimmedLine(l, line, sizeof(line));
+                if (isFunctionLabel(line))
+                    break;
+            }
+            lines.unpark(1);
+        }
+        text->version++;
+        if (!handWritten)
+            rotateLoops(text, i + 1, text->size());
     }
 }
 
@@ -3988,9 +4226,48 @@ static bool readsBeforeWrites(Text *text, int from, int reg)
     return true;   // the end of the buffer: give up
 }
 
+// Whether register `reg` is dead after line `t`, from the liveness of the
+// function `t` is in: asked when readsBeforeWrites() gave up at a label or
+// a branch (a scaled index right after a loop's end). `*f` is the flow of
+// the function starting after line `*fnLabel`, built at the first question
+// and kept for the next ones in the same function: the folds made since
+// only take reads of a register away before the line they rewrite, so
+// what it says of a later line still holds (a register it calls live may
+// have died: nothing folded, nothing wrong).
+static bool deadAfterLine(Text *text, int t, int reg, int fnLabel, LineFlow *f, int *flowOf, bool *flowOk)
+{
+    if (fnLabel < 0)
+        return false;
+    if (*flowOf != fnLabel)
+    {
+        if (*flowOf >= 0 && *flowOk)
+            freeFlow(f);
+        int end = fnLabel + 1;
+        while (end < text->size())
+        {
+            const char *l = *text->getChildAtPos(end);
+            if (l != NULL && l[0] == '@' && isFunctionLabel(l))
+                break;
+            end++;
+        }
+        *flowOf = fnLabel;
+        *flowOk = buildFlowFresh(text, fnLabel + 1, end, f);
+    }
+    if (!*flowOk)
+        return false;
+    int k = t - (fnLabel + 1);
+    if (k < 0 || k >= f->n)
+        return false;
+    return (f->liveOut[k] & (1u << reg)) == 0;
+}
+
 void foldAddressScales(Text *text)
 {
     int n = text->size();
+    int fnLabel = -1; // the line of the label of the function being read
+    LineFlow flow;
+    int flowOf = -1;
+    bool flowOk = false;
     // the significant (non-blank) lines, so the patterns read through
     // what earlier passes blanked
     for (int i = 0; i < n; i++)
@@ -3998,6 +4275,12 @@ void foldAddressScales(Text *text)
         const char *l0 = *text->getChildAtPos(i);
         if (l0 == NULL)
             continue;
+        if (l0[0] == '@')
+        {
+            if (isFunctionLabel(l0))
+                fnLabel = strncmp(l0, "@___", 4) == 0 ? -1 : i;
+            continue;
+        }
         int x, y, k = 0;
         int chain[3];
         int nchain = 0;
@@ -4063,11 +4346,102 @@ void foldAddressScales(Text *text)
             continue;
         // z == x: the addx itself redefines x, so what follows reads the
         // new value and the old one needs no liveness check
-        if (z != x && readsBeforeWrites(text, t + 1, x))
+        if (z != x && readsBeforeWrites(text, t + 1, x) &&
+            !deadAfterLine(text, t, x, fnLabel, &flow, &flowOf, &flowOk))
             continue;
         for (int c = 0; c < nchain; c++)
             text->replaceText(chain[c], " ");
         text->replaceText(t, string_format("addx%d a%d,a%d,a%d", 1 << k, z, y, base));
+    }
+    if (flowOf >= 0 && flowOk)
+        freeFlow(&flow);
+}
+
+// ---- a value worked out twice ----
+//
+// `a[i] = (a[i] >> 1) & m` works out the element's address for the store,
+// then again for the load:
+//
+//     addx2 a13,a2,a7              addx2 a13,a2,a7
+//     addx2 a15,a2,a7      ->      l16ui a15,a13,0
+//     l16ui a15,a15,0
+//
+// The second of two identical sums in a straight run -- no label, branch
+// or call between them, neither the first result nor the operands written
+// -- becomes a copy of the first, which tidyFunction() then folds into
+// the lines reading it (or leaves: a copy costs what the sum did). After
+// foldAddressScales(), which makes the addx the two lines share.
+static uint32_t mayWrite(const char *l);
+
+void shareRepeatedValues(Text *text)
+{
+    static const char *const sums[] = {"addx2", "addx4", "addx8", "add", "sub"};
+    const int window = 10; // lines looked at after a sum
+    int i = 0;
+    while (i < text->size())
+    {
+        const char *l = *text->getChildAtPos(i);
+        if (l == NULL || l[0] != '@' || !isFunctionLabel(l) || strncmp(l, "@___", 4) == 0)
+        {
+            i++;
+            continue;
+        }
+        int end = i + 1;
+        while (end < text->size())
+        {
+            const char *e = *text->getChildAtPos(end);
+            if (e != NULL && e[0] == '@' && isFunctionLabel(e))
+                break;
+            end++;
+        }
+        int copies = 0;
+        for (int p = i + 1; p < end; p++)
+        {
+            const char *lp = *text->getChildAtPos(p);
+            if (lp == NULL || (lp[0] != 'a' && lp[0] != 's'))
+                continue;
+            const char *op = NULL;
+            int d = 0, s1 = 0, s2 = 0;
+            for (size_t k = 0; k < sizeof(sums) / sizeof(sums[0]) && op == NULL; k++)
+                if (parseAluLine(lp, sums[k], true, &d, &s1, &s2))
+                    op = sums[k];
+            if (op == NULL || d == s1 || d == s2 || d > 15 || s1 > 15 || s2 > 15 || d < 2)
+                continue;
+            const uint32_t held = (1u << d) | (1u << s1) | (1u << s2);
+            int seen = 0;
+            for (int q = p + 1; q < end && seen < window; q++)
+            {
+                const char *lq = *text->getChildAtPos(q);
+                if (lq == NULL || lq[0] == 0 || (lq[0] == ' ' && lq[1] == 0))
+                    continue;
+                seen++;
+                if (strchr(lq, ':') != NULL || lq[0] == 'b' || lq[0] == 'j' || isCallLine(lq) ||
+                    strncmp(lq, "ret", 3) == 0 || strncmp(lq, "loop", 4) == 0)
+                    break;
+                int e, t1, t2;
+                if (parseAluLine(lq, op, true, &e, &t1, &t2) && t1 == s1 && t2 == s2 && e > 1 && e <= 15)
+                {
+                    if (e == d)
+                    {
+                        text->replaceText(q, " "); // the value is there already
+                        continue;
+                    }
+                    text->replaceText(q, string_format("mov a%d,a%d", e, d));
+                    copies++;
+                    if (e == s1 || e == s2)
+                        break;
+                    continue;
+                }
+                // (every register an instruction this pass does not know
+                // names counts as written: a vector load moves its address)
+                if (mayWrite(lq) & held)
+                    break;
+            }
+        }
+        for (int round = 0; copies > 0 && round < 4; round++)
+            if (tidyFunction(text, i + 1, end) == 0)
+                break;
+        i = end;
     }
 }
 
