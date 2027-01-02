@@ -149,6 +149,10 @@ void scriptHeaderEnd();
 bool scriptHeaderInclude(const char *name, int length);
 // A new script: no header included yet.
 void scriptHeadersNewScript();
+// Whether the sketch has a header of that name. For a host that puts files
+// into a script itself before the compile (XtOs32's #include "mine.sc"):
+// it leaves the line of such a name to the compiler.
+bool scriptHeaderKnown(const char *name);
 // The header a binding is in, NULL when every script has it.
 const char *scriptHeaderOf(int binding);
 // The sketch's headers, "net.h", "leds.h", in `into`; false when none.

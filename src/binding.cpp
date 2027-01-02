@@ -100,6 +100,8 @@ bool scriptHeaderInclude(const char *name, int length)
 
 void scriptHeadersNewScript() { scriptHeadersIncluded = 0; }
 
+bool scriptHeaderKnown(const char *name) { return name != NULL && headerFind(name, (int)strlen(name)) >= 0; }
+
 const char *scriptHeaderOf(int binding)
 {
     if (binding < 0 || binding >= binded_assets.size())

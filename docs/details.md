@@ -3304,6 +3304,8 @@ void scriptHeaderEnd();
 
 What is bound between the two calls is there only for the scripts that have the line `#include "name"` (or `<name>`): see [Headers](#headers-functions-for-the-scripts-that-ask-for-them). Up to 32 headers; the same name again adds to the same header.
 
+`bool scriptHeaderKnown(const char *name)` says whether the sketch has a header of that name: for a host that puts files into a script itself before the compile (XtOs32's `#include "mine.sc"`), which then leaves the line of such a name to the compiler.
+
 ```cpp
 scriptHeaderBegin("leds.h");
 bindFunction((char *)"void", (char *)"show", NULL, (void *)show);
