@@ -4,6 +4,17 @@ What changed, newest first. The [README](README.md) is the guide to writing scri
 
 ## Unreleased
 
+### `#include "net.h"`: the network for the scripts that ask for it, switched on with `#define USE_SCRIPT_NET`
+
+- **One line in the sketch**, `#define USE_SCRIPT_NET` before `#include "script_executable.h"`, as `USE_SCRIPT_UI` for the widgets: it links the network in (about 320 KB on an esp32) and offers it to scripts. Without it, none of the network is in the application.
+- **One line in the script**, `#include "net.h"` (or `<net.h>`): the script has `netConnect()` and the others. A script without the line does not have them: a call is an error that says "it is in "net.h": add the line #include "net.h"", and the script may give the names to functions of its own.
+- **A script with `#include "net.h"` in a sketch without the `#define` does not compile**: "the network is not in this program; its sketch needs the line #define USE_SCRIPT_NET before its #include".
+- **`registerNetworkBuiltins()` is unchanged**: the network for every script, without a line in the script (XtOs32, SolarOS's LiveScript). The line is accepted there and changes nothing, so one script compiles in both kinds of host. `registerNetworkHeader()` is what the `#define` calls, for a host that builds the library's sources itself.
+- **Headers of a sketch's own**: what is bound between `scriptHeaderBegin("leds.h")` and `scriptHeaderEnd()` (`binding.h`) is there for the scripts with `#include "leds.h"` only. No file is read: a header is a name for a group of linked functions and variables. `#include` was an error before; it still is for a name the sketch does not have, and the message lists the ones it has.
+- **The three network examples** ([NetHttpPing](examples/NetHttpPing), [NetTelnetChat](examples/NetTelnetChat), [NetUdp](examples/NetUdp)) use the two lines. NetTelnetChat's script did not compile since it was written: a parameter was named `from`, a reserved word; it is `sender` now.
+- **Tests**: a host test (headers, the network's, the messages, `registerNetworkBuiltins()` after `registerNetworkHeader()`); [NetHeader](test/qemu_full/NetHeader), a sketch for the emulated esp32 with `#define USE_SCRIPT_NET`; `test/qemu_full/run.sh` also fails when a sketch with the `#define` has no TLS in its application.
+- **Documented** in [Switching the network on](docs/details.md#switching-the-network-on) and [Headers](docs/details.md#headers-functions-for-the-scripts-that-ask-for-them).
+
 ### The network is linked only into the sketches that use it: 320 KB less in the others
 
 - **Every sketch carried lwIP's sockets, TLS and ping since 16 December**, used or not: 892 KB for [RainbowCompare](examples/RainbowCompare) on an esp32 where 571 KB do. The library closes a script's sockets when `main()` returns, when the script is killed and when it is freed, and it called `scriptNetCloseAll()` and `scriptNetFree()` directly for that, which was enough for the linker to keep the whole network. It now goes through two pointers, `scriptNetCloseAllHook` and `scriptNetFreeHook` (`script_net.h`), set when a script asks for its first socket. Nothing changes for a sketch that calls `registerNetworkBuiltins()`, nor for a host that calls the two functions itself.

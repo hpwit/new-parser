@@ -7,6 +7,7 @@
 //
 // Build/run with `make run` in this directory.
 #include "script_net.h"
+#include "runtime_functions.h"
 #include "script_ui.h"
 #include "shader.h"
 #include "vector_builtins.h"
@@ -1665,7 +1666,7 @@ static void runPreprocessorTest()
             {"#if 1\n#else\n#elif 1\n#endif\nvoid main()\n{\n}\n", "#elif after the #else", 3},
             {"#if 1 / 0\n#endif\nvoid main()\n{\n}\n", "can't be computed", 1},
             {"#ifndef BOARD\n#error give BOARD\n#endif\nvoid main()\n{\n}\n", "#error give BOARD", 2},
-            {"#include <stdio.h>\nvoid main()\n{\n}\n", "#include", 1},
+            {"#include <stdio.h>\nvoid main()\n{\n}\n", "#include \"stdio.h\"", 1},
             {"void main()\n{\n}\n#define LAST 3", NULL, 0},
             {"void main()\n{\n}\n#if 0\n}", "#endif of this #if is missing", 4},
             {"int a[4];\nint b[sizeof(a) / 2];\nvoid main()\n{\n   b[7] = sizeof(b);\n}\n", NULL, 0},
@@ -1700,6 +1701,134 @@ static void runPreprocessorTest()
         {
             printf("       the shader with macros: %d bytes, without: %d\n", (int)sizes[0], (int)sizes[1]);
             ok = false;
+        }
+        fflush(stdout);
+        _exit(ok ? 0 : 1);
+    }
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+    if (WIFSIGNALED(status))
+    {
+        failed++;
+        printf("[CRASH] %s (signal %d)\n", name, WTERMSIG(status));
+    }
+    else if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    {
+        passed++;
+        printf("[PASS] %s\n", name);
+    }
+    else
+    {
+        failed++;
+        printf("[FAIL] %s\n", name);
+    }
+}
+
+// Headers: what the sketch binds between scriptHeaderBegin() and
+// scriptHeaderEnd() is there for the scripts with the #include line only.
+static int headerLedCount() { return 64; }
+static int headerLedLevel = 7;
+static void runHeaderTest()
+{
+    const char *name = "#include \"net.h\": a sketch's header gives its functions to the scripts that include it only";
+    printf("RUNNING: %s\n", name);
+    fflush(stdout);
+
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        bool ok = true;
+        registerBuiltinRuntimeFunctions();
+        // before any header: the messages of a sketch without one
+        const char *none[][2] = {{"#include \"net.h\"\nvoid main()\n{\n}\n", "#define USE_SCRIPT_NET"},
+                                 {"#include \"leds.h\"\nvoid main()\n{\n}\n", "has no header"},
+                                 {"void main()\n{\n   netReady();\n}\n", "no function has that name"}};
+        for (int i = 0; i < 3; i++)
+        {
+            ScriptExecutable exe = parseScript(none[i][0]);
+            if (exe.isExeExists() || strstr(lastCompileError().message, none[i][1]) == NULL)
+            {
+                printf("       without a header: %s       gave: %s\n", none[i][0],
+                       exe.isExeExists() ? "compiled" : lastCompileError().message);
+                ok = false;
+            }
+            exe.free();
+        }
+        scriptHeaderBegin("leds.h");
+        bindFunction((char *)"int", (char *)"ledCount", NULL, (void *)headerLedCount);
+        bindVariable((char *)"int", (char *)"ledLevel", NULL, &headerLedLevel);
+        scriptHeaderEnd();
+        bindFunction((char *)"int", (char *)"always", NULL, (void *)headerLedCount);
+        registerNetworkHeader();
+        struct
+        {
+            const char *script;
+            const char *message; // a part of it; NULL: it compiles
+            int line;
+        } cases[] = {
+            {"#include \"leds.h\"\nint main()\n{\n   return ledCount() + ledLevel;\n}\n", NULL, 0},
+            {"#include <leds.h>\nint main()\n{\n   return ledCount();\n}\n", NULL, 0},
+            {"   #  include   \"leds.h\"   // the lights\nint main()\n{\n   return ledCount();\n}\n", NULL, 0},
+            {"int main()\n{\n   return ledCount();\n}\n", "add the line #include \"leds.h\"", 3},
+            {"int main()\n{\n   return ledLevel;\n}\n", "add the line #include \"leds.h\"", 3},
+            // what is bound outside a header is there as before
+            {"int main()\n{\n   return always();\n}\n", NULL, 0},
+            // a header is for the script that includes it: the next one starts without
+            {"int main()\n{\n   return ledCount();\n}\n", "add the line #include \"leds.h\"", 3},
+            // without the line the names are free
+            {"int ledCount()\n{\n   return 3;\n}\nint ledLevel;\nint main()\n{\n   return ledCount() + ledLevel;\n}\n", NULL, 0},
+            {"int netConnect(int a)\n{\n   return a;\n}\nint main()\n{\n   return netConnect(4);\n}\n", NULL, 0},
+            // the network
+            {"#include \"net.h\"\nint main()\n{\n   int c = netConnect(\"example.com\", 80);\n   netClose(c);\n   return netReady();\n}\n", NULL, 0},
+            {"int main()\n{\n   return netConnect(\"example.com\", 80);\n}\n", "add the line #include \"net.h\"", 3},
+            {"int main()\n{\n   return netReady();\n}\n", "add the line #include \"net.h\"", 3},
+            // one header does not give the other's
+            {"#include \"leds.h\"\nint main()\n{\n   return netReady();\n}\n", "add the line #include \"net.h\"", 4},
+            {"#include \"leds.h\"\n#include \"net.h\"\nint main()\n{\n   return netReady() + ledCount();\n}\n", NULL, 0},
+            // left out by an #if: not included
+            {"#if 0\n#include \"net.h\"\n#endif\nint main()\n{\n   return netReady();\n}\n", "add the line #include \"net.h\"", 6},
+            // not the sketch's
+            {"#include <stdio.h>\nint main()\n{\n   return 0;\n}\n", "it has \"leds.h\", \"net.h\"", 1},
+            {"#include net.h\nint main()\n{\n   return 0;\n}\n", "followed by a header's name", 1},
+            {"#include \"\"\nint main()\n{\n   return 0;\n}\n", "followed by a header's name", 1},
+        };
+        for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++)
+        {
+            ScriptExecutable exe = parseScript(cases[i].script);
+            const CompileError &e = lastCompileError();
+            const bool compiled = exe.isExeExists();
+            if (compiled != (cases[i].message == NULL) ||
+                (!compiled && (strstr(e.message, cases[i].message) == NULL || e.line != cases[i].line)))
+            {
+                printf("       %s       gave: %s, line %d\n", cases[i].script, compiled ? "compiled" : e.message, compiled ? 0 : e.line);
+                ok = false;
+            }
+            exe.free();
+        }
+        // registerNetworkBuiltins() after it: every script has the network, and the line still compiles
+        registerNetworkBuiltins();
+        const char *after[] = {"int main()\n{\n   return netReady();\n}\n", "#include \"net.h\"\nint main()\n{\n   return netReady();\n}\n",
+                               "int main()\n{\n   return netConnect(\"example.com\", 80);\n}\n"};
+        for (int i = 0; i < 3; i++)
+        {
+            ScriptExecutable exe = parseScript(after[i]);
+            if (!exe.isExeExists())
+            {
+                printf("       after registerNetworkBuiltins(): %s       gave: %s\n", after[i], lastCompileError().message);
+                ok = false;
+            }
+            exe.free();
+        }
+        // the header's own are still for the scripts with the line
+        {
+            ScriptExecutable exe = parseScript("int main()\n{\n   return ledCount();\n}\n");
+            if (exe.isExeExists())
+            {
+                printf("       after registerNetworkBuiltins(): ledCount() without its line compiled\n");
+                ok = false;
+            }
+            exe.free();
         }
         fflush(stdout);
         _exit(ok ? 0 : 1);
@@ -6050,6 +6179,7 @@ int main()
     runNamedBindingParametersTest();
     runDefineCommentTest();
     runPreprocessorTest();
+    runHeaderTest();
     runDeepExpressionTest();
     runNamesAndStructLimitTest();
     runShaderTest();

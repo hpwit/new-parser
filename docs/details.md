@@ -1695,7 +1695,7 @@ SWAP(int, x, y)
 
 The condition is made of whole numbers, names given by `#define` (another name counts 0), `defined(NAME)`, `!`, `~`, `* / %`, `+ -`, `<< >>`, comparisons, `&`, `|`, `&&`, `||` and parentheses, **with C's priorities** (in the rest of a script `&&` and `||` have the same one). There is no `^` there, and a `const` or `enum` name is not known: these lines are read before the script is.
 
-`#undef NAME` forgets a name; a `#define` given again replaces the first; `#error text` stops the compile with this text; `#pragma` and `#warning` are ignored. `#include` is an error: a script is one text (the program that gives it can put the files together before, as XtOs32 does). All this works in shaders and vector functions too.
+`#undef NAME` forgets a name; a `#define` given again replaces the first; `#error text` stops the compile with this text; `#pragma` and `#warning` are ignored. `#include "net.h"` (or `<net.h>`) gives the script [a header of the sketch's](#headers-functions-for-the-scripts-that-ask-for-them): a group of linked functions, the network's for `net.h`. No file is read, a script is one text (the program that gives it can put the files together before, as XtOs32 does), and a header the sketch does not have is an error. All this works in shaders and vector functions too.
 
 ## sizeof
 
@@ -2509,18 +2509,20 @@ Up to 8 scripts (`#define SCRIPT_SCHEDULER_MAX` before including the header for 
 
 # The network: TCP, TLS, UDP, ping
 
-Scripts can use the network (esp32): connect to a server, serve clients (a telnet chat...), send and receive UDP, resolve names, ping. The sketch brings the network up (Wi-Fi...) and opts in with `registerNetworkBuiltins()` before compiling; the functions are not there otherwise, because every bound function's declaration takes memory during each compile. The network's code (lwIP's sockets, TLS, ping) is also 321KB of the application's flash, which only a sketch that calls `registerNetworkBuiltins()` carries: see [what a sketch carries](#what-a-sketch-carries).
+Scripts can use the network (esp32): connect to a server, serve clients (a telnet chat...), send and receive UDP, resolve names, ping. Two lines switch it on, one in the sketch and one in the script:
 
 ```cpp
 #include <WiFi.h>
-#include "script_net.h"
+#define USE_SCRIPT_NET                 // before the include: the network for scripts
+#include "script_executable.h"
 ...
-WiFi.begin(ssid, password);            // the sketch's network
-registerNetworkBuiltins();             // then compile: the net functions are there
+WiFi.begin(ssid, password);            // the sketch brings the network up
 ScriptExecutable exec = parseScript(script);
 ```
 
 ```c
+#include "net.h"                       // this script uses the network
+
 uint8_t buf[257];
 
 int main()
@@ -2565,6 +2567,41 @@ int main()
 - **127.0.0.1** for a script talking to itself: lwIP does not bring the board's own Wi-Fi address back to it.
 - A network whose DHCP gives a DNS server that does not answer leaves `netConnect("name", ...)` at -1 ("no such host"); give the board another (8.8.8.8, see the test).
 - Wi-Fi and the compiler take more than the default 1.3 MB app partition: a 3 MB one (*Huge APP*...).
+
+## Switching the network on
+
+The network's code (lwIP's sockets, TLS, ping) is 321KB of the application's flash: see [what a sketch carries](#what-a-sketch-carries). So it is in a sketch only when the sketch asks for it, and in a script only when the script asks for it.
+
+|The sketch has|A script with `#include "net.h"`|A script without that line|
+|---|---|---|
+|`#define USE_SCRIPT_NET` before the include|has the `net...` functions|does not have them: a call of `netConnect()` is an error that says which line to add. It may give the name to a function of its own|
+|neither (the default)|does not compile: "the network is not in this program; its sketch needs the line #define USE_SCRIPT_NET before its #include"|compiles as before; none of the network is in the application|
+|`registerNetworkBuiltins()` (`script_net.h`)|has them, the line changes nothing|has them too|
+
+`#define USE_SCRIPT_NET` works like `#define USE_SCRIPT_UI`: it must come before `#include "script_executable.h"`, in the file that includes it. A host that builds the library's sources itself can call `registerNetworkHeader()` (`script_net.h`) instead, once, before the first compile. `registerNetworkBuiltins()` is the way from before: the network for every script of the sketch, without a line in the script; a host that has the network anyway (XtOs32, SolarOS's LiveScript) keeps it. A script written with `#include "net.h"` compiles in the three cases where the network is there.
+
+## Headers: functions for the scripts that ask for them
+
+`net.h` is not a file: it is the name of a group of linked functions. A sketch can make groups of its own, with `scriptHeaderBegin()` and `scriptHeaderEnd()` (`binding.h`) around what it links:
+
+```cpp
+scriptHeaderBegin("leds.h");
+bindFunction("void", "show", NULL, (void *)show);
+bindVariable("int", "brightness", NULL, &brightness);
+scriptHeaderEnd();
+```
+
+```c
+#include "leds.h"                      // or <leds.h>
+
+void main()
+{
+   brightness = 40;
+   show();
+}
+```
+
+A script without the line does not see `show()` nor `brightness`, and can use the two names for its own; calling `show()` there stops the compile with "it is in "leds.h": add the line #include "leds.h"". What is linked outside a header is there for every script, as before. A header lasts one compile: the next script starts without any. Up to 32 headers; a name given twice is the same header, so a header can be filled in several places. `#include` of a name the sketch does not have is an error that lists the ones it has.
 
 Examples: [NetHttpPing](../examples/NetHttpPing) (HTTP, HTTPS and ping), [NetTelnetChat](../examples/NetTelnetChat) (a telnet chat server for 4), [NetUdp](../examples/NetUdp) (UDP broadcasts). Test: `test/board_s3/NetTest`, which asks for the Wi-Fi network on the serial port.
 
@@ -2873,11 +2910,11 @@ The application of [RainbowCompare](../examples/RainbowCompare) (the compiler, o
 |the same with the network linked in|892KB|
 |of which the library's own code and constants|275KB|
 
-**The network is only in the sketches that ask for it.** It is lwIP's sockets (90KB), TLS (mbedTLS and esp-tls, 218KB) and ping, 321KB of the application in all. A sketch that calls `registerNetworkBuiltins()` carries them; one that does not links none of it. The library closes a script's sockets when `main()` returns, when the script is killed and when it is freed; it does so through two pointers, `scriptNetCloseAllHook` and `scriptNetFreeHook` (`script_net.h`), which are empty until a script asks for its first socket. (From 16 December 2026 to 2 January 2027 it called the two functions directly, and that alone linked the whole network into every sketch.) A host that stops scripts itself calls `scriptNetCloseAll()` and `scriptNetFree()` as before. The tasks a script starts (`startTask()`...) are 4KB and always there.
+**The network is only in the sketches that ask for it.** It is lwIP's sockets (90KB), TLS (mbedTLS and esp-tls, 218KB) and ping, 321KB of the application in all. A sketch that has the line `#define USE_SCRIPT_NET` (or calls `registerNetworkBuiltins()` or `registerNetworkHeader()`) carries them; one that does not links none of it, and a script with `#include "net.h"` does not compile there. The library closes a script's sockets when `main()` returns, when the script is killed and when it is freed; it does so through two pointers, `scriptNetCloseAllHook` and `scriptNetFreeHook` (`script_net.h`), which are empty until a script asks for its first socket. (From 16 December 2026 to 2 January 2027 it called the two functions directly, and that alone linked the whole network into every sketch.) A host that stops scripts itself calls `scriptNetCloseAll()` and `scriptNetFree()` as before. The tasks a script starts (`startTask()`...) are 4KB and always there.
 
 **Size can cost speed.** On the esp32 a direct call reaches 512KB. When the application grows, the linker can place a library's function further than that from the sketch's code, and the call becomes a load of the address and an indirect call: 3 cycles more. With the network linked in, `hsv()` was 559KB away from FastLED's `hsv2rgb_rainbow()`, which is 12.5ns more per pixel: the rainbow, the Mandelbrot and the bouncing balls were 1 to 2.6% slower than the figures above, the script and the native code alike (rainbow: 7.23ms and 7.28ms a frame for 7.08ms and 7.12ms). A script's own code is not concerned, it runs from RAM and calls the host through full addresses: `fib(40)` and the Game of Life kept their times to the millisecond. If a sketch of yours is a little slower after it grew, this is the first thing to look at.
 
-Two checks keep it so: `test/qemu_full/run.sh` fails when a sketch that does not include `script_net.h` has TLS in its application, and [NetCleanup](../test/qemu_full/NetCleanup) checks on an emulated esp32, with a network of its own that only counts, that a script's sockets are closed in the three cases above.
+Two checks keep it so: `test/qemu_full/run.sh` fails when a sketch that neither has `#define USE_SCRIPT_NET` nor includes `script_net.h` has TLS in its application (and when one that has the `#define` has none), [NetHeader](../test/qemu_full/NetHeader) checks that `#include "net.h"` gives the network to the scripts that have the line only, and [NetCleanup](../test/qemu_full/NetCleanup) checks on an emulated esp32, with a network of its own that only counts, that a script's sockets are closed in the three cases above.
 
 ---
 
@@ -3257,6 +3294,24 @@ Points an already bound name at another function or variable, for the scripts lo
 | `BIND_STRUCT(type, field1, ...)` | Binds a struct defined anywhere, a library's header included, from its fields in order (up to 16); `true` once bound, `false` with the reason printed when the layout wouldn't match. |
 
 See [Structures](#structures).
+
+### `scriptHeaderBegin()`, `scriptHeaderEnd()`
+
+```cpp
+void scriptHeaderBegin(const char *name);
+void scriptHeaderEnd();
+```
+
+What is bound between the two calls is there only for the scripts that have the line `#include "name"` (or `<name>`): see [Headers](#headers-functions-for-the-scripts-that-ask-for-them). Up to 32 headers; the same name again adds to the same header.
+
+```cpp
+scriptHeaderBegin("leds.h");
+bindFunction((char *)"void", (char *)"show", NULL, (void *)show);
+scriptHeaderEnd();
+// the script: #include "leds.h"
+```
+
+The network is such a header, `net.h`: `#define USE_SCRIPT_NET` before `#include "script_executable.h"`, or `registerNetworkHeader()` (`script_net.h`), gives it to the sketch; `registerNetworkBuiltins()` gives the network to every script instead. See [Switching the network on](#switching-the-network-on).
 
 ## Runtime errors `runtime_functions.h`
 

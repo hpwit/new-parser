@@ -1016,7 +1016,8 @@ static bool boundAsPointer(const char *name)
 {
     for (int i = 0; i < binded_assets.size(); i++)
     {
-        if (binded_assets[i].type != value || strcmp(extern_text.getText(binded_assets[i].shortname_ref), name) != 0)
+        if (binded_assets[i].type != value || !bindingThere(binded_assets[i]) ||
+            strcmp(extern_text.getText(binded_assets[i].shortname_ref), name) != 0)
             continue;
         const char *sign = extern_text.getText(binded_assets[i].sign_ref);
         const char *at = strstr(sign, name);
@@ -2582,6 +2583,7 @@ static void describeMissingFunction(const char *wanted)
     const char *paren = strchr(wanted, '(');
     int len = paren ? (int)(paren - wanted) : (int)strlen(wanted);
     int found = 0;
+    const char *header = NULL; // one the script has not included has it
     for (int pass = 0; pass < 2; pass++)
     {
         int count = pass == 0 ? functions.children_size() : binded_assets.size();
@@ -2598,12 +2600,20 @@ static void describeMissingFunction(const char *wanted)
             }
             if (sig == NULL || strncmp(sig, wanted, len) != 0 || sig[len] != '(')
                 continue;
+            if (pass == 1 && !bindingThere(binded_assets[i]))
+            {
+                header = scriptHeaderOf(i);
+                continue;
+            }
             readableSignature(sig, text, sizeof(text));
             n += snprintf(error_detail + n, sizeof(error_detail) - n, "%s%s", found ? ", " : "; there is ", text);
             found++;
         }
     }
-    if (found == 0)
+    if (found == 0 && header != NULL)
+        snprintf(error_detail + n, sizeof(error_detail) - n, "; it is in \"%s\": add the line #include \"%s\"", header,
+                 header);
+    else if (found == 0)
         snprintf(error_detail + n, sizeof(error_detail) - n, "; no function has that name");
 }
 
@@ -2655,7 +2665,7 @@ void Parser::parseFunctionCall()
         // bound function may take them
         bool bound = false;
         for (int i = 0; i < binded_assets.size() && !bound; i++)
-            bound = binded_assets[i].type == function &&
+            bound = binded_assets[i].type == function && bindingThere(binded_assets[i]) &&
                     strcmp(extern_text.getText(binded_assets[i].sign_ref), byteSignature) == 0;
         findFunction(&functions, byteSignature);
         if (search_result != NULL || bound)
@@ -2690,6 +2700,8 @@ void Parser::parseFunctionCall()
                 // printf("comparing %s ,%s \n\r", external_links[i].signature.c_str(), external_links[i].signature.c_str());
                 //   bool
                 found = false;
+                if (!bindingThere(binded_assets[i]))
+                    continue; // in a header the script has not included
 
                 // the varargs marker is in the parameters, not the name
                 const char *sig = extern_text.getText(binded_assets[i].sign_ref);
@@ -2942,7 +2954,12 @@ __attribute__((noinline)) void Parser::rewriteTaskCall()
             which = (int)i;
     // a bound function that takes the script's _handle_ (addHandleFunction():
     // netConnect()...): only the handle added
-    const bool handleOnly = which < 0 && isHandleFunction(text);
+    bool handleOnly = which < 0 && isHandleFunction(text);
+    // (not one in a header the script has not included: the name is free)
+    for (int i = 0; i < binded_assets.size() && handleOnly; i++)
+        if (binded_assets[i].type == function && !bindingThere(binded_assets[i]) &&
+            strcmp(extern_text.getText(binded_assets[i].shortname_ref), text) == 0)
+            handleOnly = false;
     // a bound function one of whose arguments is a function of the script
     // (addCallbackFunction(): uiOnPress(button, onPlus))
     const int callbackAt = which < 0 ? callbackArgument(text) : -1;
@@ -2965,7 +2982,8 @@ __attribute__((noinline)) void Parser::rewriteTaskCall()
     for (int i = 0; i < binded_assets.size() && which >= 0; i++)
     {
         const char *sig = extern_text.getText(binded_assets[i].sign_ref);
-        if (binded_assets[i].type == function && strncmp(sig, text, len) == 0 && sig[len] == '(')
+        if (binded_assets[i].type == function && bindingThere(binded_assets[i]) && strncmp(sig, text, len) == 0 &&
+            sig[len] == '(')
             return;
     }
     const bool start = strcmp(text, "startTask") == 0, startOn = strcmp(text, "startTaskOn") == 0;
@@ -5446,7 +5464,8 @@ void Parser::getVariable(bool isStore)
         
         for (int i = 0; i < binded_assets.size(); i++)
         {
-            if (strcmp(current()->getText(),  extern_text.getText( binded_assets[i].name_ref)) == 0)
+            if (bindingThere(binded_assets[i]) &&
+                strcmp(current()->getText(),  extern_text.getText( binded_assets[i].name_ref)) == 0)
             {
                 sav_t.push_back(*current());
                 found = true;
@@ -5545,7 +5564,15 @@ void Parser::getVariable(bool isStore)
         }
         
         if (!found)
+        {
+            // in a header the script has not included
+            for (int i = 0; i < binded_assets.size(); i++)
+                if (!bindingThere(binded_assets[i]) && scriptHeaderOf(i) != NULL &&
+                    strcmp(current()->getText(), extern_text.getText(binded_assets[i].shortname_ref)) == 0)
+                    snprintf(error_detail, sizeof(error_detail), "%s is in \"%s\": add the line #include \"%s\"",
+                             current()->getText(), scriptHeaderOf(i), scriptHeaderOf(i));
             RETURN_ERROR(impossibletofindvariabledeclaration)
+        }
         
     }
 //PARSER_LOG("hjhh %s",current()->getText());

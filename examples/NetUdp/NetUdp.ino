@@ -4,18 +4,22 @@
 // see each other's). From a computer: `nc -u <board's address> 4210`.
 //
 // Network functions: netUdp(), netSendTo(), netRecv(), netRemoteIP(),
-// netRemotePort() (script_net.h). ESP32 only. Wi-Fi and the compiler take
+// netRemotePort() (script_net.h). The sketch switches the network on with
+// #define USE_SCRIPT_NET before the library's include; the script asks for
+// it with #include "net.h". ESP32 only. Wi-Fi and the compiler take
 // more than the default 1.3 MB app partition: Tools > Partition Scheme >
 // Huge APP (or any of 3 MB).
 #include <WiFi.h>
+#define USE_SCRIPT_NET // the network, for the scripts with #include "net.h"
 #include "script_executable.h"
-#include "script_net.h"
 #include "binding.h"
 
 const char *ssid = "your-ssid";
 const char *password = "your-password";
 
 char script[] = R"EOF(
+#include "net.h"
+
 uint8_t buf[128];
 char hello[32];
 
@@ -50,7 +54,6 @@ void setup()
       delay(200);
    printf("Wi-Fi: %s\n", WiFi.localIP().toString().c_str());
 
-   registerNetworkBuiltins();
    static ScriptExecutable exec = parseScript(script);
    if (exec.isExeExists())
       exec.executeAsTask("main");

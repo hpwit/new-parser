@@ -1002,9 +1002,15 @@ const ScriptNetPort lwipNetPort = {
 
 #endif // SCRIPT_NET_LWIP
 
-void registerNetworkBuiltins()
+// asHeader: for the scripts that have the line #include "net.h" only.
+static void bindNetwork(bool asHeader)
 {
     registerBuiltinRuntimeFunctions(); // first: printf and the others keep their places
+    // the name is known either way, so a script with the line compiles in a
+    // sketch that gives the network to every script too
+    scriptHeaderBegin(SCRIPT_NET_HEADER);
+    if (!asHeader)
+        scriptHeaderEnd();
     struct Builtin
     {
         const char *out, *name, *in;
@@ -1033,10 +1039,23 @@ void registerNetworkBuiltins()
     for (unsigned i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++)
     {
         const Builtin &b = builtins[i];
-        if (findLink((char *)b.name, function) >= 0)
-            continue; // the sketch's own
+        const int at = findLink((char *)b.name, function);
+        if (at >= 0)
+        {
+            // the sketch's own, or bound by an earlier call: then one for
+            // every script wins over one for the header
+            const char *header = scriptHeaderOf(at);
+            if (!asHeader && header != NULL && strcmp(header, SCRIPT_NET_HEADER) == 0)
+                binded_assets.getptr(at)->header = 0;
+            continue;
+        }
         bindFunction((char *)b.out, (char *)b.name, (char *)b.in, b.fn);
         if (b.handle)
             addHandleFunction(b.name);
     }
+    scriptHeaderEnd();
 }
+
+void registerNetworkBuiltins() { bindNetwork(false); }
+
+void registerNetworkHeader() { bindNetwork(true); }

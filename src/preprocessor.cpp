@@ -1,6 +1,7 @@
 // preprocessor.cpp: the # lines and the macros with parameters (see
 // preprocessor.h).
 #include "preprocessor.h"
+#include "binding.h"
 #include "shader.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -730,6 +731,35 @@ void defineLine(const char *s)
     drop(&content);
 }
 
+// #include "net.h" or <net.h>: no file is read, the name is one of the
+// sketch's headers (binding.h's scriptHeaderBegin()), whose functions and
+// variables the script has from here on.
+void includeLine(const char *s)
+{
+    const char close = *s == '"' ? '"' : *s == '<' ? '>' : 0;
+    const char *end = close != 0 ? strchr(s + 1, close) : NULL;
+    if (end == NULL || end == s + 1)
+    {
+        FAIL("#include is followed by a header's name, as in #include \"net.h\"");
+        return;
+    }
+    const int n = (int)(end - s - 1);
+    if (scriptHeaderInclude(s + 1, n))
+        return;
+    // the library's own, there when the sketch has switched them on
+    if (n == 5 && strncmp(s + 1, "net.h", 5) == 0)
+    {
+        FAIL("#include \"net.h\": the network is not in this program; its sketch needs the line #define USE_SCRIPT_NET "
+             "before its #include");
+        return;
+    }
+    char names[160];
+    if (scriptHeaderNames(names, sizeof(names)))
+        FAIL("#include \"%.*s\": this program does not have it; it has %s", n, s + 1, names);
+    else
+        FAIL("#include \"%.*s\": this program has no header, and can't read another file into the script", n, s + 1);
+}
+
 // A # line, what follows the #, its comments gone.
 void doLine(char *s)
 {
@@ -825,7 +855,7 @@ void doLine(char *s)
     else if (is("error"))
         FAIL("#error %s", s);
     else if (is("include"))
-        FAIL("#include: this program can't read another file into the script");
+        includeLine(s);
     else if (n > 0 && !is("pragma") && !is("warning"))
         FAIL("#%.*s is not known: #define, #undef, #if, #ifdef, #ifndef, #elif, #else, #endif, #error", n, word);
     else if (n == 0 && *s != 0)
@@ -933,6 +963,7 @@ void readLine(Script *script, bool countLines, PBuf *kept)
 void preprocessorNewScript()
 {
     failed = false;
+    scriptHeadersNewScript();
     conditions.clear();
     leftOut = 0;
     callPosition = afterPosition = 0;

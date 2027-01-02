@@ -53,6 +53,71 @@ bool bindStructFields(const char *name, int size, const scriptFieldInfo *fields,
     return true;
 }
 
+// ---- headers ----
+uint32_t scriptHeadersIncluded = 0;
+static char *headerNames[32];
+static int headerCount = 0;
+static uint8_t headerOpen = 0; // the one new bindings go into, 0: none
+
+static int headerFind(const char *name, int length)
+{
+    for (int i = 0; i < headerCount; i++)
+        if ((int)strlen(headerNames[i]) == length && strncmp(headerNames[i], name, length) == 0)
+            return i;
+    return -1;
+}
+
+void scriptHeaderBegin(const char *name)
+{
+    headerOpen = 0;
+    if (name == NULL || *name == 0)
+        return;
+    int at = headerFind(name, (int)strlen(name));
+    if (at < 0 && headerCount < 32)
+    {
+        char *copy = (char *)malloc(strlen(name) + 1);
+        if (copy != NULL)
+        {
+            strcpy(copy, name);
+            headerNames[at = headerCount++] = copy;
+        }
+    }
+    // (no room: what follows is bound for every script)
+    if (at >= 0)
+        headerOpen = (uint8_t)(at + 1);
+}
+
+void scriptHeaderEnd() { headerOpen = 0; }
+
+bool scriptHeaderInclude(const char *name, int length)
+{
+    const int at = headerFind(name, length);
+    if (at < 0)
+        return false;
+    scriptHeadersIncluded |= 1u << at;
+    return true;
+}
+
+void scriptHeadersNewScript() { scriptHeadersIncluded = 0; }
+
+const char *scriptHeaderOf(int binding)
+{
+    if (binding < 0 || binding >= binded_assets.size())
+        return NULL;
+    const int h = binded_assets.get(binding).header;
+    return h > 0 && h <= headerCount ? headerNames[h - 1] : NULL;
+}
+
+bool scriptHeaderNames(char *into, int size)
+{
+    int n = 0;
+    if (size > 0)
+        into[0] = 0;
+    for (int i = 0; i < headerCount && n < size - 1; i++)
+        n += snprintf(into + n, size - n, "%s\"%s\"", i > 0 ? ", " : "", headerNames[i]);
+    return headerCount > 0;
+}
+
 // Resolves a symbol referenced in generated assembly (e.g. "@_rnd(d)" or
 // just "rnd") to its binded_assets entry by comparing against the bare
 // shortname -- anything from the first '(' onward is ignored, matching how
@@ -192,6 +257,7 @@ void bindFunction(char * out,char * name,char *  in, void * ptr)
     asmex.shortname_ref=extern_text.addText(string_format("%s",name));
    
     asmex.type=function;
+    asmex.header=headerOpen;
     //asmex.in=in;
     //asmex.out=out;
     if(in==NULL)
@@ -324,6 +390,7 @@ void bindVariable( char *out,char *name,char *in,void * ptr)
     asmex.type=value;
     if(ptr!=NULL)
          asmex.ptr=ptr;
+    asmex.header=headerOpen;
          binded_assets.push_back(asmex);
 }
 

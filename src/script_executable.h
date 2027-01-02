@@ -32,6 +32,19 @@
 #include "runtime_functions.h"
 static const bool scriptUiOption __attribute__((unused)) = scriptEnableOption(registerUiBuiltins);
 #endif
+//
+//   #define USE_SCRIPT_NET         // the network: script_net.h
+//   #include "script_executable.h"
+//
+// With it, a script that has the line  #include "net.h"  has the net...
+// functions (TCP, TLS, UDP, ping); a script without the line does not.
+// Without the #define, the linker leaves the network out of the program
+// (about 320 KB on an ESP32), and a script with that line does not compile.
+#ifdef USE_SCRIPT_NET
+#include "script_net.h"
+#include "runtime_functions.h"
+static const bool scriptNetOption __attribute__((unused)) = scriptEnableOption(registerNetworkHeader);
+#endif
 
 #if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 #include "freertos/FreeRTOS.h"

@@ -88,9 +88,17 @@ struct ScriptNetPort
 };
 void scriptSetNetPort(const ScriptNetPort *port);
 
-// Binds the net... functions. Nothing on a platform without lwIP: there the
-// functions exist and fail (-1).
+// Binds the net... functions, for every script. Nothing on a platform
+// without lwIP: there the functions exist and fail (-1).
 void registerNetworkBuiltins();
+// The same functions, for the scripts that ask for them only, with the line
+//    #include "net.h"
+// (or <net.h>). A script without it does not have them: netConnect() is not
+// found there, and it may name a function of its own so. After
+// registerNetworkBuiltins(), before or after this call, every script has
+// them and the line is accepted and changes nothing.
+#define SCRIPT_NET_HEADER "net.h"
+void registerNetworkHeader();
 
 // Closes every socket of the script: main() returned, or the host is
 // stopping it.

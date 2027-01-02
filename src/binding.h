@@ -45,6 +45,9 @@ struct _binding
     uint16_t shortname_ref;
 
     externalType type;
+    // 0: every script has it. Otherwise the header (scriptHeaderBegin())
+    // a script includes to have it.
+    uint8_t header = 0;
 };
 
 void bindFunction(char * out,char * name,char *  in, void * ptr);
@@ -125,6 +128,38 @@ bool bindStructFields(const char *name, int size, const scriptFieldInfo *fields,
     }())
 void replaceExternal(char *name, void *ptr);
 int findLink(char *label, externalType op);
+
+// Headers for scripts. What the sketch binds between scriptHeaderBegin()
+// and scriptHeaderEnd() is there only for a script that asks for it:
+//
+//    scriptHeaderBegin("leds.h");
+//    bindFunction("void", "show", NULL, (void *)show);
+//    scriptHeaderEnd();
+//
+// and in the script:   #include "leds.h"   (or <leds.h>)
+//
+// A script without that line does not see show(): it may have a function
+// of its own with that name. Nothing is read from a file: the header is
+// the name of a group of bound functions and variables. Up to 32 headers;
+// a name given twice is the same header.
+void scriptHeaderBegin(const char *name);
+void scriptHeaderEnd();
+// For the compiler. scriptHeaderInclude(): a script's #include line;
+// false when the sketch has no header of that name.
+bool scriptHeaderInclude(const char *name, int length);
+// A new script: no header included yet.
+void scriptHeadersNewScript();
+// The header a binding is in, NULL when every script has it.
+const char *scriptHeaderOf(int binding);
+// The sketch's headers, "net.h", "leds.h", in `into`; false when none.
+bool scriptHeaderNames(char *into, int size);
+// The headers the script being compiled has included, one bit each.
+extern uint32_t scriptHeadersIncluded;
+// Whether the script being compiled has this binding.
+static inline bool bindingThere(const _binding &b)
+{
+    return b.header == 0 || ((scriptHeadersIncluded >> (b.header - 1)) & 1) != 0;
+}
 uint32_t *createExternalLinks();
 extern vect<_binding> binded_assets;
 

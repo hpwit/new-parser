@@ -32,11 +32,19 @@ for sketch in "$@"; do
     arduino-cli compile --fqbn "$FQBN" --output-dir "$out" "$SCRIPT_DIR/$sketch" > "$out/build.log" 2>&1 ||
         { cat "$out/build.log"; echo "$sketch: BUILD FAILED"; failed=1; continue; }
 
-    # A sketch that does not include script_net.h must link none of the
-    # network: lwIP's sockets, TLS and ping are 300 KB more in the
-    # application otherwise (script_net.h's two hooks keep them out).
-    if ! grep -q "script_net.h" "$SCRIPT_DIR/$sketch/$sketch.ino" &&
-        grep -q "mbedtls_ssl_handshake" "$out/$sketch.ino.elf"; then
+    # A sketch that neither includes script_net.h nor has the line
+    # #define USE_SCRIPT_NET must link none of the network: lwIP's
+    # sockets, TLS and ping are 300 KB more in the application otherwise
+    # (script_net.h's two hooks keep them out). One that has the line
+    # must have it.
+    if grep -q -E "script_net\.h|^#define USE_SCRIPT_NET" "$SCRIPT_DIR/$sketch/$sketch.ino"; then
+        if grep -q "^#define USE_SCRIPT_NET" "$SCRIPT_DIR/$sketch/$sketch.ino" &&
+            ! grep -q "mbedtls_ssl_handshake" "$out/$sketch.ino.elf"; then
+            echo "$sketch: FAIL, #define USE_SCRIPT_NET did not link the network"
+            failed=1
+            continue
+        fi
+    elif grep -q "mbedtls_ssl_handshake" "$out/$sketch.ino.elf"; then
         echo "$sketch: FAIL, the network is linked into a sketch that does not use it"
         failed=1
         continue

@@ -4,17 +4,21 @@
 // until the server closes; netConnectTLS() does the same over TLS, the
 // server's certificate checked against ESP-IDF's bundle of root
 // certificates; netPing() gives the round trip in ms (script_net.h).
+// The sketch switches the network on with #define USE_SCRIPT_NET before the
+// library's include; the script asks for it with #include "net.h".
 // ESP32 only. Wi-Fi and the compiler take more than the default 1.3 MB app
 // partition: Tools > Partition Scheme > Huge APP (or any of 3 MB).
 #include <WiFi.h>
+#define USE_SCRIPT_NET // the network, for the scripts with #include "net.h"
 #include "script_executable.h"
-#include "script_net.h"
 #include "binding.h"
 
 const char *ssid = "your-ssid";
 const char *password = "your-password";
 
 char script[] = R"EOF(
+#include "net.h"
+
 uint8_t buf[257];
 
 // the answer to GET / on socket s, its first 256 bytes printed
@@ -59,7 +63,6 @@ void setup()
    while (WiFi.status() != WL_CONNECTED)
       delay(200);
 
-   registerNetworkBuiltins();
    ScriptExecutable exec = parseScript(script);
    if (exec.isExeExists())
       exec.execute("main");

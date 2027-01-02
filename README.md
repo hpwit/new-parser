@@ -1276,7 +1276,7 @@ Three families of functions that a sketch switches on for its scripts. Each has 
 
 | | Switched on with | What a script gets | Read |
 |---|---|---|---|
-| **The network** | `#include "script_net.h"`, then `registerNetworkBuiltins();` before compiling (the sketch connects to Wi-Fi itself). About 320 KB of flash, only in the sketches that switch it on | `netConnect()`, `netConnectTLS()`, `netSend()`, `netRecv()`, `netListen()`, `netUdp()`, `netPing()`... | [details](docs/details.md#the-network-tcp-tls-udp-ping), [NetHttpPing](examples/NetHttpPing), [NetTelnetChat](examples/NetTelnetChat), [NetUdp](examples/NetUdp) |
+| **The network** | `#define USE_SCRIPT_NET` before the include (the sketch connects to Wi-Fi itself), and `#include "net.h"` in the scripts that use it. About 320 KB of flash, only in the sketches that switch it on | `netConnect()`, `netConnectTLS()`, `netSend()`, `netRecv()`, `netListen()`, `netUdp()`, `netPing()`... | [details](docs/details.md#the-network-tcp-tls-udp-ping), [NetHttpPing](examples/NetHttpPing), [NetTelnetChat](examples/NetTelnetChat), [NetUdp](examples/NetUdp) |
 | **Applications with buttons** | `#define USE_SCRIPT_UI` before the include, and a few functions that tell the library how to draw on your screen | windows with buttons, labels, sliders, text boxes, lists, menus, pictures: `uiBegin()`, `uiButton()`, `uiOnPress()`, `uiRun()`... | [the widgets tutorial](docs/ui_tutorial.md): nine small applications, step by step |
 | **Shaders** (ESP32-S3) | nothing | a function written once and run for every pixel of a picture, very fast | [the shaders guide](docs/shaders.md): from one colour to a plasma in eight steps |
 

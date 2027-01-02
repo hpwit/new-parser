@@ -3,13 +3,14 @@
 //
 // The script uses the network functions of script_net.h: netListen(),
 // netAccept(), netRecv(), netPrint(), netRemoteIP(), netClose(). The sketch
-// connects the Wi-Fi and calls registerNetworkBuiltins() before compiling:
-// the network functions are there only for the sketches that ask for them.
+// connects the Wi-Fi and has the line #define USE_SCRIPT_NET before the
+// library's include: the network is only in the sketches that ask for it.
+// The script asks for it too, with #include "net.h".
 // ESP32 only. Wi-Fi and the compiler take more than the default 1.3 MB app
 // partition: Tools > Partition Scheme > Huge APP (or any of 3 MB).
 #include <WiFi.h>
+#define USE_SCRIPT_NET // the network, for the scripts with #include "net.h"
 #include "script_executable.h"
-#include "script_net.h"
 #include "binding.h"
 
 const char *ssid = "your-ssid";
@@ -18,20 +19,22 @@ const char *password = "your-password";
 void scriptDelay(uint32_t ms) { delay(ms); }
 
 char script[] = R"EOF(
+#include "net.h"
+
 external void delay(uint32_t ms);
 
 int clients[4];
 uint8_t line[128];
 
-// what client `from` typed, to every other client
-void share(int from, int n)
+// what client `sender` typed, to every other client
+void share(int sender, int n)
 {
    line[n] = 0;
    for (int i = 0; i < 4; i++)
    {
-      if (clients[i] >= 0 && i != from)
+      if (clients[i] >= 0 && i != sender)
       {
-         netPrint(clients[i], netRemoteIP(clients[from]));
+         netPrint(clients[i], netRemoteIP(clients[sender]));
          netPrint(clients[i], "> ");
          netSend(clients[i], line, n);
       }
@@ -97,7 +100,6 @@ void setup()
    printf("Wi-Fi: %s\n", WiFi.localIP().toString().c_str());
 
    bindFunction((char *)"void", (char *)"delay", (char *)"uint32_t", (void *)scriptDelay);
-   registerNetworkBuiltins();
    static ScriptExecutable exec = parseScript(script);
    if (exec.isExeExists())
       exec.executeAsTask("main");
